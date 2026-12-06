@@ -1,0 +1,77 @@
+import { hexToBytes, hmacSha256, timingSafeEqual, utf8 } from "./encoding";
+
+export interface TgUser {
+  id: number;
+  username?: string;
+  first_name?: string;
+  language_code?: string;
+}
+
+export type InitDataFailure = "malformed" | "bad_hash" | "expired" | "future" | "no_user";
+
+export type InitDataResult =
+  | { ok: true; user: TgUser; authDate: number }
+  | { ok: false; reason: InitDataFailure };
+
+const MAX_INIT_DATA_LENGTH = 4096;
+const CLOCK_SKEW_SEC = 60;
+
+/**
+ * Verifies Telegram Mini App initData.
+ * https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
+ *
+ * data_check_string = all received fields except `hash`, sorted by key, "key=value" joined by "\n"
+ * secret_key        = HMAC_SHA256(key = "WebAppData", message = bot_token)
+ * hash              = hex(HMAC_SHA256(key = secret_key, message = data_check_string))
+ */
+export async function verifyInitData(
+  initData: string,
+  botToken: string,
+  now: number,
+  maxAgeSec: number,
+): Promise<InitDataResult> {
+  if (!initData || initData.length > MAX_INIT_DATA_LENGTH) {
+    return { ok: false, reason: "malformed" };
+  }
+
+  const params = new URLSearchParams(initData);
+  const hash = params.get("hash");
+  if (!hash) return { ok: false, reason: "malformed" };
+  const given = hexToBytes(hash);
+  if (!given || given.length !== 32) return { ok: false, reason: "malformed" };
+
+  params.delete("hash");
+  const dataCheckString = [...params.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([k, v]) => `${k}=${v}`)
+    .join("\n");
+
+  const secretKey = await hmacSha256(utf8("WebAppData"), utf8(botToken));
+  const expected = await hmacSha256(secretKey, utf8(dataCheckString));
+  if (!timingSafeEqual(given, expected)) return { ok: false, reason: "bad_hash" };
+
+  const authDate = Number(params.get("auth_date"));
+  if (!Number.isInteger(authDate) || authDate <= 0) return { ok: false, reason: "malformed" };
+  if (authDate > now + CLOCK_SKEW_SEC) return { ok: false, reason: "future" };
+  if (now - authDate > maxAgeSec) return { ok: false, reason: "expired" };
+
+  const userRaw = params.get("user");
+  if (!userRaw) return { ok: false, reason: "no_user" };
+  let user: TgUser;
+  try {
+    const parsed = JSON.parse(userRaw) as Partial<TgUser>;
+    if (typeof parsed.id !== "number" || !Number.isSafeInteger(parsed.id) || parsed.id <= 0) {
+      return { ok: false, reason: "no_user" };
+    }
+    user = {
+      id: parsed.id,
+      username: typeof parsed.username === "string" ? parsed.username : undefined,
+      first_name: typeof parsed.first_name === "string" ? parsed.first_name : undefined,
+      language_code: typeof parsed.language_code === "string" ? parsed.language_code : undefined,
+    };
+  } catch {
+    return { ok: false, reason: "no_user" };
+  }
+
+  return { ok: true, user, authDate };
+}

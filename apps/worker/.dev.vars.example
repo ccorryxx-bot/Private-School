@@ -1,0 +1,2 @@
+BOT_TOKEN=123456:replace-with-bot-token
+SESSION_SECRET=replace-with-at-least-32-random-chars

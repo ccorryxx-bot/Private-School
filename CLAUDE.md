@@ -29,10 +29,16 @@ blurred playback until payment, then full playback for a 24h window. Cloudflare 
 - Bot: webhook handled by the same Worker
 - Tooling: `wrangler`, `ffmpeg` (local, content prep only), `rclone` (R2 upload)
 
-Commands are added here as the scaffold lands:
+Commands (run from `apps/worker`):
 
 ```
-# dev / deploy / migrate / seed  -> fill in during Phase 0
+npm install
+npm run typecheck
+npm test
+npm run dev                  # wrangler dev, needs .dev.vars (see .dev.vars.example)
+npm run db:migrate:local
+npm run db:migrate:remote
+npm run deploy
 ```
 
 ## Non-negotiable engineering rules
@@ -55,42 +61,70 @@ Commands are added here as the scaffold lands:
 Kyaw Gyi adopts Claude's UI ideas. Claude leads every UI decision and builds the best
 version, not the safest one.
 
-### Principles
+### Visual language: "Overlay on black" (owner reference, 2026-12-07)
 
-- **Minimal and clean.** Few elements per screen, generous space, one clear action.
-- **Not plain.** Minimal does not mean default. Buttons and icons carry the personality.
-- **Thumb-first.** Primary actions anchored at the bottom, reachable with one hand, 48px+ targets.
-- **Low cognitive load.** One decision per screen, price always visible next to the action.
-- **Theme-aware.** Follow Telegram `themeParams` (light/dark) through CSS variables. Respect safe-area insets.
-- **Copy tone: meeting tone.** Short, direct, no explanations, no hand-holding.
-  Example: "Payment received. Checking." not "Please wait while we verify your payment".
-- **Burmese text must render well.** Ship a Myanmar-capable font (Noto Sans Myanmar or Padauk),
-  set generous line-height, test long strings.
+Reference screenshot (kept by the owner, not in the repo): a video app where the controls
+look placed on top of the content, not laid out in a page. Elements seen in it:
 
-### Buttons (must not look like default tools)
+- a small dark translucent rounded chip holding a short count (for example "...5k")
+- a pill button with a 2px amber/yellow outline and a bold white label ("Private")
+- a rounded progress pill: lime-green fill segment on the left, bold white label ("hello Kate"
+  style) on the left, bold white percentage ("22.8%") on the right
+- big bold white section title directly on a near-black background
 
-- A small system, not one-offs: Primary, Secondary, Ghost, Destructive. Each has default,
-  pressed, loading, disabled, success states.
-- Primary: layered surface (subtle gradient, inner highlight, soft shadow), tuned radius,
-  tactile press (scale ~0.97, shadow collapse, Telegram `HapticFeedback` on tap).
-- Loading state lives inside the button (spinner morphs in, width is stable, label never jumps).
-- Payment button shows the price as part of the shape, not as an afterthought.
+Rules derived from it:
+
+1. **Black background.** Page `#000`, deepest surfaces near-black. Dark only for v1 (ignore
+   Telegram `themeParams` for colors; set the Telegram header and background color to black).
+   No gray pages, no white cards.
+2. **Controls float.** Fill is translucent dark (about `rgba(24, 26, 31, 0.72)`) with
+   `backdrop-filter: blur`, fully rounded (pill or large radius). They read as overlays on
+   whatever is behind them, including the video. No hard drop shadows, no heavy borders.
+3. **Easy on the eyes on black.** Labels pure white, weight 600-700, size 15px or more.
+   Label contrast against its fill at least 7:1. No dim gray text on black. No 1px hairlines,
+   outlines are 2px. No neon glow. No large saturated fills (eye strain on black).
+4. **Accent roles (derived from the reference, adjustable by the owner).**
+   Amber (about `#FFC21A`) = attention and the primary action, drawn as a 2px outline.
+   Lime (about `#A3E635`) = progress, success, unlocked.
+   At most one amber element per screen.
+5. **Minimal.** Few elements per screen, generous space, one clear action, price always next
+   to the action.
+6. **Thumb-first.** Primary actions anchored at the bottom, targets 48px or more, respect
+   safe-area insets.
+7. **Copy tone: meeting tone.** Short, direct, no explanations, no hand-holding.
+   Example: "Payment received. Checking." not "Please wait while we verify your payment".
+8. **Burmese text must render well.** Ship a Myanmar-capable font (Noto Sans Myanmar or
+   Padauk), generous line-height, test long strings.
+
+### Buttons (floating, not default)
+
+- A small system, not one-offs: Primary, Secondary, Ghost, Destructive, plus Chip.
+  Each has default, pressed, loading, disabled, success states.
+- **Primary:** amber 2px outline pill, translucent dark fill, white bold label, price inside
+  the shape. Pressed: scale 0.97 and fill rises to amber at about 12%, with Telegram
+  `HapticFeedback`.
+- **Secondary:** translucent dark pill, no outline.
+- **Ghost:** text only on black, used sparingly.
+- **Destructive:** same shape as Secondary, label in a clear red that passes 7:1 on black.
+- **Chip:** small translucent dark rounded badge for counts and tags.
+- Loading lives inside the button (spinner morphs in, width stays fixed, label never jumps).
+- The waiting-for-admin screen reuses the progress-pill pattern from the reference.
 - No browser-default focus rings or flat rectangles anywhere.
 
 ### SVG and icons
 
-- Custom icon set in one sprite file, one consistent grid (24px), stroke weight, and corner style.
-- Icons get personality: slightly rounded terminals, one signature detail (for example a
-  small notch or offset accent) repeated across the set. No stock icon-library look.
+- Custom icon set in one sprite, one 24px grid, 2px stroke so icons match the 2px outlines.
+- Personality through details: rounded terminals plus one signature touch (a small notch or
+  offset accent) repeated across the set. No stock icon-library look.
 - Brand mark and a few illustrative SVGs for empty, locked, waiting, and expired states.
-- SVGs use `currentColor` and CSS variables so they follow the theme. Animated SVG (blur-to-clear
-  reveal, waiting pulse) only where it carries meaning.
+- SVGs use `currentColor` and CSS variables. Animated SVG (blur-to-clear reveal, waiting
+  pulse) only where it carries meaning.
 
 ### Motion
 
-- Short, purposeful, ease-out. 150-250ms for UI, up to 400ms for the unlock moment.
+- Short, purposeful, ease-out: 150-250ms for UI, up to 400ms for the unlock moment.
 - The unlock moment (payment confirmed, blur clears, playback resumes) is the signature
-  interaction. It gets the most polish.
+  interaction and gets the most polish.
 - Respect `prefers-reduced-motion`.
 
 ### Screens

@@ -5,7 +5,7 @@ Each video has its own free preview length and its own price. After the free
 seconds the video keeps playing blurred; payment removes the blur and playback
 continues from the same position.
 
-Status: planning. Last updated: 2026-12-07.
+Status: Phase 1 code complete, awaiting first deploy. Last updated: 2026-12-07.
 
 ---
 
@@ -23,6 +23,7 @@ Status: planning. Last updated: 2026-12-07.
 | D8 | Screenshot/recording block through Telegram settings | Recording leaks outside our control. Accepted |
 | D9 | Content volume: 15-20 videos at launch | Manual upload, scripted preparation |
 | D10 | Domain not public | Obscurity is not security. All checks stay server-side |
+| D11 | Dark-only UI, black background, floating overlay controls | See `CLAUDE.md` visual language |
 
 ---
 
@@ -245,18 +246,20 @@ Motion must stay readable while detail must not.
 ## 9. Phases
 
 ### Phase 0 — Foundation
-- [ ] Repo, TypeScript, lint, formatting
-- [ ] `wrangler` config for Worker, D1, R2, static hosting
+- [x] Repo, TypeScript (lint/format still open)
+- [x] `wrangler` config for Worker and D1 (R2 and static hosting come with Phases 3 and 5)
 - [ ] Telegram bot created, webhook secret set
 - [ ] Secrets set through `wrangler secret`
-- [ ] **Cloudflare ToS check for adult content on R2 / Workers / hosting**
+- [ ] Cloudflare ToS check for adult content on R2 / Workers / hosting. Owner decision 2026-12-07: not checked, proceed anyway (accepted risk). Keep assets and DB exportable.
 - [ ] Decide mini app UI language(s) (assumption A2)
 
 ### Phase 1 — Auth and data
-- [ ] D1 migrations (section 3)
-- [ ] `initData` verification
-- [ ] Session issue and refresh
-- [ ] Age confirmation (18+) stored on first open
+- [x] D1 migrations (section 3): `db/migrations/0001_init.sql`
+- [x] `initData` verification: `apps/worker/src/lib/telegram.ts`
+- [x] Session issue and refresh: `apps/worker/src/lib/session.ts` (1h token, refresh until 12h after login)
+- [x] Age confirmation (18+) stored: `POST /api/age-confirm`
+- [x] Tests: 22 passing (initData, session, API flow). Typecheck clean.
+- [ ] Deploy: create D1, set `BOT_TOKEN` and `SESSION_SECRET`, run migration, verify with a real Telegram initData (owner)
 
 ### Phase 2 — Content pipeline
 - [ ] `scripts/prepare.sh` (faststart + blur + SQL output)

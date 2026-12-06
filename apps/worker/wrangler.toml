@@ -1,0 +1,20 @@
+name = "private-school-api"
+main = "src/index.ts"
+compatibility_date = "2025-09-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "private-school"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "../../db/migrations"
+
+[vars]
+# Exact origin of the mini app (https://...). Empty = no CORS headers (same-origin).
+ALLOWED_ORIGIN = ""
+# Max age of Telegram initData accepted at /api/auth
+INIT_DATA_MAX_AGE_SEC = "3600"
+
+# Secrets (never in this file): BOT_TOKEN, SESSION_SECRET
+#   wrangler secret put BOT_TOKEN
+#   wrangler secret put SESSION_SECRET
+# Local dev: put them in apps/worker/.dev.vars (git-ignored)
