@@ -1,0 +1,324 @@
+# Private School — Roadmap
+
+Paid video platform running as a Telegram bot mini app. Cloudflare only.
+Each video has its own free preview length and its own price. After the free
+seconds the video keeps playing blurred; payment removes the blur and playback
+continues from the same position.
+
+Status: planning. Last updated: 2026-12-07.
+
+---
+
+## 1. Locked decisions
+
+| # | Decision | Notes |
+|---|----------|-------|
+| D1 | Cloudflare only: Workers, D1, R2, static hosting | Workers paid plan already active |
+| D2 | One MP4 per video (`faststart`) + one blurred proxy MP4 | No clip splitting, no HLS |
+| D3 | Free preview = first `preview_sec` of the full file | Enforced by the Worker, never by client JS |
+| D4 | After preview, player switches to the blurred proxy | Motion stays visible behind the blur (live feel) |
+| D5 | Payment: manual txn id, admin confirms | Admin confirms from a Telegram chat via inline buttons |
+| D6 | Access key is server-side only | Never shown to the user, no input box anywhere |
+| D7 | Paid access = 24h window | Window starts at first full playback (see 6.3) |
+| D8 | Screenshot/recording block through Telegram settings | Recording leaks outside our control. Accepted |
+| D9 | Content volume: 15-20 videos at launch | Manual upload, scripted preparation |
+| D10 | Domain not public | Obscurity is not security. All checks stay server-side |
+
+---
+
+## 2. Architecture
+
+```
+Telegram client
+   |  opens mini app (menu button)
+   v
+Mini app (static, Cloudflare)  --->  Worker API  --->  D1 (users, videos, entitlements, progress)
+   |                                    |  \
+   |  <video> x2 (full + blur)          |   ---> R2 (full/{id}.mp4, blur/{id}.mp4, posters)
+   |        Range requests              |
+   +----------------------------------> Worker /stream/*  (signed token, byte-limit enforced)
+
+Telegram Bot (webhook -> same Worker)
+   - sends admin a "Confirm / Reject" message for each pending payment
+   - notifies the user after confirm
+```
+
+Components
+
+- `apps/web`: mini app (Vue 3 + Vite, TypeScript)
+- `apps/worker`: API + streaming + bot webhook (TypeScript, Workers)
+- `scripts/`: video preparation and seeding
+- `db/`: D1 migrations
+
+---
+
+## 3. Data model (D1)
+
+```sql
+CREATE TABLE users (
+  tg_id            INTEGER PRIMARY KEY,
+  username         TEXT,
+  first_seen_at    INTEGER NOT NULL,
+  age_confirmed_at INTEGER,
+  is_banned        INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE videos (
+  id            TEXT PRIMARY KEY,          -- slug
+  title         TEXT NOT NULL,
+  price         INTEGER NOT NULL,
+  currency      TEXT NOT NULL DEFAULT 'MMK',
+  duration_sec  INTEGER NOT NULL,
+  preview_sec   INTEGER NOT NULL,
+  preview_bytes INTEGER NOT NULL,
+  full_key      TEXT NOT NULL,
+  blur_key      TEXT NOT NULL,
+  poster_key    TEXT,
+  is_published  INTEGER NOT NULL DEFAULT 0,
+  created_at    INTEGER NOT NULL
+);
+
+CREATE TABLE entitlements (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  tg_id        INTEGER NOT NULL REFERENCES users(tg_id),
+  video_id     TEXT NOT NULL REFERENCES videos(id),
+  status       TEXT NOT NULL CHECK (status IN ('pending','active','expired','rejected')),
+  txn_id       TEXT NOT NULL UNIQUE,       -- normalized: trimmed, uppercased
+  amount       INTEGER NOT NULL,
+  created_at   INTEGER NOT NULL,
+  confirmed_at INTEGER,
+  confirmed_by INTEGER,
+  started_at   INTEGER,                    -- first full playback
+  expires_at   INTEGER                     -- started_at + 24h
+);
+
+-- one open (pending or active) entitlement per user per video
+CREATE UNIQUE INDEX one_open_entitlement
+  ON entitlements (tg_id, video_id)
+  WHERE status IN ('pending','active');
+
+CREATE TABLE progress (
+  tg_id        INTEGER NOT NULL,
+  video_id     TEXT NOT NULL,
+  position_sec REAL NOT NULL,
+  updated_at   INTEGER NOT NULL,
+  PRIMARY KEY (tg_id, video_id)
+);
+```
+
+---
+
+## 4. Worker API
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| POST | `/api/auth` | Verify Telegram `initData`, return short-lived session |
+| GET | `/api/videos` | Catalog with per-user state (locked / pending / active / expired) |
+| POST | `/api/videos/:id/play` | Return signed full + blur stream URLs, resume position, window info |
+| GET | `/stream/:id/full?t=` | Range stream of the full file (byte-limited without entitlement) |
+| GET | `/stream/:id/blur?t=` | Range stream of the blurred proxy (no audio) |
+| POST | `/api/pay` | Submit txn id, create `pending` entitlement, notify admin |
+| GET | `/api/videos/:id/state` | Poll payment state (3-5 s while pending) |
+| POST | `/api/progress` | Save playback position |
+| POST | `/tg/webhook/:secret` | Bot webhook: admin Confirm / Reject callbacks |
+
+---
+
+## 5. Streaming design
+
+### 5.1 Files per video
+
+- `full/{id}.mp4`: original, remuxed with `+faststart` so `moov` sits at the start
+- `blur/{id}.mp4`: 160p, boxblur, **no audio**, same duration and fps as the full file
+
+### 5.2 Token
+
+`<video>` elements cannot send auth headers, so stream URLs carry a short-lived
+signed token:
+
+```
+t = HMAC-signed { u: tg_id, v: video_id, k: 'full' | 'blur', lim: bytes | null, exp }
+```
+
+- TTL 2-5 minutes, the client refreshes through `/play` before expiry
+- `lim = preview_bytes` for users without an active entitlement
+- `lim = null` for active entitlements
+- `exp` never exceeds the entitlement `expires_at`
+- Entitlement is checked once when the token is issued, not on every Range request
+
+### 5.3 Worker behavior
+
+- Parse `Range`, clamp the end to `lim` when present, answer `206` with correct `Content-Range`
+- Requests starting beyond `lim` get `416`
+- `Cache-Control: private, no-store` on all stream responses
+- Blur stream requires a valid token but no entitlement
+
+### 5.4 Player behavior
+
+- Two stacked `<video>` elements: blur (bottom), full (top)
+- Before `preview_sec`: full plays, blur is idle
+- At `preview_sec`: pause full, seek blur to `currentTime`, hide full, show blur, open the payment sheet
+- Payment confirmed: seek full to the blur's `currentTime`, hide blur, resume
+- Audio exists only in the full file, so the preview-to-blur switch is silent by design
+
+### 5.5 `preview_bytes`
+
+- Initial: `size * preview_sec / duration * 1.05` (5% margin for VBR)
+- Hardening (phase 6): exact byte offset of the keyframe at `preview_sec` through `ffprobe`
+
+---
+
+## 6. Payment and entitlement lifecycle
+
+### 6.1 User flow
+
+1. Preview ends, blur continues, payment sheet opens
+2. Tap price, payment page opens
+3. Enter transaction id, submit
+4. Loading state, mini app polls `/state`
+5. Admin confirms in Telegram
+6. Mini app returns to the video, blur removed, playback resumes
+
+### 6.2 State machine
+
+```
+(none) --pay--> pending --admin confirm--> active --first full play--> active(window running) --24h--> expired
+                   \--admin reject--> rejected
+```
+
+### 6.3 24h window rules
+
+- `started_at` is set on the first full-stream token request after confirm
+- `expires_at = started_at + 24h`
+- An active entitlement that was never played does not expire (assumption A1, see section 10)
+- After expiry the video returns to locked state. Progress is kept for a future purchase
+- During the window the user can watch, pause, and resume freely
+
+### 6.4 Abuse controls
+
+- `txn_id` is globally unique and normalized
+- Admin Confirm button is restricted to an admin Telegram id allowlist
+- Admin message shows user, video, price, txn id, so amount and id can be matched against the wallet history before tapping Confirm
+- Rate limit `/api/pay` per user
+- One open entitlement per user per video (partial unique index)
+
+---
+
+## 7. Security model
+
+| Threat | Mitigation |
+|--------|-----------|
+| Fake user identity | `initData` HMAC check with bot token, plus `auth_date` freshness |
+| Removing blur or popup in DevTools | Worker never sends paid bytes without an active entitlement |
+| Sharing stream URLs | Token bound to user + video, short TTL |
+| Replaying a txn id | `UNIQUE` on normalized `txn_id` |
+| Fake admin confirm | Webhook secret in path, header secret token, admin id allowlist |
+| Secrets in repo | `wrangler secret`, `.env` ignored, no secrets in logs |
+| Concurrent sharing of one account | Heartbeat-based concurrent stream limit (phase 6) |
+| Leaks by recording | Not preventable. Mitigation: moving per-user watermark overlay (phase 6, optional) |
+
+---
+
+## 8. Content operations
+
+Per video, run locally before upload:
+
+```
+# 1. faststart remux (no re-encode)
+ffmpeg -i source.mp4 -c copy -movflags +faststart full.mp4
+
+# 2. blurred proxy (no audio, low-res)
+ffmpeg -i full.mp4 -an -vf "scale=-2:160,boxblur=8:2" \
+  -c:v libx264 -crf 32 -preset veryfast -movflags +faststart blur.mp4
+```
+
+Then upload both to R2 with `rclone` (S3 API, multipart), compute `duration_sec`
+and `preview_bytes`, and insert the row into `videos`.
+
+Blur strength is a visual call: check on 2-3 real videos before bulk processing.
+Motion must stay readable while detail must not.
+
+`scripts/prepare.sh` automates both commands and prints the SQL insert.
+
+---
+
+## 9. Phases
+
+### Phase 0 — Foundation
+- [ ] Repo, TypeScript, lint, formatting
+- [ ] `wrangler` config for Worker, D1, R2, static hosting
+- [ ] Telegram bot created, webhook secret set
+- [ ] Secrets set through `wrangler secret`
+- [ ] **Cloudflare ToS check for adult content on R2 / Workers / hosting**
+- [ ] Decide mini app UI language(s) (assumption A2)
+
+### Phase 1 — Auth and data
+- [ ] D1 migrations (section 3)
+- [ ] `initData` verification
+- [ ] Session issue and refresh
+- [ ] Age confirmation (18+) stored on first open
+
+### Phase 2 — Content pipeline
+- [ ] `scripts/prepare.sh` (faststart + blur + SQL output)
+- [ ] R2 upload via `rclone`
+- [ ] Seed 2-3 test videos
+- [ ] Blur strength review on real material
+
+### Phase 3 — Streaming
+- [ ] Token sign/verify
+- [ ] `/stream/:id/full` with Range + byte limit
+- [ ] `/stream/:id/blur`
+- [ ] `/api/videos/:id/play`
+- [ ] Test: unpaid user cannot read past `preview_bytes` by any Range request
+
+### Phase 4 — Payments and admin
+- [ ] `/api/pay` and `/state`
+- [ ] Admin Telegram message with Confirm / Reject buttons
+- [ ] Webhook callbacks, allowlist, idempotency
+- [ ] User notification after confirm
+- [ ] 24h window logic and expiry
+
+### Phase 5 — Mini app UI
+- [ ] Design tokens, button system, SVG icon set (see `CLAUDE.md`)
+- [ ] Catalog screen
+- [ ] Player with dual video switch
+- [ ] Payment sheet and payment page
+- [ ] Loading / waiting-for-admin state
+- [ ] Resume flow after confirm
+- [ ] Expired and rejected states
+
+### Phase 6 — Hardening
+- [ ] Real device matrix: Android (several vendors), iOS
+- [ ] Verify screenshot/recording block inside the mini app WebView
+- [ ] Exact `preview_bytes` through `ffprobe`
+- [ ] Concurrent stream limit
+- [ ] Optional per-user watermark
+- [ ] Abuse test: tampered tokens, Range probing, txn id replay, double confirm
+- [ ] Load test on Range traffic
+
+### Phase 7 — Launch and ops
+- [ ] D1 backup/export routine
+- [ ] Error and abuse monitoring (Worker logs, alerts)
+- [ ] Admin runbook (confirm, reject, refund, ban, add video)
+- [ ] Soft launch with a small group
+
+---
+
+## 10. Assumptions (flagged, change on request)
+
+- **A1** Unplayed active entitlements never expire. Consider a long cap (for example 30 days) before launch.
+- **A2** UI copy is Burmese first. Confirm before Phase 5.
+- **A3** Prices are stored as integers in one currency per video (default MMK).
+- **A4** Refunds are manual and handled outside the app.
+
+---
+
+## 11. Known limitations and risks
+
+- Screen recording and filming a second device cannot be prevented. Accepted.
+- Screenshot/recording block inside the mini app WebView is unverified. Needs real-device testing. iOS support is likely weaker.
+- `preview_bytes` is approximate until the ffprobe hardening step.
+- Token TTL means revocation lags by up to the TTL.
+- Manual payment confirmation is the throughput bottleneck.
+- Provider policy: Cloudflare may restrict adult content. Account action would take the whole service down. Keep an exportable copy of all assets and the database.
+- Legal and payment-channel risk in the operating region is the owner's decision. Keep records proving every performer is an adult and consenting.
