@@ -1,10 +1,11 @@
 import type { Env } from "../env";
-import { getBotToken, mainBotId } from "../lib/bots";
+import { isActiveBot, mainBotId } from "../lib/bots";
+import { isAdmin } from "../config";
 import { requireUser, toPublicUser, type UserRow } from "../lib/guard";
 import { HttpError, json, parsePositiveInt, readJson } from "../lib/http";
 import { sessionSecret } from "../lib/secrets";
 import { issueSession } from "../lib/session";
-import { verifyInitData } from "../lib/telegram";
+import { TELEGRAM_PUBLIC_KEY_PROD, verifyInitData, verifyInitDataSignature } from "../lib/telegram";
 
 /** POST /api/auth  { initData } -> { token, expiresAt, user } */
 export async function handleAuth(req: Request, env: Env, now: number): Promise<Response> {
@@ -12,22 +13,25 @@ export async function handleAuth(req: Request, env: Env, now: number): Promise<R
   const initData = typeof body.initData === "string" ? body.initData : "";
   const maxAge = parsePositiveInt(env.INIT_DATA_MAX_AGE_SEC, 3600);
 
-  // Which bot opened the mini app? Default: main. An extra bot's id selects its token.
+  // Which bot opened the mini app? Default: main (verified with the token hash).
+  // A registered extra bot is verified by Telegram's Ed25519 signature over its id. No token involved.
   const mainId = mainBotId(env);
+  const pubKey = env.TG_PUBKEY || TELEGRAM_PUBLIC_KEY_PROD;
   let botId = mainId;
-  let botToken = env.BOT_TOKEN;
+  let viaExtra = false;
   if (body.botId !== undefined) {
     const requested = Number(body.botId);
     if (!Number.isSafeInteger(requested) || requested <= 0) throw new HttpError(401, "invalid_init_data");
     if (requested !== mainId) {
-      const extra = await getBotToken(env, requested);
-      if (!extra) throw new HttpError(401, "invalid_init_data");
+      if (!(await isActiveBot(env.DB, requested))) throw new HttpError(401, "invalid_init_data");
       botId = requested;
-      botToken = extra;
+      viaExtra = true;
     }
   }
 
-  const result = await verifyInitData(initData, botToken, now, maxAge);
+  const result = viaExtra
+    ? await verifyInitDataSignature(initData, botId, now, maxAge, pubKey)
+    : await verifyInitData(initData, env.BOT_TOKEN, now, maxAge);
   if (!result.ok) {
     console.warn("auth_rejected", result.reason);
     throw new HttpError(401, "invalid_init_data");
@@ -48,7 +52,14 @@ export async function handleAuth(req: Request, env: Env, now: number): Promise<R
   if (row.is_banned) throw new HttpError(403, "banned");
 
   const { token, claims } = await issueSession(row.tg_id, now, await sessionSecret(env));
-  return json({ token, expiresAt: claims.exp, user: toPublicUser(row) });
+  // Admins also get a self-test: does Telegram's signature check pass for the main bot's real initData?
+  // This proves the token-free path before any extra bot relies on it.
+  let diag: { signature: string } | undefined;
+  if (isAdmin(row.tg_id) && !viaExtra) {
+    const sig = await verifyInitDataSignature(initData, mainId, now, maxAge, pubKey);
+    diag = { signature: sig.ok ? "ok" : sig.reason };
+  }
+  return json({ token, expiresAt: claims.exp, user: toPublicUser(row), ...(diag ? { diag } : {}) });
 }
 
 /** POST /api/session/refresh -> { token, expiresAt } (keeps the original login time) */

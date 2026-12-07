@@ -8,9 +8,9 @@ import {
   setBanned,
   type PendingRow,
 } from "../lib/entitlements";
-import { getBotToken, invalidateBot, mainBotId, setBotStatus } from "../lib/bots";
 import { addBots, listBotsText, removeBot, type BotDeps } from "./multi";
-import { TgApiError, type TgApi } from "./tg-api";
+import { syncMenus } from "./sync";
+import type { TgApi } from "./tg-api";
 
 export interface TgUpdate {
   update_id: number;
@@ -37,9 +37,10 @@ const ADMIN_HELP = [
   "/ban <tg_id>",
   "/unban <tg_id>",
   "/stats",
-  "/add_bots <token> ...",
+  "/add_bots <bot_id> [@username]",
   "/bots",
   "/remove_bot <bot_id>",
+  "/sync_menu",
 ].join("\n");
 
 function parseId(raw: string | undefined): number | null {
@@ -81,44 +82,12 @@ export async function notifyAdminsPending(api: TgApi, p: PendingRow): Promise<vo
   }
 }
 
-/**
- * Sends through the bot the user came in with (they have a chat with it), then falls back to the main bot.
- * A 401 from an extra bot means the token was revoked or the bot was banned: mark it dead and tell the admins.
- */
-async function notifyUser(
-  env: Env,
-  deps: BotDeps,
-  tgId: number,
-  botId: number | null,
-  text: string,
-  now: number,
-): Promise<void> {
-  const main = mainBotId(env);
-  const routes: (number | null)[] = botId && botId !== main ? [botId, null] : [null];
-
-  for (const route of routes) {
-    let api: TgApi | null = deps.api;
-    if (route !== null) {
-      const token = await getBotToken(env, route);
-      api = token ? deps.apiFor(token) : null;
-    }
-    if (!api) continue;
-    try {
-      await api.sendMessage(tgId, text);
-      return;
-    } catch (err) {
-      if (route !== null && err instanceof TgApiError && err.code === 401) {
-        await setBotStatus(env.DB, route, "dead", now);
-        invalidateBot(env, route); // stop accepting logins through it immediately
-        for (const adminId of ADMIN_IDS) {
-          try {
-            await deps.api.sendMessage(adminId, `Bot ${route} is dead (token rejected).`);
-          } catch {
-            // ignore
-          }
-        }
-      }
-    }
+/** Best effort. The mini app also polls the payment state, so a missed message never blocks the unlock. */
+async function notifyUser(deps: BotDeps, tgId: number, text: string): Promise<void> {
+  try {
+    await deps.api.sendMessage(tgId, text);
+  } catch {
+    // user never started the main bot, or blocked it
   }
 }
 
@@ -133,12 +102,9 @@ async function decide(
   const res = await decideEntitlement(env.DB, id, decision, adminId, now);
   if (!res.ok) return res.reason === "not_found" ? `#${id} not found.` : `#${id} already decided.`;
   await notifyUser(
-    env,
     deps,
     res.row.tg_id,
-    res.row.bot_id,
     decision === "active" ? "Payment confirmed. Video unlocked." : "Payment rejected.",
-    now,
   );
   return decision === "active" ? `Confirmed #${id}.` : `Rejected #${id}.`;
 }
@@ -230,26 +196,32 @@ export async function handleUpdate(
     }
 
     case "/add_bots": {
-      // The message holds secrets. Delete it first, whatever happens next.
-      let deleted = true;
-      try {
-        await api.deleteMessage(chatId, msg.message_id);
-      } catch {
-        deleted = false;
+      // One bot per line: "<bot_id> [@username]". A pasted token is deleted from the chat.
+      const rawLines = msg.text.split("\n");
+      rawLines[0] = (rawLines[0] ?? "").replace(/^\/add_bots(@\w+)?/i, "");
+      let note = "";
+      if (/\d{6,12}:[A-Za-z0-9_-]{30,}/.test(msg.text)) {
+        try {
+          await api.deleteMessage(chatId, msg.message_id);
+        } catch {
+          note = "\nCould not delete your message. Delete it manually.";
+        }
       }
-      const lines = await addBots(env, deps, origin, now, fromId, args);
-      if (!deleted) lines.push("Could not delete your message. Delete it manually.");
-      return reply(lines.join("\n"));
+      const out = await addBots(env, origin, now, fromId, rawLines);
+      return reply(out.join("\n") + note);
     }
 
     case "/bots":
-      return reply(await listBotsText(env));
+      return reply(await listBotsText(env, origin));
 
     case "/remove_bot": {
       const botId = parseId(args[0]);
       if (!botId) return reply("Usage: /remove_bot <bot_id>");
-      return reply(await removeBot(env, deps, now, botId));
+      return reply(await removeBot(env, now, botId));
     }
+
+    case "/sync_menu":
+      return reply((await syncMenus(env, deps, origin)).join("\n"));
 
     default:
       return;

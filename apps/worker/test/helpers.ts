@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, generateKeyPairSync, sign as nodeSign } from "node:crypto";
 import type { BotCommand } from "../src/config";
 import { TgApiError, type SendOptions, type TgApi } from "../src/bot/tg-api";
 import type { BotDeps } from "../src/bot/multi";
@@ -40,9 +40,36 @@ export function userFields(
   };
 }
 
+/** Stand-in for Telegram's signing key. Tests verify against this public key through env.TG_PUBKEY. */
+export const TG_KEYS = generateKeyPairSync("ed25519");
+export const TG_PUBKEY_HEX = Buffer.from(
+  (TG_KEYS.publicKey.export({ format: "jwk" }) as { x: string }).x,
+  "base64url",
+).toString("hex");
+
+/** initData as Telegram signs it for third-party validation: Ed25519 over "<bot_id>:WebAppData\n" + fields. */
+export function buildSignedInitData(
+  fields: Record<string, string>,
+  botId: number,
+  keys = TG_KEYS,
+  botToken?: string,
+): string {
+  const check =
+    `${botId}:WebAppData\n` +
+    Object.entries(fields)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([k, v]) => `${k}=${v}`)
+      .join("\n");
+  const signature = nodeSign(null, Buffer.from(check), keys.privateKey).toString("base64url");
+  const withSig = { ...fields, signature };
+  // Real initData also carries the token-based hash. Compute it when the main token is known.
+  return botToken ? buildInitData(withSig, botToken) : new URLSearchParams({ ...withSig, hash: "f".repeat(64) }).toString();
+}
+
 export function makeEnv(db: SqliteD1, overrides: Partial<Env> = {}): Env {
   return {
     DB: db as unknown as D1Database,
+    TG_PUBKEY: TG_PUBKEY_HEX,
     BOT_TOKEN,
     ALLOWED_ORIGIN: "https://app.example.test",
     INIT_DATA_MAX_AGE_SEC: "3600",
@@ -108,22 +135,7 @@ export class FakeTgApi implements TgApi {
   }
 }
 
-/** Test token for a given bot id. Matches the strict token format. */
-export function tokenFor(botId: number): string {
-  return `${botId}:` + `T${botId}`.padEnd(35, "x");
-}
-
-/** Deps with one fake per extra-bot token (created on demand). Main bot uses `api`. */
-export function makeDeps(api: FakeTgApi, extra: Map<string, FakeTgApi> = new Map()): BotDeps {
-  return {
-    api,
-    apiFor: (token) => {
-      let fake = extra.get(token);
-      if (!fake) {
-        fake = new FakeTgApi();
-        extra.set(token, fake);
-      }
-      return fake;
-    },
-  };
+/** Deps for the Worker. Extra bots have no API client: they are ids only. */
+export function makeDeps(api: FakeTgApi): BotDeps {
+  return { api };
 }

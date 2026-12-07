@@ -25,7 +25,7 @@ Status: Phase 1 complete, bot admin tooling built, deploying. Last updated: 2026
 | D10 | Domain not public | Obscurity is not security. All checks stay server-side |
 | D11 | Dark-only UI, black background, floating overlay controls | See `CLAUDE.md` visual language |
 | D12 | Multi-bot: one main bot plus extra bots that only open the mini app. One account per Telegram id | Max 20 live bots including main. Both admins may add or remove bots |
-| D13 | Extra bot tokens stored AES-GCM encrypted in D1, never echoed, add-message deleted by the bot | Key derived from `BOT_TOKEN` (or optional `TOKEN_ENC_KEY`) |
+| D13 | Extra bots are registered by id only. No tokens stored, no Telegram calls for them | Their webhooks belong to other systems. Login verified by Telegram's Ed25519 signature |
 
 ---
 
@@ -55,15 +55,17 @@ Components
 
 ---
 
-## 2b. Multi-bot
+## 2b. Multi-bot (ids only, no tokens)
 
-- Main bot = `BOT_TOKEN` (admin commands, payment alerts). Extra bots live in table `bots` (encrypted token, status `active | disabled | dead`).
-- `/add_bots <token> [<token> ...]` (admins only, main bot only): validates with `getMe`, encrypts and stores the token, registers the bot's webhook (`/tg/bot/<id>/<secret>`, secrets derived from the main token) and its menu button (`MINI_APP_URL?b=<bot id>`). Max 5 tokens per message, cap 20 live bots including main.
-- `/bots`, `/remove_bot <id>` (disables, deletes the webhook, keeps users and history).
-- Login: the mini app reads `b` from its URL and sends `{ initData, botId }` to `/api/auth`. The Worker verifies `initData` with that bot's token. Users stay one row per Telegram id; `first_bot_id` and `last_bot_id` record where they came from.
-- Notifications (payment confirmed or rejected) go out through the bot stored on the entitlement (`bot_id`), then fall back to the main bot. A 401 from an extra bot marks it `dead` and alerts both admins.
-- Rotating the main `BOT_TOKEN` breaks stored extra tokens and derived webhook secrets (unless `TOKEN_ENC_KEY` is set): re-add the extra bots afterwards.
-- Extra bots answer only `/start` (Open button). No admin command is reachable through them.
+- Main bot = `BOT_TOKEN` (admin commands, payment alerts, `/sync_menu`). Extra bots exist only as an **allowlist of bot ids** in table `bots`. We never ask for, store, or use their tokens, and we never call Telegram for them: their webhooks and menus belong to the systems that already run them.
+- `/add_bots <bot_id> [@username]` (both admins, main bot only, one bot per line, max 20 live bots including main). The reply gives that bot's mini app url: `<origin>/?b=<bot_id>`. The owning system points its menu button or inline `web_app` button at that url.
+- `/bots` (ids, status, user counts, urls), `/remove_bot <bot_id>` (disables our side only, Telegram is not called).
+- Login: the mini app reads `b` from its url and sends `{ initData, botId }` to `/api/auth`. For an extra bot the Worker verifies Telegram's **Ed25519 signature** over `"<bot_id>:WebAppData\n" + fields` with Telegram's public key (third-party validation), then checks the id is registered and active. The main bot still uses the token hash.
+- Why ids are safe: Telegram signs the bot id into initData, so a stranger's own bot cannot borrow a registered id.
+- Users stay one row per Telegram id; `first_bot_id` / `last_bot_id` record where they came from.
+- Notifications (payment confirmed or rejected) are best effort through the main bot. The mini app also polls the payment state, so a missed message never blocks the unlock.
+- Self-test: when an admin logs in through the main bot, `/api/auth` also returns `diag.signature` (`ok` or the reason). It proves Telegram's real signature passes before any extra bot relies on it. Verify on a real device before adding bots in production.
+- `/sync_menu` re-registers the main bot's command menus (public and per admin) and checks its webhook.
 
 ---
 
@@ -272,7 +274,7 @@ Motion must stay readable while detail must not.
 - [x] `initData` verification: `apps/worker/src/lib/telegram.ts`
 - [x] Session issue and refresh: `apps/worker/src/lib/session.ts` (1h token, refresh until 12h after login)
 - [x] Age confirmation (18+) stored: `POST /api/age-confirm`
-- [x] Tests: 71 passing on real SQL (SQLite running the migration files). Typecheck clean.
+- [x] Tests: 67 passing on real SQL (SQLite running the migration files). Typecheck clean.
 - [x] D1 `private-school` created, `0001_init.sql` applied (migration tracked, so wrangler will not re-run it)
 - [x] Repo connected in Cloudflare dashboard (Workers Builds): root `apps/worker`, deploy command `npx wrangler deploy`
 - [x] Secret `BOT_TOKEN` set. `SESSION_SECRET` is optional now: the session key and webhook secrets are derived from `BOT_TOKEN` (initData is already keyed by it, so no new trust boundary)
@@ -297,7 +299,7 @@ Motion must stay readable while detail must not.
 - [x] Webhook with path secret + header secret, hardcoded admin ids (`src/config.ts`), atomic idempotent decisions
 - [x] User notification after confirm / reject
 - [x] Admin commands: `/admin /pending /confirm /reject /user /ban /unban /stats`; public: `/start /whoami`
-- [x] Multi-bot: `/add_bots`, `/bots`, `/remove_bot`, encrypted tokens, per-bot webhooks, per-bot login, notification routing (migration `0002_multi_bot.sql` applied to production)
+- [x] Multi-bot by id: `/add_bots`, `/bots`, `/remove_bot`, `/sync_menu`, signature login (migrations `0002`, `0004` applied to production)
 - [x] `GET /tg/setup` registers webhook and command menus (only while `SETUP_ENABLED = "true"`; switch off after setup)
 - [ ] 24h window logic and expiry
 

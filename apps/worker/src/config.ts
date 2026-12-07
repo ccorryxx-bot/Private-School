@@ -23,9 +23,10 @@ export const ADMIN_COMMANDS: readonly BotCommand[] = [
   { command: "ban", description: "Ban user: /ban <tg_id>" },
   { command: "unban", description: "Unban user: /unban <tg_id>" },
   { command: "stats", description: "Counters" },
-  { command: "add_bots", description: "Add bots: /add_bots <token> [<token> ...]" },
+  { command: "add_bots", description: "Register bots: /add_bots <bot_id> [@username]" },
   { command: "bots", description: "List bots" },
   { command: "remove_bot", description: "Disable a bot: /remove_bot <bot_id>" },
+  { command: "sync_menu", description: "Refresh command menus and webhook" },
 ];
 
 export function isAdmin(id: number | undefined): boolean {

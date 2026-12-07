@@ -3,7 +3,6 @@ import { corsHeaders, HttpError, json } from "./lib/http";
 import { handleAgeConfirm, handleAuth, handleMe, handleRefresh } from "./routes/auth";
 import {
   defaultDeps,
-  handleBotWebhook,
   handleSetup,
   handleWebhook,
   type Deps,
@@ -20,13 +19,11 @@ const routes: Record<string, Handler> = {
 };
 
 const WEBHOOK_PREFIX = "/tg/webhook/";
-const BOT_WEBHOOK_PREFIX = "/tg/bot/";
 
 function misconfigured(env: Env): boolean {
   if (!env.BOT_TOKEN) return true;
   // SESSION_SECRET is optional (derived from BOT_TOKEN). If given, it must be strong.
-  const weak = (v: string | undefined) => Boolean(v) && (v as string).length < 32;
-  return weak(env.SESSION_SECRET) || weak(env.TOKEN_ENC_KEY);
+  return Boolean(env.SESSION_SECRET) && (env.SESSION_SECRET as string).length < 32;
 }
 
 export async function handle(
@@ -41,7 +38,7 @@ export async function handle(
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
 
     if (misconfigured(env)) {
-      console.error("misconfigured: BOT_TOKEN missing, or SESSION_SECRET / TOKEN_ENC_KEY shorter than 32 chars");
+      console.error("misconfigured: BOT_TOKEN missing, or SESSION_SECRET shorter than 32 chars");
       throw new HttpError(500, "misconfigured");
     }
 
@@ -51,8 +48,6 @@ export async function handle(
     let res: Response;
     if (req.method === "POST" && pathname.startsWith(WEBHOOK_PREFIX)) {
       res = await handleWebhook(req, env, now, resolved, pathname.slice(WEBHOOK_PREFIX.length));
-    } else if (req.method === "POST" && pathname.startsWith(BOT_WEBHOOK_PREFIX)) {
-      res = await handleBotWebhook(req, env, now, resolved, pathname.slice(BOT_WEBHOOK_PREFIX.length));
     } else {
       const handler = routes[`${req.method} ${pathname}`];
       if (!handler) throw new HttpError(404, "not_found");
