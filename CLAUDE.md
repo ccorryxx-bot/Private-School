@@ -58,7 +58,11 @@ npm run deploy
 13. Admin ids are hardcoded in `apps/worker/src/config.ts`. Admin commands give non-admins no reply.
 14. Bot webhook is protected by a derived path secret and a header secret. Never log or return either.
 15. `GET /tg/setup` stays disabled (`SETUP_ENABLED = "false"`) except during setup.
-16. Tests run the real migration SQL through `node:sqlite`. Add a test for every new query.
+16. Extra bot tokens are AES-GCM encrypted at rest, never logged, never echoed in replies. `/add_bots` deletes the admin's message. Admin commands exist on the main bot only.
+17. `initData` is verified with the token of the bot named by `botId` (default main). Never try tokens in a loop.
+18. Notifications go through the entitlement's `bot_id` first, then the main bot. A 401 marks a bot dead and invalidates its cache.
+19. Live bots are capped at 20 including main (`MAX_BOTS_TOTAL`).
+20. Tests run the real migration SQL through `node:sqlite`. Add a test for every new query.
 
 ## UI direction
 

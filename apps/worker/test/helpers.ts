@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import type { BotCommand } from "../src/config";
-import type { SendOptions, TgApi } from "../src/bot/tg-api";
+import { TgApiError, type SendOptions, type TgApi } from "../src/bot/tg-api";
+import type { BotDeps } from "../src/bot/multi";
 import type { Env } from "../src/env";
 import { SqliteD1 } from "./sqlite-d1";
 
@@ -59,8 +60,32 @@ export class FakeTgApi implements TgApi {
   currentWebhook = "";
   failCommandsFor = new Set<number>();
   blockedUsers = new Set<number>();
+  /** Identity returned by getMe. Set per fake bot. */
+  me: { id: number; username: string } | null = null;
+  deleted: { chatId: number; messageId: number }[] = [];
+  menuButtons: { url: string; text: string }[] = [];
+  webhooksDeleted = 0;
+  failDelete = false;
+  /** When set, sendMessage throws a Telegram error with this code (401 = revoked token). */
+  sendFailsWithCode: number | null = null;
 
+  async getMe() {
+    if (!this.me) throw new TgApiError("getMe", "Unauthorized", 401);
+    return this.me;
+  }
+  async deleteMessage(chatId: number, messageId: number) {
+    if (this.failDelete) throw new Error("cannot delete");
+    this.deleted.push({ chatId, messageId });
+  }
+  async deleteWebhook() {
+    this.webhooksDeleted++;
+    this.currentWebhook = "";
+  }
+  async setChatMenuButton(url: string, text: string) {
+    this.menuButtons.push({ url, text });
+  }
   async sendMessage(chatId: number, text: string, opts?: SendOptions) {
+    if (this.sendFailsWithCode !== null) throw new TgApiError("sendMessage", "failed", this.sendFailsWithCode);
     if (this.blockedUsers.has(chatId)) throw new Error("blocked");
     this.sent.push({ chatId, text, opts });
   }
@@ -81,4 +106,24 @@ export class FakeTgApi implements TgApi {
     if (chatId !== undefined && this.failCommandsFor.has(chatId)) throw new Error("chat not found");
     this.commandCalls.push({ chatId, commands });
   }
+}
+
+/** Test token for a given bot id. Matches the strict token format. */
+export function tokenFor(botId: number): string {
+  return `${botId}:` + `T${botId}`.padEnd(35, "x");
+}
+
+/** Deps with one fake per extra-bot token (created on demand). Main bot uses `api`. */
+export function makeDeps(api: FakeTgApi, extra: Map<string, FakeTgApi> = new Map()): BotDeps {
+  return {
+    api,
+    apiFor: (token) => {
+      let fake = extra.get(token);
+      if (!fake) {
+        fake = new FakeTgApi();
+        extra.set(token, fake);
+      }
+      return fake;
+    },
+  };
 }

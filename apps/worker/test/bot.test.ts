@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { handle } from "../src";
 import { ADMIN_IDS } from "../src/config";
 import { webhookSecrets } from "../src/lib/secrets";
-import { ADMIN_A, ADMIN_B, buildInitData, FakeTgApi, makeEnv, SqliteD1, userFields } from "./helpers";
+import { ADMIN_A, ADMIN_B, buildInitData, FakeTgApi, makeDeps, makeEnv, SqliteD1, userFields } from "./helpers";
 
 const NOW = 1_800_000_000;
 const USER = 42;
@@ -33,7 +33,7 @@ async function send(update: unknown, opts: { path?: string; header?: string } = 
     },
     body: JSON.stringify(update),
   });
-  return handle(req, env, NOW, { api });
+  return handle(req, env, NOW, makeDeps(api));
 }
 
 function msg(fromId: number, text: string) {
@@ -82,7 +82,7 @@ describe("public commands", () => {
       headers: { "X-Telegram-Bot-Api-Secret-Token": s.header },
       body: JSON.stringify(msg(USER, "/start")),
     });
-    await handle(req, env, NOW, { api });
+    await handle(req, env, NOW, makeDeps(api));
     expect(api.sent[0]?.opts?.buttons?.[0]?.[0]).toEqual({ text: "Open", web_app: { url: "https://app.example.test" } });
   });
 
@@ -156,11 +156,11 @@ describe("admin commands", () => {
     expect(db.row<{ is_banned: number }>("SELECT is_banned FROM users WHERE tg_id = ?", USER)?.is_banned).toBe(1);
     const initData = buildInitData(userFields(USER, NOW - 5));
     const login = new Request("https://api.test/api/auth", { method: "POST", body: JSON.stringify({ initData }) });
-    expect((await handle(login, makeEnv(db), NOW, { api })).status).toBe(403);
+    expect((await handle(login, makeEnv(db), NOW, makeDeps(api))).status).toBe(403);
 
     await send(msg(ADMIN_A, `/unban ${USER}`));
     const again = new Request("https://api.test/api/auth", { method: "POST", body: JSON.stringify({ initData }) });
-    expect((await handle(again, makeEnv(db), NOW, { api })).status).toBe(200);
+    expect((await handle(again, makeEnv(db), NOW, makeDeps(api))).status).toBe(200);
 
     await send(msg(ADMIN_A, "/ban 123456"));
     expect(api.sent.at(-1)?.text).toBe("User not found.");
@@ -220,7 +220,7 @@ describe("one open entitlement per user per video (real index)", () => {
 
 describe("GET /tg/setup", () => {
   const setup = (env = makeEnv(db, { SETUP_ENABLED: "true" })) =>
-    handle(new Request("https://private-school-api.example.workers.dev/tg/setup"), env, NOW, { api });
+    handle(new Request("https://private-school-api.example.workers.dev/tg/setup"), env, NOW, makeDeps(api));
 
   it("is hidden unless SETUP_ENABLED is true", async () => {
     expect((await setup(makeEnv(db))).status).toBe(404);

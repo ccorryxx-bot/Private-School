@@ -1,4 +1,5 @@
 import type { Env } from "../env";
+import { getBotToken, mainBotId } from "../lib/bots";
 import { requireUser, toPublicUser, type UserRow } from "../lib/guard";
 import { HttpError, json, parsePositiveInt, readJson } from "../lib/http";
 import { sessionSecret } from "../lib/secrets";
@@ -11,19 +12,37 @@ export async function handleAuth(req: Request, env: Env, now: number): Promise<R
   const initData = typeof body.initData === "string" ? body.initData : "";
   const maxAge = parsePositiveInt(env.INIT_DATA_MAX_AGE_SEC, 3600);
 
-  const result = await verifyInitData(initData, env.BOT_TOKEN, now, maxAge);
+  // Which bot opened the mini app? Default: main. An extra bot's id selects its token.
+  const mainId = mainBotId(env);
+  let botId = mainId;
+  let botToken = env.BOT_TOKEN;
+  if (body.botId !== undefined) {
+    const requested = Number(body.botId);
+    if (!Number.isSafeInteger(requested) || requested <= 0) throw new HttpError(401, "invalid_init_data");
+    if (requested !== mainId) {
+      const extra = await getBotToken(env, requested);
+      if (!extra) throw new HttpError(401, "invalid_init_data");
+      botId = requested;
+      botToken = extra;
+    }
+  }
+
+  const result = await verifyInitData(initData, botToken, now, maxAge);
   if (!result.ok) {
     console.warn("auth_rejected", result.reason);
     throw new HttpError(401, "invalid_init_data");
   }
 
   const row = await env.DB.prepare(
-    `INSERT INTO users (tg_id, username, first_seen_at)
-     VALUES (?1, ?2, ?3)
-     ON CONFLICT (tg_id) DO UPDATE SET username = excluded.username
+    `INSERT INTO users (tg_id, username, first_seen_at, first_bot_id, last_bot_id)
+     VALUES (?1, ?2, ?3, ?4, ?4)
+     ON CONFLICT (tg_id) DO UPDATE SET
+       username = excluded.username,
+       last_bot_id = excluded.last_bot_id,
+       first_bot_id = COALESCE(users.first_bot_id, excluded.first_bot_id)
      RETURNING tg_id, username, age_confirmed_at, is_banned`,
   )
-    .bind(result.user.id, result.user.username ?? null, now)
+    .bind(result.user.id, result.user.username ?? null, now, botId)
     .first<UserRow>();
   if (!row) throw new HttpError(500, "user_upsert_failed");
   if (row.is_banned) throw new HttpError(403, "banned");

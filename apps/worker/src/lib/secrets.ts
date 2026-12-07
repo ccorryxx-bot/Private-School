@@ -21,3 +21,15 @@ export async function webhookSecrets(env: Env): Promise<{ path: string; header: 
   ]);
   return { path: path.slice(0, 40), header };
 }
+
+/** Per-bot webhook secrets, derived from the main token and the bot id (nothing stored). */
+export async function botWebhookSecrets(
+  env: Env,
+  botId: number,
+): Promise<{ path: string; header: string }> {
+  const [path, header] = await Promise.all([
+    derive(env.BOT_TOKEN, `bot-webhook-path/${botId}`),
+    derive(env.BOT_TOKEN, `bot-webhook-header/${botId}`),
+  ]);
+  return { path: path.slice(0, 40), header };
+}

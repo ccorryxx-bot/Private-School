@@ -4,6 +4,7 @@ export interface DecidedRow {
   video_id: string;
   amount: number;
   txn_id: string;
+  bot_id: number | null;
 }
 
 export type DecideResult =
@@ -26,7 +27,7 @@ export async function decideEntitlement(
       `UPDATE entitlements
           SET status = ?1, confirmed_at = ?2, confirmed_by = ?3
         WHERE id = ?4 AND status = 'pending'
-    RETURNING id, tg_id, video_id, amount, txn_id`,
+    RETURNING id, tg_id, video_id, amount, txn_id, bot_id`,
     )
     .bind(decision, now, adminId, id)
     .first<DecidedRow>();
@@ -100,6 +101,7 @@ export interface UserSummary {
   first_seen_at: number;
   age_confirmed_at: number | null;
   is_banned: number;
+  last_bot_id: number | null;
   active: number;
   pending: number;
 }
@@ -107,7 +109,7 @@ export interface UserSummary {
 export async function getUserSummary(db: D1Database, tgId: number): Promise<UserSummary | null> {
   return db
     .prepare(
-      `SELECT u.tg_id, u.username, u.first_seen_at, u.age_confirmed_at, u.is_banned,
+      `SELECT u.tg_id, u.username, u.first_seen_at, u.age_confirmed_at, u.is_banned, u.last_bot_id,
               (SELECT COUNT(*) FROM entitlements e WHERE e.tg_id = u.tg_id AND e.status = 'active') AS active,
               (SELECT COUNT(*) FROM entitlements e WHERE e.tg_id = u.tg_id AND e.status = 'pending') AS pending
          FROM users u WHERE u.tg_id = ?1`,

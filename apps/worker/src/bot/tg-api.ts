@@ -17,12 +17,17 @@ export interface TgApi {
   setWebhook(url: string, secretToken: string): Promise<void>;
   getWebhookUrl(): Promise<string>;
   setMyCommands(commands: readonly BotCommand[], chatId?: number): Promise<void>;
+  getMe(): Promise<{ id: number; username: string }>;
+  deleteMessage(chatId: number, messageId: number): Promise<void>;
+  deleteWebhook(): Promise<void>;
+  setChatMenuButton(url: string, text: string): Promise<void>;
 }
 
 export class TgApiError extends Error {
   constructor(
     public readonly method: string,
     public readonly description: string,
+    public readonly code: number = 0,
   ) {
     super(`${method}: ${description}`);
   }
@@ -36,8 +41,15 @@ export function createTgApi(token: string, doFetch: typeof fetch = fetch): TgApi
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    const data = (await res.json()) as { ok: boolean; result?: T; description?: string };
-    if (!data.ok) throw new TgApiError(method, data.description ?? `http_${res.status}`);
+    const data = (await res.json()) as {
+      ok: boolean;
+      result?: T;
+      description?: string;
+      error_code?: number;
+    };
+    if (!data.ok) {
+      throw new TgApiError(method, data.description ?? `http_${res.status}`, data.error_code ?? res.status);
+    }
     return data.result as T;
   }
 
@@ -72,6 +84,19 @@ export function createTgApi(token: string, doFetch: typeof fetch = fetch): TgApi
         commands,
         ...(chatId !== undefined ? { scope: { type: "chat", chat_id: chatId } } : {}),
       });
+    },
+    async getMe() {
+      const me = await call<{ id: number; username?: string }>("getMe", {});
+      return { id: me.id, username: me.username ?? "" };
+    },
+    async deleteMessage(chatId, messageId) {
+      await call("deleteMessage", { chat_id: chatId, message_id: messageId });
+    },
+    async deleteWebhook() {
+      await call("deleteWebhook", { drop_pending_updates: false });
+    },
+    async setChatMenuButton(url, text) {
+      await call("setChatMenuButton", { menu_button: { type: "web_app", text, web_app: { url } } });
     },
   };
 }

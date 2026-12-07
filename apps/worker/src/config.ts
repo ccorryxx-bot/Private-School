@@ -1,3 +1,6 @@
+/** Hard cap on live bots, main bot included. */
+export const MAX_BOTS_TOTAL = 20;
+
 /** Telegram user ids allowed to run admin commands and confirm payments. Not secrets. */
 export const ADMIN_IDS: readonly number[] = [5887478855, 7699538187];
 
@@ -20,6 +23,9 @@ export const ADMIN_COMMANDS: readonly BotCommand[] = [
   { command: "ban", description: "Ban user: /ban <tg_id>" },
   { command: "unban", description: "Unban user: /unban <tg_id>" },
   { command: "stats", description: "Counters" },
+  { command: "add_bots", description: "Add bots: /add_bots <token> [<token> ...]" },
+  { command: "bots", description: "List bots" },
+  { command: "remove_bot", description: "Disable a bot: /remove_bot <bot_id>" },
 ];
 
 export function isAdmin(id: number | undefined): boolean {
