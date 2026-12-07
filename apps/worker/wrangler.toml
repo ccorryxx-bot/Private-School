@@ -14,7 +14,7 @@ ALLOWED_ORIGIN = ""
 # Max age of Telegram initData accepted at /api/auth
 INIT_DATA_MAX_AGE_SEC = "3600"
 # "true" enables GET /tg/setup (webhook + command menus). Set to "false" after setup.
-SETUP_ENABLED = "true"
+SETUP_ENABLED = "false"
 # HTTPS url of the mini app (adds the Open button to /start). Empty until Phase 5.
 MINI_APP_URL = ""
 
