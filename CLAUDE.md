@@ -55,6 +55,10 @@ npm run deploy
 10. Every state change on `entitlements` goes through one module with explicit transitions.
 11. Prefer boring and testable over clever. Add tests for token logic, Range clamping, and the state machine.
 12. Keep migrations forward-only and numbered in `db/`.
+13. Admin ids are hardcoded in `apps/worker/src/config.ts`. Admin commands give non-admins no reply.
+14. Bot webhook is protected by a derived path secret and a header secret. Never log or return either.
+15. `GET /tg/setup` stays disabled (`SETUP_ENABLED = "false"`) except during setup.
+16. Tests run the real migration SQL through `node:sqlite`. Add a test for every new query.
 
 ## UI direction
 

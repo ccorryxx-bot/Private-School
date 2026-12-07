@@ -13,8 +13,12 @@ migrations_dir = "../../db/migrations"
 ALLOWED_ORIGIN = ""
 # Max age of Telegram initData accepted at /api/auth
 INIT_DATA_MAX_AGE_SEC = "3600"
+# "true" enables GET /tg/setup (webhook + command menus). Set to "false" after setup.
+SETUP_ENABLED = "true"
+# HTTPS url of the mini app (adds the Open button to /start). Empty until Phase 5.
+MINI_APP_URL = ""
 
-# Secrets (never in this file): BOT_TOKEN, SESSION_SECRET
+# Secrets (never in this file): BOT_TOKEN (SESSION_SECRET is optional, derived from BOT_TOKEN when absent)
 #   wrangler secret put BOT_TOKEN
 #   wrangler secret put SESSION_SECRET
 # Local dev: put them in apps/worker/.dev.vars (git-ignored)

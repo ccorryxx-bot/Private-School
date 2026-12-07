@@ -1,6 +1,7 @@
 import type { Env } from "../env";
 import { requireUser, toPublicUser, type UserRow } from "../lib/guard";
 import { HttpError, json, parsePositiveInt, readJson } from "../lib/http";
+import { sessionSecret } from "../lib/secrets";
 import { issueSession } from "../lib/session";
 import { verifyInitData } from "../lib/telegram";
 
@@ -27,7 +28,7 @@ export async function handleAuth(req: Request, env: Env, now: number): Promise<R
   if (!row) throw new HttpError(500, "user_upsert_failed");
   if (row.is_banned) throw new HttpError(403, "banned");
 
-  const { token, claims } = await issueSession(row.tg_id, now, env.SESSION_SECRET);
+  const { token, claims } = await issueSession(row.tg_id, now, await sessionSecret(env));
   return json({ token, expiresAt: claims.exp, user: toPublicUser(row) });
 }
 
@@ -37,7 +38,7 @@ export async function handleRefresh(req: Request, env: Env, now: number): Promis
   const { token, claims: next } = await issueSession(
     user.tg_id,
     now,
-    env.SESSION_SECRET,
+    await sessionSecret(env),
     claims.oiat,
   );
   return json({ token, expiresAt: next.exp });

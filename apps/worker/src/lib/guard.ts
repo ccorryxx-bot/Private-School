@@ -1,5 +1,6 @@
 import type { Env } from "../env";
 import { HttpError } from "./http";
+import { sessionSecret } from "./secrets";
 import { verifySession, type SessionClaims } from "./session";
 
 export interface UserRow {
@@ -28,7 +29,7 @@ export async function requireUser(
   const match = /^Bearer (.+)$/.exec(req.headers.get("Authorization") ?? "");
   if (!match?.[1]) throw new HttpError(401, "unauthorized");
 
-  const claims = await verifySession(match[1], env.SESSION_SECRET, now);
+  const claims = await verifySession(match[1], await sessionSecret(env), now);
   if (!claims) throw new HttpError(401, "unauthorized");
 
   const user = await env.DB.prepare(

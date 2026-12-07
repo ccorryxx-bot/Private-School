@@ -56,3 +56,9 @@ export async function hmacSha256(key: Uint8Array, data: Uint8Array): Promise<Uin
   const signature = await crypto.subtle.sign("HMAC", cryptoKey, data as BufferSource);
   return new Uint8Array(signature);
 }
+
+export function bytesToHex(bytes: Uint8Array): string {
+  let out = "";
+  for (const b of bytes) out += b.toString(16).padStart(2, "0");
+  return out;
+}

@@ -5,7 +5,7 @@ Each video has its own free preview length and its own price. After the free
 seconds the video keeps playing blurred; payment removes the blur and playback
 continues from the same position.
 
-Status: Phase 1 code complete, awaiting first deploy. Last updated: 2026-12-07.
+Status: Phase 1 complete, bot admin tooling built, deploying. Last updated: 2026-12-07.
 
 ---
 
@@ -258,10 +258,10 @@ Motion must stay readable while detail must not.
 - [x] `initData` verification: `apps/worker/src/lib/telegram.ts`
 - [x] Session issue and refresh: `apps/worker/src/lib/session.ts` (1h token, refresh until 12h after login)
 - [x] Age confirmation (18+) stored: `POST /api/age-confirm`
-- [x] Tests: 22 passing (initData, session, API flow). Typecheck clean.
+- [x] Tests: 48 passing on real SQL (SQLite running the migration files). Typecheck clean.
 - [x] D1 `private-school` created, `0001_init.sql` applied (migration tracked, so wrangler will not re-run it)
-- [ ] Connect repo in Cloudflare dashboard (Workers Builds): root `apps/worker`, deploy command `npx wrangler deploy`
-- [ ] Set secrets `BOT_TOKEN`, `SESSION_SECRET` after the first deploy
+- [x] Repo connected in Cloudflare dashboard (Workers Builds): root `apps/worker`, deploy command `npx wrangler deploy`
+- [x] Secret `BOT_TOKEN` set. `SESSION_SECRET` is optional now: the session key and webhook secrets are derived from `BOT_TOKEN` (initData is already keyed by it, so no new trust boundary)
 - [ ] Verify with a real Telegram initData (Phase 5)
 
 ### Phase 2 — Content pipeline
@@ -278,10 +278,12 @@ Motion must stay readable while detail must not.
 - [ ] Test: unpaid user cannot read past `preview_bytes` by any Range request
 
 ### Phase 4 — Payments and admin
-- [ ] `/api/pay` and `/state`
-- [ ] Admin Telegram message with Confirm / Reject buttons
-- [ ] Webhook callbacks, allowlist, idempotency
-- [ ] User notification after confirm
+- [ ] `/api/pay` and `/state` (call `notifyAdminsPending` from `bot/handlers.ts` after insert)
+- [x] Admin Telegram message with Confirm / Reject buttons (`cf:<id>` / `rj:<id>`)
+- [x] Webhook with path secret + header secret, hardcoded admin ids (`src/config.ts`), atomic idempotent decisions
+- [x] User notification after confirm / reject
+- [x] Admin commands: `/admin /pending /confirm /reject /user /ban /unban /stats`; public: `/start /whoami`
+- [x] `GET /tg/setup` registers webhook and command menus (only while `SETUP_ENABLED = "true"`; switch off after setup)
 - [ ] 24h window logic and expiry
 
 ### Phase 5 — Mini app UI

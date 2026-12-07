@@ -35,13 +35,16 @@ export function corsHeaders(req: Request, env: Env): Record<string, string> {
   };
 }
 
-const MAX_BODY_BYTES = 8 * 1024;
+const DEFAULT_MAX_BODY_BYTES = 8 * 1024;
 
-export async function readJson(req: Request): Promise<Record<string, unknown>> {
+export async function readJson(
+  req: Request,
+  maxBytes: number = DEFAULT_MAX_BODY_BYTES,
+): Promise<Record<string, unknown>> {
   const declared = Number(req.headers.get("Content-Length") ?? "0");
-  if (declared > MAX_BODY_BYTES) throw new HttpError(413, "payload_too_large");
+  if (declared > maxBytes) throw new HttpError(413, "payload_too_large");
   const text = await req.text();
-  if (text.length > MAX_BODY_BYTES) throw new HttpError(413, "payload_too_large");
+  if (text.length > maxBytes) throw new HttpError(413, "payload_too_large");
   try {
     const parsed: unknown = JSON.parse(text);
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {

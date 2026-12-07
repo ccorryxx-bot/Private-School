@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { handle } from "../src";
-import { buildInitData, FakeD1, makeEnv, userFields } from "./helpers";
+import { buildInitData, makeEnv, SqliteD1, userFields } from "./helpers";
 
 const NOW = 1_800_000_000;
 const ORIGIN = "https://app.example.test";
 
-let db: FakeD1;
+let db: SqliteD1;
 
 beforeEach(() => {
-  db = new FakeD1();
+  db = new SqliteD1();
 });
 
 function post(path: string, body: unknown, token?: string): Request {
@@ -36,7 +36,7 @@ async function login(id = 42): Promise<string> {
   return ((await res.json()) as { token: string }).token;
 }
 
-describe("auth flow", () => {
+describe("auth flow (real SQL)", () => {
   it("logs in with valid initData, creates the user, sets CORS and no-store", async () => {
     const initData = buildInitData(userFields(42, NOW - 5));
     const res = await handle(post("/api/auth", { initData }), makeEnv(db), NOW);
@@ -45,7 +45,24 @@ describe("auth flow", () => {
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     const body = (await res.json()) as { token: string; user: { id: number; ageConfirmed: boolean } };
     expect(body.user).toMatchObject({ id: 42, ageConfirmed: false });
-    expect(db.users.get(42)?.first_seen_at).toBe(NOW);
+    expect(db.row<{ first_seen_at: number }>("SELECT first_seen_at FROM users WHERE tg_id = ?", 42)?.first_seen_at).toBe(NOW);
+  });
+
+  it("updates the username on a later login without duplicating the user", async () => {
+    await login(42);
+    const initData = buildInitData(userFields(42, NOW - 5, "renamed"));
+    await handle(post("/api/auth", { initData }), makeEnv(db), NOW + 5);
+    expect(db.row<{ n: number }>("SELECT COUNT(*) AS n FROM users")?.n).toBe(1);
+    expect(db.row<{ username: string }>("SELECT username FROM users WHERE tg_id = ?", 42)?.username).toBe("renamed");
+  });
+
+  it("works with an explicit SESSION_SECRET override, and rejects a weak one", async () => {
+    const strong = makeEnv(db, { SESSION_SECRET: "s".repeat(40) });
+    const initData = buildInitData(userFields(42, NOW - 5));
+    const res = await handle(post("/api/auth", { initData }), strong, NOW);
+    expect(res.status).toBe(200);
+    const weak = makeEnv(db, { SESSION_SECRET: "short" });
+    expect((await handle(get("/api/me"), weak, NOW)).status).toBe(500);
   });
 
   it("rejects forged initData with a generic error", async () => {
@@ -53,17 +70,15 @@ describe("auth flow", () => {
     const res = await handle(post("/api/auth", { initData: forged }), makeEnv(db), NOW);
     expect(res.status).toBe(401);
     expect(await res.json()).toEqual({ error: "invalid_init_data" });
-    expect(db.users.size).toBe(0);
+    expect(db.row<{ n: number }>("SELECT COUNT(*) AS n FROM users")?.n).toBe(0);
   });
 
   it("blocks banned users at login and on later requests", async () => {
     const token = await login(42);
-    db.users.get(42)!.is_banned = 1;
-    const me = await handle(get("/api/me", token), makeEnv(db), NOW + 1);
-    expect(me.status).toBe(403);
+    db.exec("UPDATE users SET is_banned = 1 WHERE tg_id = 42");
+    expect((await handle(get("/api/me", token), makeEnv(db), NOW + 1)).status).toBe(403);
     const initData = buildInitData(userFields(42, NOW - 5));
-    const again = await handle(post("/api/auth", { initData }), makeEnv(db), NOW);
-    expect(again.status).toBe(403);
+    expect((await handle(post("/api/auth", { initData }), makeEnv(db), NOW)).status).toBe(403);
   });
 
   it("requires a valid bearer token on protected routes", async () => {
@@ -73,10 +88,9 @@ describe("auth flow", () => {
 
   it("confirms age once and keeps the first timestamp", async () => {
     const token = await login(42);
-    const first = await handle(post("/api/age-confirm", { confirmed: true }, token), makeEnv(db), NOW + 10);
-    expect(first.status).toBe(200);
+    expect((await handle(post("/api/age-confirm", { confirmed: true }, token), makeEnv(db), NOW + 10)).status).toBe(200);
     await handle(post("/api/age-confirm", { confirmed: true }, token), makeEnv(db), NOW + 99);
-    expect(db.users.get(42)?.age_confirmed_at).toBe(NOW + 10);
+    expect(db.row<{ age_confirmed_at: number }>("SELECT age_confirmed_at FROM users WHERE tg_id = ?", 42)?.age_confirmed_at).toBe(NOW + 10);
     const me = await handle(get("/api/me", token), makeEnv(db), NOW + 100);
     expect(((await me.json()) as { user: { ageConfirmed: boolean } }).user.ageConfirmed).toBe(true);
   });
@@ -85,7 +99,7 @@ describe("auth flow", () => {
     const token = await login(42);
     const res = await handle(post("/api/age-confirm", { confirmed: "yes" }, token), makeEnv(db), NOW + 1);
     expect(res.status).toBe(400);
-    expect(db.users.get(42)?.age_confirmed_at).toBeNull();
+    expect(db.row<{ age_confirmed_at: number | null }>("SELECT age_confirmed_at FROM users WHERE tg_id = ?", 42)?.age_confirmed_at).toBeNull();
   });
 
   it("refreshes the session", async () => {
@@ -94,8 +108,7 @@ describe("auth flow", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as { token: string; expiresAt: number };
     expect(body.expiresAt).toBe(NOW + 1800 + 3600);
-    const me = await handle(get("/api/me", body.token), makeEnv(db), NOW + 1801);
-    expect(me.status).toBe(200);
+    expect((await handle(get("/api/me", body.token), makeEnv(db), NOW + 1801)).status).toBe(200);
   });
 });
 
@@ -117,10 +130,9 @@ describe("http layer", () => {
     expect(other.headers.get("Access-Control-Allow-Origin")).toBeNull();
   });
 
-  it("returns 404 for unknown routes and 500 when secrets are missing", async () => {
+  it("returns 404 for unknown routes and 500 when BOT_TOKEN is missing", async () => {
     expect((await handle(get("/nope"), makeEnv(db), NOW)).status).toBe(404);
-    const res = await handle(get("/api/me"), makeEnv(db, { SESSION_SECRET: "short" }), NOW);
-    expect(res.status).toBe(500);
+    expect((await handle(get("/api/me"), makeEnv(db, { BOT_TOKEN: "" }), NOW)).status).toBe(500);
   });
 
   it("rejects non-JSON and oversized bodies", async () => {
