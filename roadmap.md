@@ -259,7 +259,10 @@ Motion must stay readable while detail must not.
 - [x] Session issue and refresh: `apps/worker/src/lib/session.ts` (1h token, refresh until 12h after login)
 - [x] Age confirmation (18+) stored: `POST /api/age-confirm`
 - [x] Tests: 22 passing (initData, session, API flow). Typecheck clean.
-- [ ] Deploy: create D1, set `BOT_TOKEN` and `SESSION_SECRET`, run migration, verify with a real Telegram initData (owner)
+- [x] D1 `private-school` created, `0001_init.sql` applied (migration tracked, so wrangler will not re-run it)
+- [ ] Connect repo in Cloudflare dashboard (Workers Builds): root `apps/worker`, deploy command `npx wrangler deploy`
+- [ ] Set secrets `BOT_TOKEN`, `SESSION_SECRET` after the first deploy
+- [ ] Verify with a real Telegram initData (Phase 5)
 
 ### Phase 2 — Content pipeline
 - [ ] `scripts/prepare.sh` (faststart + blur + SQL output)

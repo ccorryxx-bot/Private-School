@@ -5,7 +5,7 @@ compatibility_date = "2025-09-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "private-school"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "539a2f54-3b04-4af5-8ce6-d430be10b4a2"
 migrations_dir = "../../db/migrations"
 
 [vars]
