@@ -18,20 +18,15 @@ export interface Env {
   PROCESSOR_TOKEN?: string;
   /** Raw upload size cap in bytes for PUT /admin/videos/:id/raw. Defaults to 2 GiB. */
   MAX_UPLOAD_BYTES?: string;
-  /** Comma-separated admin emails allowed through Cloudflare Access (lowercase-compared). */
-  ADMIN_EMAILS?: string;
-  /** Cloudflare Access application audience (AUD) tag checked on dashboard JWTs. */
-  ACCESS_AUD?: string;
-  /** Zero Trust team domain, e.g. "your-team.cloudflareaccess.com". Builds the JWKS URL + iss check. */
-  ACCESS_TEAM_DOMAIN?: string;
-  /** Explicit JWKS URL override. Defaults to https://<team>/cdn-cgi/access/certs. */
-  ACCESS_JWKS_URL?: string;
-  /** Literal JWKS JSON override for tests/offline dev only. Never set in production. */
-  ACCESS_JWKS_JSON?: string;
-  /** "true" lets local dev skip Access. Honored only outside production (see lib/access.ts). */
+  /** Dashboard password checked by POST /admin/login (secret, wrangler secret). */
+  ADMIN_DASHBOARD_PASSWORD?: string;
+  /** Optional override for the dashboard session signing key (secret). When
+   *  absent the key derives from BOT_TOKEN + the password digest, so rotating
+   *  the password invalidates sessions. */
+  ADMIN_SESSION_SECRET?: string;
+  /** "true" lets local dev skip the dashboard password. Honored only outside
+   *  production (see lib/admin-auth.ts). Never enable in production. */
   ADMIN_DEV_MODE?: string;
-  /** Identity reported by the dev bypass. Defaults to dev@localhost. */
-  ADMIN_DEV_EMAIL?: string;
   /** Deployment environment name. The exact value "production" hard-disables the dev bypass. */
   ENVIRONMENT?: string;
 }

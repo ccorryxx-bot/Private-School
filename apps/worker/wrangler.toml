@@ -15,7 +15,8 @@ binding = "MEDIA"
 bucket_name = "private-school-media"
 
 [vars]
-# Exact origin of the mini app (https://...). Empty = no CORS headers (same-origin).
+# Exact origin allowed by CORS. Phase 2: the admin dashboard's workers.dev
+# origin (https://private-school-admin.<subdomain>.workers.dev).
 ALLOWED_ORIGIN = ""
 # Max age of Telegram initData accepted at /api/auth
 INIT_DATA_MAX_AGE_SEC = "3600"
@@ -28,12 +29,12 @@ MINI_APP_URL = ""
 #   wrangler secret put BOT_TOKEN
 #   wrangler secret put SESSION_SECRET
 #   wrangler secret put PROCESSOR_TOKEN
+#   wrangler secret put ADMIN_DASHBOARD_PASSWORD
+#   wrangler secret put ADMIN_SESSION_SECRET   (optional signing-key override)
 # Local dev: put them in apps/worker/.dev.vars (git-ignored)
 #
 # Phase 2 admin dashboard (non-secret vars; uncomment + fill per account):
 # MAX_UPLOAD_BYTES = "2147483648"
-# ADMIN_EMAILS = "owner@example.com"
-# ACCESS_AUD = "<access-application-aud-tag>"
-# ACCESS_TEAM_DOMAIN = "your-team.cloudflareaccess.com"
 # ADMIN_DEV_MODE = "false"
 # ENVIRONMENT = "production"
+# Dashboard auth is password-only (POST /admin/login). No email/Access vars.

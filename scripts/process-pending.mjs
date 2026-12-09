@@ -8,8 +8,7 @@
  * POST complete (or fail with the stderr tail). Raw original stays in R2.
  *
  * Env: API_BASE, PROCESSOR_TOKEN, RCLONE_REMOTE (e.g. cf:private-school-media)
- * Optional: CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET (Access service token,
- * only if Cloudflare Access fronts /admin/*), POLL_SEC (default 10).
+ * Optional: POLL_SEC (default 10).
  * Flags: --once (one job then exit), --keep-outputs (keep temp dir so the blur
  * file can be watched locally for the blur-strength review).
  */
@@ -129,14 +128,10 @@ async function checkTools() {
 
 // ----------------------------------------------------------------------- API
 
-function makeApi({ apiBase, processorToken, accessClientId, accessClientSecret }) {
+function makeApi({ apiBase, processorToken }) {
   const base = apiBase.replace(/\/+$/, "");
   async function api(path, { method = "GET", body } = {}) {
     const headers = { Authorization: `Bearer ${processorToken}` };
-    if (accessClientId && accessClientSecret) {
-      headers["CF-Access-Client-Id"] = accessClientId;
-      headers["CF-Access-Client-Secret"] = accessClientSecret;
-    }
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const res = await fetch(`${base}${path}`, {
       method,
@@ -303,12 +298,7 @@ async function main() {
 
   await checkTools();
 
-  const api = makeApi({
-    apiBase,
-    processorToken,
-    accessClientId: process.env.CF_ACCESS_CLIENT_ID?.trim(),
-    accessClientSecret: process.env.CF_ACCESS_CLIENT_SECRET?.trim(),
-  });
+  const api = makeApi({ apiBase, processorToken });
   const ctx = { api, remote, keepOutputs };
 
   let stopping = false;

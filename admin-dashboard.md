@@ -10,6 +10,11 @@ browser, then run the processor once per batch on your PC.
 - Raw originals are kept at `raw/{video_id}/source.mp4` (unpublished prefix).
   `videos.is_published` is the publish gate and can only be turned on after
   processing is `ready`.
+- **Dashboard auth is password-only.** `POST /admin/login` checks
+  `ADMIN_DASHBOARD_PASSWORD` and returns a 12-hour HMAC session token (kept in
+  `sessionStorage`, sent as `Authorization: Bearer …`). No email, no username,
+  no Cloudflare Access. The local processor uses a separate
+  `PROCESSOR_TOKEN` and a browser session token never authorizes job calls.
 
 ## Status pipeline
 
@@ -34,7 +39,7 @@ flowchart LR
 
 ## One-time Cloudflare provisioning (owner — not done for you)
 
-Nothing below has been created yet. The bucket, Access app, secrets, and
+Nothing below has been created yet. The bucket, deployments, secrets, and
 remote migration are yours to provision.
 
 ### 1. Create the R2 bucket
@@ -52,54 +57,65 @@ The Worker binding `MEDIA` in `wrangler.toml` already points at this name.
 npm run db:migrate:remote
 ```
 
-### 3. Create the Cloudflare Access application
+### 3. Deploy the API worker and the static dashboard (workers.dev)
 
-Dashboard: Zero Trust → Access → Applications → **Create application**
-(Self-hosted).
+Two separate deployments, cross-origin by design:
 
-- **Name:** `Private School Admin`
-- **Destinations:** the dashboard hostname (path `/`) **and** the API path
-  (`/admin/*`). Verify in your account UI that one application can carry both
-  destinations — this matters because the Worker verifies a **single shared
-  AUD**. Recommended topology: serve the dashboard and the API under **one
-  hostname** (dashboard static app + Worker route/proxy on the same host), so
-  `/admin/*` and `/` share one destination and one AUD.
-- **Policy:** Allow only your admin email(s) (`ADMIN_EMAILS`). Everyone else
-  gets denied by Access; the Worker re-checks the email allowlist itself.
-- **Processor machine:** the local script calls `/admin/jobs/*` with
-  `PROCESSOR_TOKEN`, but Access sits in front of `/admin/*`. Add a **service
-  token** + a Bypass policy for it, then set `CF_ACCESS_CLIENT_ID` /
-  `CF_ACCESS_CLIENT_SECRET` in the script environment (see below).
-- Copy the **Application Audience (AUD) tag** from the app overview page and
-  your team domain (`<team>.cloudflareaccess.com`).
+1. **API worker** (`apps/worker`) → e.g.
+   `https://private-school-api.<subdomain>.workers.dev`
+2. **Static admin app** (`apps/admin`, build output in `dist/`) deployed as
+   its own static site, e.g.
+   `https://private-school-admin.<subdomain>.workers.dev`
+   (Workers Static Assets or Pages — coordinator provisions; the app is a
+   plain static build).
+
+Build the dashboard against the API origin (see `apps/admin/.env.example`):
+
+```powershell
+cd apps\admin
+$env:VITE_API_BASE = "https://private-school-api.<subdomain>.workers.dev"
+npm install
+npm run build
+# deploy apps\admin\dist to the static dashboard deployment
+```
+
+Then set the API worker's `ALLOWED_ORIGIN` var to the dashboard's exact
+origin (`https://private-school-admin.<subdomain>.workers.dev`) and redeploy
+the worker — CORS allows exactly that one origin. (Local dev needs none of
+this: the Vite proxy forwards `/admin` to `wrangler dev`.)
 
 ### 4. Secrets and vars (names only — values never go in git)
 
 ```powershell
-npx wrangler secret put PROCESSOR_TOKEN   # long random token, shared with the local script
-npx wrangler secret put BOT_TOKEN         # existing Phase 1 secret
+npx wrangler secret put PROCESSOR_TOKEN        # long random token, shared with the local script
+npx wrangler secret put ADMIN_DASHBOARD_PASSWORD  # strong dashboard password (only browser credential)
+npx wrangler secret put BOT_TOKEN              # existing Phase 1 secret
+# optional: wrangler secret put ADMIN_SESSION_SECRET  # overrides the derived session signing key
 ```
 
 Vars (in `wrangler.toml` `[vars]` or the dashboard → Settings → Variables):
 
 | Name | Value |
 |---|---|
-| `ADMIN_EMAILS` | comma-separated admin emails, e.g. `you@example.com` |
-| `ACCESS_AUD` | AUD tag from the Access app |
-| `ACCESS_TEAM_DOMAIN` | `<team>.cloudflareaccess.com` |
+| `ALLOWED_ORIGIN` | dashboard origin, e.g. `https://private-school-admin.<subdomain>.workers.dev` |
 | `MAX_UPLOAD_BYTES` | optional upload cap (default 2 GiB) |
 | `ENVIRONMENT` | `production` |
 
-Never set `ACCESS_JWKS_JSON` in production (test-only override) and never set
+**Password rotation:** the session signing key derives from `BOT_TOKEN` plus
+the SHA-256 digest of the stored password, so changing
+`ADMIN_DASHBOARD_PASSWORD` immediately invalidates every outstanding
+dashboard session (everyone logs in again). If `ADMIN_SESSION_SECRET` is set
+it overrides the derived key — rotation then does **not** invalidate
+sessions; unset it to restore rotation-invalidation. Never set
 `ADMIN_DEV_MODE=true` in production — the Worker refuses the dev bypass when
-`ENVIRONMENT=production` anyway.
+`ENVIRONMENT=production` anyway. (There are no email/Access vars anymore.)
 
 ## Local development (blur test)
 
 ```powershell
 # terminal 1 — Worker
 cd apps\worker
-copy .dev.vars.example .dev.vars   # set PROCESSOR_TOKEN there; dev mode is on
+copy .dev.vars.example .dev.vars   # set PROCESSOR_TOKEN + ADMIN_DASHBOARD_PASSWORD; dev mode is on
 npm run dev                        # http://localhost:8787
 
 # terminal 2 — dashboard (proxies /admin to :8787)
@@ -107,6 +123,9 @@ cd apps\admin
 npm install
 npm run dev                        # http://localhost:5174
 ```
+
+With `ADMIN_DEV_MODE=true` locally the dashboard opens straight in (login
+bypass); remove it from `.dev.vars` to test the real password login locally.
 
 Upload a clip in the dashboard, then process it:
 
@@ -129,8 +148,6 @@ rclone lsd cf:
 $env:API_BASE = "http://localhost:8787"
 $env:PROCESSOR_TOKEN = "<same token as PROCESSOR_TOKEN>"
 $env:RCLONE_REMOTE = "cf:private-school-media"
-# only when Access fronts the API:
-# $env:CF_ACCESS_CLIENT_ID = "..."; $env:CF_ACCESS_CLIENT_SECRET = "..."
 
 node scripts\process-pending.mjs --once --keep-outputs
 ```
@@ -156,8 +173,8 @@ clip sizes or upload counts outgrow the proxy.
 - Phase 3 streaming endpoints (`/stream/*`) — published videos are not
   playable yet; this phase is upload + processing only.
 - Telegram mini app (Phase 5).
-- Any actual provisioning/deployment: R2 bucket, Access app, secrets,
-  domains, remote migration (steps above are yours to run).
+- Any actual provisioning/deployment: R2 bucket, worker/static deployments,
+  secrets, domains, remote migration (steps above are yours to run).
 - Presigned multipart upload (see v2 note).
 - Per-video paid window (locked 24h by design).
 - Automated payment verification (manual admin confirm stays).

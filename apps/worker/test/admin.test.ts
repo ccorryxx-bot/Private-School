@@ -1,66 +1,27 @@
-import { generateKeyPairSync, sign as nodeSign, type KeyObject } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { handle } from "../src";
 import type { Env } from "../src/env";
 import { FakeR2, makeEnv, SqliteD1 } from "./helpers";
 
 const NOW = 1_800_000_000;
-const AUD = "test-access-aud-tag";
-const ADMIN_EMAIL = "owner@example.com";
+const DASHBOARD_PASSWORD = "test-dashboard-password-at-least-long";
 const PROCESSOR = "test-processor-token-at-least-long";
-const KID = "test-access-key-1";
-
-const ACCESS_KEYS = generateKeyPairSync("rsa", { modulusLength: 2048 });
-const OTHER_KEYS = generateKeyPairSync("rsa", { modulusLength: 2048 });
-
-function accessJwksJson(): string {
-  const jwk = ACCESS_KEYS.publicKey.export({ format: "jwk" }) as Record<string, string>;
-  jwk.kid = KID;
-  jwk.alg = "RS256";
-  jwk.use = "sig";
-  return JSON.stringify({ keys: [jwk] });
-}
-
-function b64urlJson(value: unknown): string {
-  return Buffer.from(JSON.stringify(value)).toString("base64url");
-}
-
-interface JwtOptions {
-  kid?: string;
-  key?: KeyObject;
-}
-
-function buildJwt(claims: Record<string, unknown>, opts: JwtOptions = {}): string {
-  const header = { alg: "RS256", typ: "JWT", kid: opts.kid ?? KID };
-  const payload = {
-    iss: "https://test-team.cloudflareaccess.com",
-    aud: AUD,
-    exp: NOW + 600,
-    iat: NOW - 10,
-    email: ADMIN_EMAIL,
-    sub: "admin-subject",
-    ...claims,
-  };
-  const input = `${b64urlJson(header)}.${b64urlJson(payload)}`;
-  const sig = nodeSign("sha256", Buffer.from(input), opts.key ?? ACCESS_KEYS.privateKey);
-  return `${input}.${sig.toString("base64url")}`;
-}
+const SESSION_TTL_SEC = 12 * 60 * 60;
 
 let db: SqliteD1;
 let r2: FakeR2;
+let adminToken: string;
 
-beforeEach(() => {
+beforeEach(async () => {
   db = new SqliteD1();
   r2 = new FakeR2();
+  adminToken = await loginToken();
 });
 
 function adminEnv(overrides: Partial<Env> = {}): Env {
   return makeEnv(db, {
     MEDIA: r2 as unknown as R2Bucket,
-    ACCESS_AUD: AUD,
-    ACCESS_TEAM_DOMAIN: "test-team.cloudflareaccess.com",
-    ACCESS_JWKS_JSON: accessJwksJson(),
-    ADMIN_EMAILS: "Owner@Example.com, second@example.com",
+    ADMIN_DASHBOARD_PASSWORD: DASHBOARD_PASSWORD,
     PROCESSOR_TOKEN: PROCESSOR,
     ...overrides,
   });
@@ -68,7 +29,7 @@ function adminEnv(overrides: Partial<Env> = {}): Env {
 
 interface CallOptions {
   env?: Env;
-  jwt?: string;
+  token?: string;
   processor?: string;
   json?: unknown;
   bytes?: Uint8Array;
@@ -78,7 +39,7 @@ interface CallOptions {
 
 async function call(method: string, path: string, opts: CallOptions = {}): Promise<Response> {
   const headers: Record<string, string> = {};
-  if (opts.jwt) headers.Authorization = `Bearer ${opts.jwt}`;
+  if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
   if (opts.processor) headers.Authorization = `Bearer ${opts.processor}`;
   let body: unknown;
   if (opts.json !== undefined) {
@@ -92,8 +53,21 @@ async function call(method: string, path: string, opts: CallOptions = {}): Promi
   return handle(req, opts.env ?? adminEnv(), opts.now ?? NOW);
 }
 
-const adminJwt = () => buildJwt({ email: "Owner@Example.COM" });
-const admin = () => ({ jwt: adminJwt() });
+async function login(
+  password: unknown = DASHBOARD_PASSWORD,
+  opts: { env?: Env; now?: number } = {},
+): Promise<Response> {
+  return call("POST", "/admin/login", { env: opts.env, now: opts.now, json: { password } });
+}
+
+async function loginToken(now = NOW, env?: Env): Promise<string> {
+  const res = await login(DASHBOARD_PASSWORD, { now, env });
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as { token: string };
+  return body.token;
+}
+
+const admin = () => ({ token: adminToken });
 const processor = () => ({ processor: PROCESSOR });
 
 async function createVideo(overrides: Record<string, unknown> = {}, now = NOW): Promise<string> {
@@ -119,65 +93,119 @@ interface JobRow {
   video_id: string;
   status: string;
   error_text: string | null;
+  created_by: string;
   started_at: number | null;
   finished_at: number | null;
 }
 
-describe("Cloudflare Access admin auth", () => {
-  it("accepts a valid RS256 JWT for an allowlisted email (case-insensitive)", async () => {
-    const res = await call("GET", "/admin/me", admin());
+describe("password dashboard auth", () => {
+  it("logs in with the dashboard password and issues a 12h session token", async () => {
+    const res = await login();
     expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toMatchObject({ email: ADMIN_EMAIL, admin: true, dev: false });
+    const body = (await res.json()) as { token: string; expiresAt: number };
+    expect(body.token).toMatch(/^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+    expect(body.expiresAt).toBe(NOW + SESSION_TTL_SEC);
+    expect(JSON.stringify(body)).not.toContain(DASHBOARD_PASSWORD);
+
+    const me = await call("GET", "/admin/me", admin());
+    expect(me.status).toBe(200);
+    const meBody = (await me.json()) as Record<string, unknown>;
+    expect(meBody).toMatchObject({ admin: true, dev: false, devMode: false });
+    expect(meBody).not.toHaveProperty("email");
   });
 
-  it("rejects missing and garbage tokens", async () => {
+  it("rejects wrong, missing and non-string passwords with a generic 401", async () => {
+    for (const bad of ["wrong-password", "", 12345, null]) {
+      const res = await login(bad);
+      expect(res.status).toBe(401);
+      await expect(res.json()).resolves.toEqual({ error: "unauthorized" });
+    }
+    const missing = await call("POST", "/admin/login", { json: {} });
+    expect(missing.status).toBe(401);
+  });
+
+  it("rejects missing and garbage session tokens", async () => {
     expect((await call("GET", "/admin/me")).status).toBe(401);
-    expect((await call("GET", "/admin/me", { jwt: "not-a-jwt" })).status).toBe(401);
+    expect((await call("GET", "/admin/me", { token: "not-a-token" })).status).toBe(401);
+    expect((await call("GET", "/admin/me", { token: "v1.bad.sig" })).status).toBe(401);
   });
 
-  it("rejects a JWT with the wrong audience", async () => {
-    const res = await call("GET", "/admin/me", { jwt: buildJwt({ aud: "some-other-app" }) });
-    expect(res.status).toBe(401);
+  it("rejects tampered tokens (signature and payload)", async () => {
+    const parts = adminToken.split(".");
+    const sig = parts[2] ?? "";
+    const flippedSig = `${sig.slice(0, -1)}${sig.endsWith("A") ? "B" : "A"}`;
+    expect(
+      (await call("GET", "/admin/me", { token: `${parts[0]}.${parts[1]}.${flippedSig}` })).status,
+    ).toBe(401);
+
+    const body = parts[1] ?? "";
+    const flippedBody = `${body[0] === "A" ? "B" : "A"}${body.slice(1)}`;
+    expect(
+      (await call("GET", "/admin/me", { token: `${parts[0]}.${flippedBody}.${sig}` })).status,
+    ).toBe(401);
   });
 
-  it("rejects an expired JWT", async () => {
-    const res = await call("GET", "/admin/me", { jwt: buildJwt({ exp: NOW - 3600 }) });
-    expect(res.status).toBe(401);
+  it("rejects an expired session token", async () => {
+    expect((await call("GET", "/admin/me", { ...admin(), now: NOW + SESSION_TTL_SEC - 1 })).status).toBe(200);
+    expect((await call("GET", "/admin/me", { ...admin(), now: NOW + SESSION_TTL_SEC })).status).toBe(401);
+    expect((await call("GET", "/admin/me", { ...admin(), now: NOW + SESSION_TTL_SEC + 3600 })).status).toBe(401);
   });
 
-  it("rejects a JWT signed by an unknown key and one with an unknown kid", async () => {
-    const wrongKey = await call("GET", "/admin/me", { jwt: buildJwt({}, { key: OTHER_KEYS.privateKey }) });
-    expect(wrongKey.status).toBe(401);
-    const wrongKid = await call("GET", "/admin/me", { jwt: buildJwt({}, { kid: "nope" }) });
-    expect(wrongKid.status).toBe(401);
+  it("500s browser routes when the dashboard password is not configured, processor still works", async () => {
+    const env = adminEnv({ ADMIN_DASHBOARD_PASSWORD: undefined });
+    const loginRes = await login(DASHBOARD_PASSWORD, { env });
+    expect(loginRes.status).toBe(500);
+    await expect(loginRes.json()).resolves.toEqual({ error: "dashboard_not_configured" });
+
+    expect((await call("GET", "/admin/me", { env, token: adminToken })).status).toBe(500);
+    expect((await call("GET", "/admin/videos", { env, token: adminToken })).status).toBe(500);
+
+    const proc = await call("GET", "/admin/jobs/next", { env, ...processor() });
+    expect(proc.status).toBe(200);
+    await expect(proc.json()).resolves.toEqual({ job: null });
   });
 
-  it("forbids a valid Access user who is not on the email allowlist", async () => {
-    const res = await call("GET", "/admin/me", { jwt: buildJwt({ email: "stranger@example.com" }) });
-    expect(res.status).toBe(403);
-    await expect(res.json()).resolves.toEqual({ error: "forbidden" });
+  it("password rotation invalidates outstanding sessions", async () => {
+    const rotated = adminEnv({ ADMIN_DASHBOARD_PASSWORD: "rotated-dashboard-password-long" });
+    expect((await call("GET", "/admin/me", { env: rotated, token: adminToken })).status).toBe(401);
+
+    const rotatedLogin = await login("rotated-dashboard-password-long", { env: rotated });
+    expect(rotatedLogin.status).toBe(200);
+    const newToken = ((await rotatedLogin.json()) as { token: string }).token;
+    expect((await call("GET", "/admin/me", { env: rotated, token: newToken })).status).toBe(200);
+    // and the old password no longer logs in under the rotated env
+    expect((await login(DASHBOARD_PASSWORD, { env: rotated })).status).toBe(401);
   });
 
-  it("fails closed (500) when Access is not configured at all", async () => {
-    const env = adminEnv({ ACCESS_AUD: undefined, ACCESS_JWKS_JSON: undefined });
-    expect((await call("GET", "/admin/me", { env, jwt: adminJwt() })).status).toBe(500);
+  it("honors ADMIN_SESSION_SECRET as the signing-key override", async () => {
+    const secretEnv = adminEnv({ ADMIN_SESSION_SECRET: "test-admin-session-secret-32chars!" });
+    const secretToken = await loginToken(NOW, secretEnv);
+    expect((await call("GET", "/admin/me", { env: secretEnv, token: secretToken })).status).toBe(200);
+    // a token minted under the derived key does not verify under the override
+    expect((await call("GET", "/admin/me", { env: secretEnv, token: adminToken })).status).toBe(401);
   });
 
   it("honors the dev bypass locally, but never in production", async () => {
     const devEnv = adminEnv({
-      ACCESS_AUD: undefined,
-      ACCESS_JWKS_JSON: undefined,
-      ADMIN_EMAILS: undefined,
+      ADMIN_DASHBOARD_PASSWORD: undefined,
       ADMIN_DEV_MODE: "true",
       ENVIRONMENT: "development",
     });
     const devRes = await call("GET", "/admin/me", { env: devEnv });
     expect(devRes.status).toBe(200);
-    await expect(devRes.json()).resolves.toMatchObject({ dev: true });
+    await expect(devRes.json()).resolves.toMatchObject({ dev: true, devMode: true });
+
+    const devLogin = await login("anything", { env: devEnv });
+    expect(devLogin.status).toBe(200);
+    await expect(devLogin.json()).resolves.toMatchObject({ token: null, dev: true });
 
     const prodEnv = adminEnv({ ADMIN_DEV_MODE: "true", ENVIRONMENT: "production" });
     expect((await call("GET", "/admin/me", { env: prodEnv })).status).toBe(401);
     expect((await call("GET", "/admin/me", { env: prodEnv, ...admin() })).status).toBe(200);
+  });
+
+  it("browser session token never authorizes processor endpoints", async () => {
+    expect((await call("GET", "/admin/jobs/next", admin())).status).toBe(401);
   });
 });
 
@@ -268,6 +296,7 @@ describe("raw upload", () => {
     expect(job).toMatchObject({
       video_id: videoId,
       status: "queued",
+      created_by: "admin",
       started_at: null,
       finished_at: null,
     });
@@ -304,7 +333,7 @@ describe("raw upload", () => {
     // createVideo used the default env; the row exists either way (shared db).
     const res = await call("PUT", `/admin/videos/${videoId}/raw`, {
       env,
-      jwt: adminJwt(),
+      token: adminToken,
       bytes: new TextEncoder().encode("0123456789"),
     });
     expect(res.status).toBe(413);

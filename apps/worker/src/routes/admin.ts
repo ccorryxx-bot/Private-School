@@ -1,12 +1,20 @@
 import type { Env } from "../env";
-import { isDevMode, requireAdmin, requireProcessor } from "../lib/access";
+import {
+  isDevMode,
+  issueAdminToken,
+  requireAdmin,
+  requireProcessor,
+  verifyDashboardPassword,
+} from "../lib/admin-auth";
 import { bytesToHex } from "../lib/encoding";
 import { HttpError, json, readJson } from "../lib/http";
+import { adminSessionSecret } from "../lib/secrets";
 
 /**
  * Phase 2 admin dashboard API (/admin/*).
  * Two trust boundaries share this router:
- *  - Dashboard calls (me/videos/raw/publish/retry): Cloudflare Access JWT + ADMIN_EMAILS.
+ *  - Browser dashboard (login/me/videos/raw/publish/retry): password login
+ *    session token (see lib/admin-auth.ts).
  *  - Local processor calls (jobs/next, complete, fail): PROCESSOR_TOKEN bearer.
  * The Worker is the control plane; ffmpeg runs only on the owner's PC.
  */
@@ -143,10 +151,35 @@ function paramId(raw: string): string {
   }
 }
 
+/**
+ * POST /admin/login {password} -> {token, expiresAt}
+ * Password-only (no email/username). Generic 401 on any mismatch; the
+ * password is never logged or returned. Missing server-side password config
+ * is a 500 here and on every browser route — processor routes unaffected.
+ * In local dev (ADMIN_DEV_MODE, never production) returns a null token and
+ * the dev bypass on requireAdmin carries the session.
+ */
+async function handleLogin(req: Request, env: Env, now: number): Promise<Response> {
+  if (isDevMode(env)) {
+    return json({ token: null, expiresAt: null, dev: true });
+  }
+  if (!env.ADMIN_DASHBOARD_PASSWORD) throw new HttpError(500, "dashboard_not_configured");
+
+  const body = await readJson(req);
+  const provided = typeof body.password === "string" ? body.password : "";
+  const ok = await verifyDashboardPassword(provided, env);
+  if (!ok) throw new HttpError(401, "unauthorized");
+
+  const secret = await adminSessionSecret(env);
+  if (!secret) throw new HttpError(500, "dashboard_not_configured");
+  const { token, claims } = await issueAdminToken(secret, now);
+  return json({ token, expiresAt: claims.exp });
+}
+
 /** GET /admin/me */
 async function handleMe(req: Request, env: Env, now: number): Promise<Response> {
   const admin = await requireAdmin(req, env, now);
-  return json({ email: admin.email, admin: true, dev: admin.dev, devMode: isDevMode(env) });
+  return json({ admin: true, dev: admin.dev, devMode: isDevMode(env) });
 }
 
 /** GET /admin/videos — every video with its latest upload job. */
@@ -325,7 +358,7 @@ async function handleUploadRaw(
      VALUES (?1, ?2, ?3, 'queued', NULL, ?4, ?5, ?5, NULL, NULL)
      RETURNING ${JOB_COLS}`,
   )
-    .bind(jobId, videoId, rawKey, admin.email, now)
+    .bind(jobId, videoId, rawKey, admin.createdBy, now)
     .first<JobRow>();
   if (!job) throw new HttpError(500, "job_create_failed");
 
@@ -534,6 +567,9 @@ export async function handleAdmin(
   const seg = pathname.split("/").filter((s) => s.length > 0);
   const method = req.method;
 
+  if (seg[0] === "admin" && seg.length === 2 && seg[1] === "login" && method === "POST") {
+    return handleLogin(req, env, now);
+  }
   if (seg[0] === "admin" && seg.length === 2 && seg[1] === "me" && method === "GET") {
     return handleMe(req, env, now);
   }

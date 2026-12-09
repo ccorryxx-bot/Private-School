@@ -5,6 +5,8 @@ import {
   createVideo,
   getMe,
   listVideos,
+  login as apiLogin,
+  logout as clearSession,
   retryJob,
   setPublished,
   uploadRaw,
@@ -16,10 +18,13 @@ const PRESETS = [15, 30, 60, 90];
 const CURRENCIES = ["MMK", "USD", "THB", "SGD"];
 const PREVIEW_MAX = 86400;
 
-type MeState = "loading" | "ok" | "denied" | "error";
+type MeState = "loading" | "login" | "ok" | "error";
 const meState = ref<MeState>("loading");
 const me = ref<AdminMe | null>(null);
 const meError = ref("");
+const password = ref("");
+const loginBusy = ref(false);
+const loginErr = ref("");
 
 const videos = ref<AdminVideo[]>([]);
 const videosLoading = ref(false);
@@ -58,13 +63,13 @@ function humanError(err: unknown): string {
         return "ဖိုင်ကြီးလွန်းပါတယ် (server size limit)";
       case "storage_not_configured":
         return "R2 storage မချိတ်ရသေးဘူး (MEDIA binding စစ်ပါ)";
-      case "access_not_configured":
-        return "Access config မရှိသေးဘူး (server env စစ်ပါ)";
+      case "dashboard_not_configured":
+        return "Dashboard password (ADMIN_DASHBOARD_PASSWORD) server မှာ မရှိသေးဘူး";
       case "processor_not_configured":
         return "PROCESSOR_TOKEN config မရှိသေးဘူး";
       case "unauthorized":
       case "forbidden":
-        return "Admin session မရှိဘူး — Access နဲ့ ပြန်ဝင်ပါ";
+        return "Session မရှိဘူး / expired ဖြစ်သွားပြီ — ပြန်ဝင်ပါ";
       case "empty_upload":
         return "ဖိုင်ဗလာဖြစ်နေတယ်";
       case "bad_title":
@@ -108,6 +113,17 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** Any 401 sends the dashboard back to the password login screen. */
+function handle401(err: unknown): boolean {
+  if (err instanceof ApiError && err.status === 401) {
+    clearSession();
+    me.value = null;
+    meState.value = "login";
+    return true;
+  }
+  return false;
+}
+
 async function loadMe() {
   meState.value = "loading";
   meError.value = "";
@@ -116,13 +132,37 @@ async function loadMe() {
     meState.value = "ok";
     await loadVideos();
   } catch (err) {
-    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-      meState.value = "denied";
-    } else {
-      meState.value = "error";
-      meError.value = humanError(err);
-    }
+    if (handle401(err)) return;
+    meState.value = "error";
+    meError.value = humanError(err);
   }
+}
+
+async function submitLogin() {
+  if (loginBusy.value) return;
+  loginErr.value = "";
+  loginBusy.value = true;
+  try {
+    await apiLogin(password.value);
+    password.value = "";
+    await loadMe();
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) {
+      loginErr.value = "Password မှားနေတယ်";
+    } else {
+      loginErr.value = humanError(err);
+    }
+  } finally {
+    loginBusy.value = false;
+  }
+}
+
+function doLogout() {
+  clearSession();
+  password.value = "";
+  loginErr.value = "";
+  me.value = null;
+  meState.value = "login";
 }
 
 async function loadVideos(silent = false) {
@@ -131,6 +171,7 @@ async function loadVideos(silent = false) {
   try {
     videos.value = (await listVideos()).videos;
   } catch (err) {
+    if (handle401(err)) return;
     if (!silent) listError.value = humanError(err);
   } finally {
     videosLoading.value = false;
@@ -185,7 +226,9 @@ async function submit() {
     statusMsg.value = "Upload ပြီးပြီ — processor ကို စောင့်ပါ (queued)";
     await loadVideos(true);
   } catch (err) {
-    formErr.value = `${humanError(err)} — ဖိုင်ကို မပြောင်းဘဲ Upload ပြန်နှိပ်လို့ရပါတယ် (draft ကို ပြန်သုံးမယ်)`;
+    if (!handle401(err)) {
+      formErr.value = `${humanError(err)} — ဖိုင်ကို မပြောင်းဘဲ Upload ပြန်နှိပ်လို့ရပါတယ် (draft ကို ပြန်သုံးမယ်)`;
+    }
   } finally {
     uploading.value = false;
     progress.value = -1;
@@ -208,7 +251,7 @@ async function runAction(id: string, fn: () => Promise<void>) {
     await fn();
     await loadVideos(true);
   } catch (err) {
-    actionError.value = humanError(err);
+    if (!handle401(err)) actionError.value = humanError(err);
   } finally {
     setBusy(id, false);
   }
@@ -253,8 +296,17 @@ onUnmounted(() => {
   <div class="page">
     <header class="topbar">
       <div class="brand">Private School</div>
-      <span v-if="meState === 'ok' && me" class="chip">{{ me.email }}</span>
-      <span v-else class="chip">Admin</span>
+      <div class="topbar-actions">
+        <span class="chip">Admin</span>
+        <button
+          v-if="meState === 'ok'"
+          class="btn btn-ghost btn-small"
+          type="button"
+          @click="doLogout"
+        >
+          Logout
+        </button>
+      </div>
     </header>
 
     <!-- identity states -->
@@ -262,18 +314,33 @@ onUnmounted(() => {
       <p class="hint">Checking…</p>
     </div>
 
-    <div v-else-if="meState === 'denied'" class="center-state">
+    <div v-else-if="meState === 'login'" class="center-state">
       <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect x="4" y="10" width="16" height="11" rx="3" />
         <path d="M8 10V7a4 4 0 0 1 8 0v1" />
         <circle cx="12" cy="15.5" r="1.6" fill="currentColor" stroke="none" />
       </svg>
-      <h2 class="section-title" style="margin-top: 0">ဝင်ရောက်ခွင့် မရှိပါ</h2>
-      <p class="hint">
-        Admin email allowlist ထဲမှာ ပါမှ dashboard သုံးလို့ရမယ်။<br />
-        Cloudflare Access နဲ့ login ဝင်ပြီးရင် ထပ်စစ်ကြည့်ပါ။
-      </p>
-      <button class="btn btn-ghost" type="button" @click="loadMe">ထပ်စစ်ရန်</button>
+      <h2 class="section-title" style="margin-top: 0">Dashboard Login</h2>
+      <p class="hint">Password ထည့်ပါ — session က 12 နာရီ အသက်ရှင်မယ်</p>
+      <form class="login-form card" @submit.prevent="submitLogin">
+        <div class="field">
+          <label for="password">Password</label>
+          <input
+            id="password"
+            v-model="password"
+            class="input"
+            type="password"
+            autocomplete="current-password"
+            placeholder="••••••••"
+            :disabled="loginBusy"
+          />
+        </div>
+        <p v-if="loginErr" class="error-text">{{ loginErr }}</p>
+        <button class="btn btn-primary btn-block" type="submit" :disabled="loginBusy || !password">
+          <span v-if="loginBusy" class="spinner" aria-hidden="true"></span>
+          <span>{{ loginBusy ? "Logging in…" : "Login" }}</span>
+        </button>
+      </form>
     </div>
 
     <div v-else-if="meState === 'error'" class="center-state">
@@ -288,7 +355,7 @@ onUnmounted(() => {
     </div>
 
     <template v-else>
-      <div v-if="me?.dev" class="chip chip-lime" style="margin-bottom: 8px">Dev mode — Access bypass</div>
+      <div v-if="me?.dev" class="chip chip-lime" style="margin-bottom: 8px">Dev mode — login bypass</div>
 
       <!-- upload form -->
       <h2 class="section-title">Video အသစ် Upload</h2>

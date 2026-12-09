@@ -29,10 +29,49 @@ export interface AdminVideo {
 }
 
 export interface AdminMe {
-  email: string;
   admin: boolean;
   dev: boolean;
   devMode: boolean;
+}
+
+export interface LoginResult {
+  token: string | null;
+  expiresAt: number | null;
+  dev?: boolean;
+}
+
+/** Worker API origin. Empty = same origin (local dev proxy). Production
+ *  static build sets VITE_API_BASE to the API's workers.dev URL. */
+const API_BASE = (((import.meta.env.VITE_API_BASE as string | undefined) ?? "") as string).replace(
+  /\/+$/,
+  "",
+);
+
+const TOKEN_KEY = "ps_admin_token";
+
+export function getToken(): string | null {
+  try {
+    return sessionStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setToken(token: string): void {
+  try {
+    sessionStorage.setItem(TOKEN_KEY, token);
+  } catch {
+    // storage unavailable (private mode) — session simply will not persist
+  }
+}
+
+/** Logout: drop the dashboard session token. */
+export function logout(): void {
+  try {
+    sessionStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // ignore
+  }
 }
 
 export class ApiError extends Error {
@@ -60,13 +99,25 @@ async function toApiError(res: Response): Promise<ApiError> {
 }
 
 async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
-    credentials: "same-origin",
-    headers: { Accept: "application/json", ...(init?.body ? { "Content-Type": "application/json" } : {}) },
-    ...init,
-  });
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    ...(init?.body ? { "Content-Type": "application/json" } : {}),
+  };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${API_BASE}${path}`, { headers, ...init });
   if (!res.ok) throw await toApiError(res);
   return (await res.json()) as T;
+}
+
+/** Password-only login. Stores the issued session token (when non-null). */
+export async function login(password: string): Promise<LoginResult> {
+  const result = await apiJson<LoginResult>("/admin/login", {
+    method: "POST",
+    body: JSON.stringify({ password }),
+  });
+  if (result.token) setToken(result.token);
+  return result;
 }
 
 export function getMe(): Promise<AdminMe> {
@@ -105,9 +156,10 @@ export function uploadRaw(
 ): Promise<{ job: AdminJob; videoId: string; rawKey: string }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("PUT", `/admin/videos/${encodeURIComponent(videoId)}/raw`);
-    xhr.withCredentials = true;
+    xhr.open("PUT", `${API_BASE}/admin/videos/${encodeURIComponent(videoId)}/raw`);
     xhr.setRequestHeader("Accept", "application/json");
+    const token = getToken();
+    if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
     xhr.upload.onprogress = (event) => {
       onProgress(event.lengthComputable ? Math.round((event.loaded / event.total) * 100) : -1);
     };
