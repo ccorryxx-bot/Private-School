@@ -223,8 +223,43 @@ export function submitPay(
   });
 }
 
-export function fetchPlay(videoId: string): Promise<PlayInfo> {
-  return apiJson(`/api/videos/${encodeURIComponent(videoId)}/play`, { method: "POST" });
+export function fetchPlay(videoId: string, sessionId?: string): Promise<PlayInfo> {
+  return apiJson(`/api/videos/${encodeURIComponent(videoId)}/play`, {
+    method: "POST",
+    ...(sessionId ? { body: JSON.stringify({ sessionId }) } : {}),
+  });
+}
+
+/**
+ * Keeps the claimed playback session (Phase 6 concurrent limit) alive.
+ * Throws ApiError session_expired (409) when the slot is gone — the player
+ * then re-claims through /play or hands over to the stream-in-use screen.
+ */
+export function heartbeatStreamSession(
+  videoId: string,
+  sessionId: string,
+): Promise<{ ok: boolean; expiresAt: number }> {
+  return apiJson("/api/stream-session/heartbeat", {
+    method: "POST",
+    body: JSON.stringify({ videoId, sessionId }),
+  });
+}
+
+/** Fire-and-forget session release on unmount. keepalive lets it survive navigation. */
+export function releaseStreamSession(videoId: string, sessionId: string): void {
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    "Content-Type": "application/json",
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  void fetch(`${API_BASE}/api/stream-session/release`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ videoId, sessionId }),
+    keepalive: true,
+  }).catch(() => {
+    // best effort — the slot frees itself at the stale bound anyway
+  });
 }
 
 /** Fire-and-forget resume-position save. keepalive lets it survive unmount. */

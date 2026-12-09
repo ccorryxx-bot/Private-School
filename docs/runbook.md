@@ -1,0 +1,335 @@
+﻿# Runbook — Private School (owner ops)
+
+Admin လုပ်ငန်းအားလုံး **main bot** တွင်သာ လုပ်သည်။ Admin မဟုတ်သော user ကို bot က
+အကြောင်းမပြန်ဘူး (လျှို့ဝှက်ချက် မဟုတ်ပေမယ့် စည်းကမ်းအဖြစ် ထိုအတိုင်းထားသည်)။
+Mini app နှင့် API ကို deploy လုပ်ပြီးသားအတိုင်းသုံးသည် — deploy အဆင့်များ:
+`apps/worker` တွင် `npm run deploy` (Worker) နှင့် `apps/miniapp` တွင်
+`npm run build` + deploy (mini app)။
+
+> `<...>` သည် ဖြည့်ရမည့် တန်ဖိုးဖြစ်သည်။ SQL များကို မပြောင်းလဲမီ အမြဲ
+> `SELECT` ဖြင့် အရင်စစ်ပါ။
+
+---
+
+## 1. Payment confirm / reject (နေ့တိုင်း)
+
+1. Bot တွင် `/pending` — စောင့်နေသော payments စာရင်းနှင့် Confirm/Reject buttons ပေါ်လာမည်။
+2. **Wallet app တွင် txn id ကို အရင် တိုက်စစ်ပါ** (ငွေဝင်ရောက်မှု၊ ပမာဏ၊ အချိန်)။
+3. မှန်လျှင် **Confirm** ခလုတ် သို့မဟုတ် `/confirm <entitlement id>`။
+   မှားလျှင် **Reject** ခလုတ် သို့မဟုတ် `/reject <entitlement id>`။
+4. တစ်ခါ ဆုံးဖြတ်ပြီးသော payment ကို ထပ်နှိပ်လျှင် "already decided" ဟုသာ ပြပြီး
+   status/author မပြောင်းဘူး (နှစ်ယောက် ပြိုင်တူ နှိပ်လည်း တစ်ကြိမ်သာ အကျုံးဝင်သည်)။
+5. User ကို bot message ပို့သည် — သို့သော် မပို့မိလျှင်လည်း mini app က `/state`
+   poll လုပ်ပြီး unlock လုပ်ပေးသည်။
+
+မှတ်ချက်: Reject လုပ်လိုက်သော txn id ကို **ပြန် submit လုပ်၍မရပါ** (txn id သည်
+database တွင် UNIQUE ဖြစ်ပြီး rejected ဖြစ်ပြီးနောက်လည်း burned ဖြစ်နေသည်)။
+User ကို အသစ် txn id ဖြင့် ပြန် pay လုပ်ခိုင်းပါ။
+
+## 2. Ban / unban
+
+```
+/ban <tg_id>
+/unban <tg_id>
+```
+
+Ban လုပ်လိုက်သည်နှင့် နောက် request တိုင်းတွင် 403 banned ရသည်: catalog, state,
+progress, `/play`, `/pay`, heartbeat နှင့် stream-session release အပါအဝင်။
+**ရှိပြီးသား stream token** သည် token TTL (≤ 180 စက္ကန့်) ကုန်သည်အထိ ဆက်အလုပ်လုပ်နိုင်သည်
+— stream endpoint ကို ban check မလုပ်ပါ (token signed ဖြစ်ပြီး သက်တမ်းတိုသောကြောင့်)။
+ချက်ချင်း ရပ်ချင်ပါက TTL ကုန်သည်အထိ စောင့်ပါ (မိနစ်အနည်းငယ်သာ)။
+
+## 3. User / stats စစ်ရန်
+
+```
+/user <tg_id>     — user အချက်အလက်၊ totals
+/stats            — Users / Pending / Active / Videos အရေအတွက်
+```
+
+## 4. Extra bots (id only — token မတောင်းပါ)
+
+```
+/bots             — မှတ်ထားသော bot ids စာရင်း (active အရေအတွက် / 20)
+/remove_bot <id>  — bot ကိုပိတ်ပါ (records မဖျက်ပါ)
+/sync_menu        — menu buttons ကို ပြန် sync လုပ်ပါ
+```
+
+စည်းကမ်းများ: token **ဘယ်တော့မှ** မပို့ပါနှင့် (ရောက်လာလျှင် စနစ်က ဖျက်ပြီး ပယ်ချသည်);
+extra bot များကို Telegram API call လုံးဝ မခေါ်ပါ; စုစုပေါင်း live bots 20 ကန့်သတ်သည်
+(main အပါ)။ Extra bot မှ mini app ကိုဖွင့်လျှင် `?b=<bot_id>` ပါသော link ဖြင့်
+ဖွင့်ရပြီး Ed25519 signature ဖြင့် verify လုပ်သည်။ Bot အသစ်ထည့်ခြင်း flow အတွက်
+`/add_bots` command ၏ ညွှန်ကြားချက်ကို လိုက်နာပါ။
+
+## 5. Refund (manual — wallet ပြန်လွှဲပြီး D1 တွင် status ပြောင်းရန်)
+
+အလိုအလျောက် refund မရှိပါ (ဆုံးဖြတ်ချက် A4)။ အဆင့်များ:
+
+1. **Wallet မှ ငွေကို အရင် ပြန်လွှဲပါ။** D1 ကို နောက်မှ ပြင်ပါ။
+2. Refund လုပ်မည့် row ကို အရင် စစ်ပါ:
+
+   ```sql
+   SELECT id, tg_id, video_id, status, txn_id, amount, created_at, confirmed_at, started_at, expires_at
+   FROM entitlements WHERE id = <entitlement id>;
+   ```
+
+3. Window မစတင်သေးသော active (သို့မဟုတ် pending) ကို ပယ်ချရန်:
+
+   ```sql
+   UPDATE entitlements SET status = 'rejected' WHERE id = <id> AND status IN ('pending','active');
+   ```
+
+4. 24h window စတင်ပြီးသော active ကိုပိတ်ရန် — `expired` ပြောင်းပြီး expiry ကို
+   လက်ရှိအချိန်အဖြစ် သတ်မှတ်ပါ (မိနစ်အတွင်း token TTL ကုန်သည်အထိ ရနိုင်သေးသည်):
+
+   ```sql
+   UPDATE entitlements
+      SET status = 'expired', expires_at = <now_epoch>
+    WHERE id = <id> AND status = 'active';
+   ```
+
+   `<now_epoch>` = လက်ရှိ unix seconds (PowerShell:
+   `[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()`)။
+5. အထက်ပါ `SELECT` ကို ထပ်မေးကြည့်ပါ။ User က mini app တွင် နောက် poll တွင်
+   အပြောင်းအလဲကို ချက်ချင်း မြင်ရမည်။
+6. Refunded txn id ကို ပြန်၍ မသုံးနိုင်ပါ (burned)။
+
+Remote D1 run နည်း:
+
+```
+cd apps/worker
+npx wrangler d1 execute private-school --remote --command "<SQL>"
+```
+
+## 6. Video အသစ် ထည့်ခြင်း (end-to-end)
+
+1. Admin dashboard (https://private-school-admin.ccorryxx.workers.dev) တွင် login
+   လုပ်ပါ (dashboard password)။
+2. Video အသစ်ဖန်တီးပါ (title, price, currency, preview seconds)။
+3. Full file ကို upload လုပ်ပါ — multipart upload သည် browser မှ R2 သို့ တိုက်ရိုက်
+   ဖြစ်သည်; internet ပြတ်လျှင် resume လုပ်သည်။ Upload ပြီးလျှင် job သည်
+   `needs_processing` ဖြစ်လာမည်။
+4. **Local processor ကို မောင်းပါ** (ffmpeg သည် Worker တွင် မရပါ — owner PC တွင်):
+
+   ```
+   # env ၃ ခု သတ်မှတ်ပါ: API_BASE, PROCESSOR_TOKEN, RCLONE_REMOTE
+   node scripts/process-pending.mjs --once
+   ```
+
+   Script သည် raw file ကို download လုပ်၍ faststart full + blurred (160p, အသံမပါ)
+   + poster ကို ထုတ်ပြီး ffprobe ဖြင့် duration နှင့် **exact `preview_bytes`**
+   (keyframe boundary တွင် ကွက်တိ) ကို တိုင်းကာ R2 သို့ ပြန် upload လုပ်သည်။
+   Raw original သည် R2 တွင် ဆက်ရှိနေမည်။
+5. Job အောင်မြင်လျှင် dashboard တွင် duration/preview bytes/poster ကို စစ်ပါ။
+   Fail လျှင် error tail ကို ကြည့်ပါ; ပြင်ပြီး job ကို retry လုပ်ပါ။
+6. ကိုယ်တိုင် ကြည့်စမ်းပါ (preview → blur → pay → unlock flow)။
+7. **Publish** လုပ်ပါ။ Publish မလုပ်မချင်း user မမြင်ရပါ။
+
+စည်းကမ်းချက်: performer အားလုံးသည် အရွယ်ရောက်ပြီး သဘောတူညီမှု proof ရှိမှသာ
+upload လုပ်ပါ။ Proof မရှိသော video ကို upload မလုပ်ပါနှင့် (မဖြစ်မနေ စည်းကမ်း)။
+
+## 7. Backup / restore (D1)
+
+Backup (export) — အသစ်ဖိုင်သာ ဖန်တီးသည်, ရှိပြီးသား ဖိုင်ကို overwrite မလုပ်ပါ:
+
+```
+cd apps/worker
+node ../scripts/export-d1.mjs --remote
+```
+
+Output: `backups/private-school-<YYYYMMDD-HHMMSS>.sql` (size + SHA-256 ကို print
+လုပ်ပေးသည် — ထို hash ကို မှတ်ထားပါ)။ `backups/` သည် gitignore ဖြစ်သည်; export
+ဖိုင်များတွင် tg ids နှင့် txn ids ပါသောကြောင့် git/chat ထဲ **မတင်ပါနှင့်**။
+Local export ကိုလိုချင်လျှင် `--remote` ကိုဖြုတ်ပါ (default local)။
+
+Restore (သတိထားရန် — အမှန်တကယ် လိုအပ်မှသာ လုပ်ပါ):
+
+1. အရင် လက်ရှိ DB ကို backup တစ်ခု ပိုထုတ်ပါ (`--remote` အသစ်)။
+2. **Database အသစ်** တစ်ခုဖန်တီးပါ:
+   `npx wrangler d1 create private-school-restore-test`
+3. Export ဖိုင်ကို အသစ် DB ထဲ import လုပ်ပါ:
+   `npx wrangler d1 execute private-school-restore-test --remote --file=<export path>`
+4. Row counts ကို စစ်ပါ (`SELECT COUNT(*) FROM entitlements` စသည်တို့)။
+5. Production ကိုပြောင်းရန် `apps/worker/wrangler.toml` ရှိ `database_id` ကို
+   အသစ် DB id ဖြင့် အစားထိုး၍ deploy လုပ်ခြင်းဖြစ်သည် — **အဆင့် ၁–၄ ပြီးမှသာ**
+   ပြောင်းပါ၊ မဟုတ်လျှင် data ဆုံးရှုံးနိုင်သည်။ (Export/restore လုပ်ငန်းစဉ်ကို
+   local DB ဖြင့် စမ်းသပ်ထားပြီး ဖြစ်သည်; production restore ကိုမူ မစမ်းသပ်ရသေးပါ။)
+
+## 8. R2 token rotation
+
+R2 S3 keys သည် Worker secrets ဖြစ်သည် (`R2_S3_ACCESS_KEY_ID`,
+`R2_S3_SECRET_ACCESS_KEY`; endpoint သည် `wrangler.toml` ရှိ `R2_S3_ENDPOINT`)။
+
+1. Cloudflare dashboard → R2 → Manage R2 API Tokens → အသစ် token ဖန်တီး
+   (Object Read & Write, `private-school-media` bucket)။ အဟောင်း token ကို
+   အသစ် အလုပ်လုပ်သည်ကို မစမ်းမချင်း မဖျက်ပါနှင့်။
+2. Worker secrets များကို အစားထိုးပါ:
+   `npx wrangler secret put R2_S3_ACCESS_KEY_ID` / `..._SECRET_ACCESS_KEY`
+   (apps/worker မှ)၊ ပြီးနောက် `npm run deploy`။
+3. Dashboard upload တစ်ခုဖြင့် စမ်းပါ (multipart init → complete)။
+4. အဆင်ပြေလျှင် အဟောင်း token ကို delete လုပ်ပါ။
+
+## 9. Monitoring / alerts (Cloudflare dashboard — paid tool မလိုပါ)
+
+Observability logs သည် enabled ဖြစ်ပြီး head_sampling_rate = 1.0 ဖြစ်သည်
+(`apps/worker/wrangler.toml`)။ Worker ၏ `console.*` logs များသည်
+dashboard → Workers & Pages → `private-school-api` → Logs တွင် ပေါ်လာမည်
+(`wrangler tail` ဖြင့်လည်း ကြည့်နိုင်သည်)။ အရေးကြီးသော events များ:
+
+- `stream_in_use` (warn) — concurrent limit ဖြင့် ပယ်ချလိုက်သော play
+- `pay_notify_failed`, `notify_admin_failed`, `notify_user_failed` (warn) —
+  Telegram notify မရောက်ခြင်း (unlock ကို block မလုပ်ပါ)
+- `unhandled` (error) — method/path/error name/message; **query string ကို
+  log မလုပ်ပါ** (stream token များ ပါသောကြောင့်)
+- token rejection များသည် log မလုပ်ပါ (401 သာ ပြန်သည်) — volume တိုးလာလျှင်
+  Worker/R2 metrics တွင် မြင်ရမည်။
+
+Notification / alert policy (dashboard တွင် ကိုယ်တိုင် သတ်မှတ်ရန်):
+
+1. Dashboard → Workers & Pages → `private-school-api` → Metrics: requests,
+   errors, duration graphs ကို ကြည့်ပါ; 5xx တက်လာလျှင် Logs တွင် `unhandled`
+   ကို filter လုပ်ကြည့်ပါ။
+2. Dashboard → Notifications → Create notification → Worker ရွေးပါ: errors
+   spike နှင့် deployment failures အတွက် email alert သတ်မှတ်ပါ (သင့်အကောင့်ရှိ
+   options အတိုင်း; exact menu အမည်များသည် Cloudflare UI update နှင့် ပြောင်းနိုင်
+   သည် — verify in dashboard)။
+3. R2 storage/egress နှင့် D1 usage ကိုလည်း Metrics တွင် အပါတ်စဉ် စစ်ပါ
+   (free tier ကန့်သတ်ချက်အတွင်း ရှိနေရန်)။
+
+## 10. Incident notes (သိထားရမည့် ကန့်သတ်ချက်များ)
+
+- **Token revoke lag = TTL**: stream token သည် 180 စက္ကန့် သက်တမ်းရှိသည်။
+  Ban/refund/expire လုပ်ပြီးနောက်တွင်လည်း ရှိပြီးသား token သည် TTL ကုန်သည်အထိ
+  ဆက်အလုပ်လုပ်နိုင်သည်။ Token သည် user + video + kind (+ session) နှင့် bound
+  ထားသောကြောင့် တခြား user က ပြန်သုံးလျှင် 401 ရမည်။
+- **Concurrent limit**: တစ်ဦး/တစ်ဗီဒီယိုလျှင် တစ်ချိန်တွင် session တစ်ခုသာ ကြည့်နိုင်သည်
+  (heartbeat 20s, stale 60s)။ ဒုတိယ device က `/play` လုပ်လျှင် 409 `stream_in_use`
+  ရပြီး mini app တွင် "တခြား device မှာ ကြည့်နေသည်" screen ပြမည်။ ပထမ device
+  ပိတ်လျှင် (release) သို့မဟုတ် heartbeat 60s ကျော်လျှင် slot လွတ်သည်။ Token
+  ရှိပြီးသား stream requests များကိုမူ session row နှင့် မစစ်ပါ — ထို့ကြောင့် slot
+  လွတ်ပြီးနောက် အခြား device က /play လုပ်နိုင်သည့်အချိန်တွင် အဟောင်း token သည်
+  TTL ကျန်သလောက် (≤180s) အလုပ်ဆက်လုပ်နိုင်သေးသည် (လက်ခံထားသော ကန့်သတ်ချက်)။
+- **Watermark**: player တွင် user id watermark (DOM overlay, corner drift) ပါဝင်သည် —
+  screen recording ကို မတားနိုင်ပါ၊ leak ၏ source ကို ဖော်ထုတ်ရန်သာ ရည်ရွယ်သည်။
+- Screen recording ကို လုံးဝ တား၍မရပါ (roadmap §11) — §12 ကို ကြည့်ပါ။
+
+## 11. Soft-launch checklist (owner လုပ်ဆောင်ရန်)
+
+- [ ] `PAYMENT_INFO` ကို `apps/worker/wrangler.toml` တွင် ဖြည့်ထားသည် (wallet label
+      နှင့် နံပါတ်) နှင့် `npm run deploy` လုပ်ပြီးဖြစ်သည် — **လက်ရှိ PAYMENT_INFO
+      သည် ဗလာဖြစ်သည်**; မဖြည့်မချင်း payment page တွင် wallet အချက်အလက် မပေါ်ပါ။
+- [ ] Test video တစ်ခု publish လုပ်ထားသည်။
+- [ ] Main bot ၏ menu / Open button မှ mini app ဖွင့်နိုင်သည် (`/start` → Open)။
+- [ ] Extra bot (ရှိလျှင်) မှ `?b=<bot_id>` link ဖြင့် login ဝင်နိုင်သည်။
+- [ ] §12 device checklist ကို device အလိုက် လုပ်ပြီးဖြစ်သည်။
+- [ ] D1 backup တစ်ခု ထုတ်ယူထားသည် (§7) နှင့် hash ကို မှတ်ထားသည်။
+- [ ] Load probe (optional, owner token ဖြင့်; token TTL 180s — /play လုပ်ပြီး
+      ချက်ချင်း မောင်းပါ; production quota သုံးသည်, concurrency 5 မှ စတင်ပါ):
+
+      ```
+      LOAD_TOKEN=<fresh full token> node scripts/load-range.mjs --base-url https://private-school-api.ccorryxx.workers.dev --video-id <id> --duration-sec 30 --concurrency 5 --allow-prod
+      ```
+
+Soft launch အဆင့်များ:
+
+1. အဖွဲ့ငယ် (၅–၁၀ ယောက်) ကို ဖိတ်ပါ။
+2. Payment flow ကို တကယ့် txn ဖြင့် စမ်းပါ (confirm/reject/notify စစ်ပါ)။
+3. ပြဿနာများ (§9 logs) ကို ၂၄–၄၈ နာရီ စောင့်ကြည့်ပါ။
+4. အဆင်ပြေလျှင် လူအရေအတွက်ကို တဖြည်းဖြည်း တိုးပါ။
+
+## 12. Device verification checklist (Phase 6 — owner က device တွင် လုပ်ရန်)
+
+ဤ checklist ကို **ဤ session တွင် မမောင်းရသေးပါ**။ Flow တစ်ခုချင်းစီတွင်:
+catalog → player → preview→blur switch → pay → waiting → unlock (blur→clear) →
+seek → pause/resume → app ပိတ်ပြီး ပြန်ဖွင့်လျှင် resume position။
+
+### Android (Telegram Android app အတွင်း)
+
+- [ ] Samsung (One UI) — WebView playback, seek, blur switch
+- [ ] Xiaomi / Redmi (MIUI/HyperOS)
+- [ ] Pixel / stock Android — autoplay (အသံပါ/မပါ)
+- [ ] Low-end Android — video element ၂ ခု (blur underlying) အလုပ်လုပ်လား
+- [ ] Screenshot + screen recording စမ်းပါ (ရလျှင် မှတ်တမ်းတင်ပါ)
+- [ ] Watermark သည် recording ထဲတွင် ပေါ်လား၊ ဖတ်ရလွယ်လား
+
+### iOS (Telegram iOS app — WKWebView)
+
+- [ ] iPhone — inline playback, seek, blur switch
+- [ ] Autoplay အသံသည် catalog tap နောက်တွင် စတင်ပါသလား (verify on device)
+- [ ] Screenshot / screen recording စမ်းပါ
+- [ ] Telegram မှထွက်ပြီး ပြန်ဝင်လျှင် session/player state
+
+### Telegram Desktop
+
+- [ ] Desktop app — layout, playback, seek
+- [ ] Screen recording (OBS စသည်) — watermark ပေါ်လား
+
+တွေ့ရှိချက်များကို ဤနေရာတွင် မှတ်တမ်းတင်ပါ (device, Telegram version, ရလဒ်):
+
+(ဖြည့်ရန်)
+
+### Screenshot/recording block အကြောင်း သုတေသန (2026-12-09)
+
+**TL;DR: Telegram WebApp API တွင် screenshot/screen recording ကို block လုပ်သော
+method လုံးဝ မရှိပါ** (platform တိုင်းတွင်)။ Mini app ဘက်မှ လုပ်နိုင်သောအရာ မရှိပါ —
+အောက်ပါတွေ့ရှိချက်များအတိုင်း device ပေါ်တွင် အတည်ပြုရန် (§12 checklist) သာ
+ကျန်ပါသည်။
+
+1. **WebApp API surface တစ်ခုလုံးကို စစ်ထားသည်**: fields/methods/events
+   (`initData`, `themeParams`, `requestFullscreen`, `lockOrientation`,
+   `disableVerticalSwipes`, `HapticFeedback` စသည်) စာရင်းထဲတွင်
+   screenshot/secure/capture နှင့် ဆိုင်သော method/property မရှိပါ။
+   [Officially documented — https://core.telegram.org/bots/webapps#initializing-mini-apps]
+   `telegram-web-app.js` SDK ထဲတွင်လည်း `screenshot`/`FLAG_SECURE`/`screen recording`
+   စာလုံးများ မတွေ့ရပါ။ [Observed in source — https://telegram.org/js/telegram-web-app.js]
+2. **Android**: `FLAG_SECURE` သည် host app က သတ်မှတ်သော native flag ဖြစ်သည်
+   [https://developer.android.com/reference/android/view/WindowManager.LayoutParams]။
+   Telegram Android သည် secret media/story/payment မျက်နှာပြင်များတွင် သုံးသော်လည်း
+   Mini App host files (`BotWebViewContainer.java` စသည်) တွင် `FLAG_SECURE` လုံးဝ မတွေ့ပါ
+   — ထို့ကြောင့် screenshots/recordings အောင်မြင်မည်ဟု မျှော်လင့်ရသည်။
+   [Observed in Telegram-Android master source, 2026-12-09 — release build နှင့်
+   ကွဲပြားနိုင်သည်; **verify on device**]
+   Mini Apps သည် Chrome Custom Tab မဟုတ်ဘဲ Telegram ၏ in-app WebView တွင်သာ
+   အလုပ်လုပ်သည်။ [Observed in source]
+3. **iOS**: Telegram iOS တွင် `ScreenCaptureDetection` module (screenshot notification +
+   `UIScreen.isCaptured`) ရှိသော်လည်း secret media/gallery အတွက်သာ သုံးပြီး
+   WebUI/Mini Apps နှင့် မချိတ်ထားပါ; JS ဘက်သို့ expose မလုပ်ထားပါ။
+   [Observed in Telegram-iOS master source] iOS screenshot signal သည် native-only
+   ဖြစ်သည် [https://developer.apple.com/documentation/uikit/uiapplication/userdidtakescreenshotnotification.md]။
+   Page `visibilitychange` သည် screenshot တွင် fire မလုပ်ပါ (document hidden
+   ဖြစ်မှသာ) — [Officially documented definition —
+   https://developer.mozilla.org/en-US/docs/Web/API/Page_Visibility_API;
+   screenshot နှင့် မဆိုင်ကြောင်း inferred, **verify on device**]။
+4. **Bot API `protect_content`** သည် native message (forward/save တားရန်) အတွက်သာ
+   ဖြစ်သည်; WebApp page နှင့် မဆိုင်ပါ။
+   [https://core.telegram.org/bots/api/methods/sendmessage.md]
+5. **Autoplay**: Android Mini App WebView သည် first touch မတိုင်မီ
+   `setMediaPlaybackRequiresUserGesture(true)` ထားသည် — catalog tap နောက်တွင်
+   programmatic play စတင်နိုင်သည် (tap-to-play design နှင့် ကိုက်ညီသည်)။
+   [Observed in source] iOS `WKWebView` သည် `allowsInlineMediaPlayback = true`,
+   PiP disabled, mediaTypesRequiringUserActionForPlayback = [] ဖြစ်သည်။
+   [Observed in source — runtime **verify on device**]
+6. **Fullscreen/orientation**: `WebApp.requestFullscreen()` သည် DOM fullscreen
+   မဟုတ်ဘဲ native expansion ဖြစ်သည် [Officially documented]။
+   `lockOrientation()` သည် လက်ရှိ orientation ကိုသာ lock လုပ်ပြီး landscape ကို
+   အတင်းပြောင်း၍ မရပါ (portrait တွင် lock လုပ်လျှင် portrait သာ lock ဖြစ်သည်)။
+   [Officially documented + observed in source]
+   `<video>` element fullscreen သည် Mini App host ပေါ်တွင် မူတည်ပြီး **verify on
+   device** လိုသည် (Telegram Android တွင် `onShowCustomView` override မတွေ့ပါ)။
+7. **Desktop** သည် Qt WebEngine မဟုတ်ဘဲ OS/engine ကွဲသည် (Windows WebView2,
+   macOS WKWebView, Linux WebKitGTK) — autoplay/fullscreen defaults များကို
+   engine အလိုက် စမ်းရန် လိုသည်။ [Observed in source]
+
+ရင်းမြစ်များမှစစ်၍ မသေချာသော အရာများ (device တွင်သာ ဆုံးဖြတ်): screenshot/record
+ရလဒ် အစစ်အမှန်၊ `visibilitychange` fire ပါသလား၊ DOM fullscreen အလုပ်လုပ်သလား၊
+release build နှင့် master ကွာခြားမှု၊ desktop engine တစ်ခုချင်းစီ၏ autoplay default။
+
+### Device တွင် စမ်းရန် အဆင့်တိကျသော စာရင်း (owner)
+
+Android တစ်လုံး + iPhone တစ်လုံး + Desktop တစ်ခုပေါ်တွင်:
+① playback အတွင်း screenshot ② playback အတွင်း screen recording
+③ တူညီသော URL ကို system browser ဖြင့် ဖွင့်ပြီး ①② ထပ်စမ်း
+④ tap မလုပ်မီ/နောက် အသံပါ play()
+⑤ landscape လှည့်ပြီး fullscreen → orientation lock (portrait တွင်ပါ စမ်းပါ)
+⑥ `<video controls>` fullscreen ခလုတ်
+⑦ ①② အတွင်း `visibilitychange`/`blur`/Telegram `activated` events များ
+log နှင့် တိုက်စစ်ခြင်း

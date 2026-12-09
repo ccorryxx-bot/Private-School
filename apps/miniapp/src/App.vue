@@ -42,7 +42,8 @@ type Screen =
   | "payment"
   | "waiting"
   | "rejected"
-  | "expired";
+  | "expired"
+  | "stream-in-use";
 
 const screen = ref<Screen>("boot");
 const user = ref<PublicUser | null>(null);
@@ -60,6 +61,8 @@ const payLoading = ref(false);
 const payError = ref<string | null>(null);
 
 const playerRef = ref<{ unlock: () => Promise<void> } | null>(null);
+/** Bump to remount the player (fresh playback session) after a stream-in-use hand-over. */
+const playerKey = ref(0);
 
 let pollTimer: number | null = null;
 
@@ -187,6 +190,18 @@ function onPlayerExpired(): void {
 
 function onPlayerUnlocked(): void {
   sheetOpen.value = false;
+}
+
+function onPlayerStreamInUse(): void {
+  stopPolling();
+  sheetOpen.value = false;
+  screen.value = "stream-in-use";
+}
+
+function onStreamInUseRetry(): void {
+  playerKey.value += 1;
+  screen.value = selected.value?.state === "pending" ? "waiting" : "player";
+  if (screen.value === "waiting") startPolling();
 }
 
 function goPayment(): void {
@@ -411,12 +426,14 @@ bot ကနေပြန်ဖွင့်ပါ</p>
   <template v-else-if="selected && inPlayerScreens">
     <PlayerView
       ref="playerRef"
-      :key="selected.id"
+      :key="`${selected.id}:${playerKey}`"
       :video="selected"
+      :user-id="user?.id"
       @back="onPlayerBack"
       @need-payment="onNeedPayment"
       @expired="onPlayerExpired"
       @unlocked="onPlayerUnlocked"
+      @stream-in-use="onPlayerStreamInUse"
     />
 
     <!-- payment sheet -->
@@ -509,6 +526,20 @@ bot ကနေပြန်ဖွင့်ပါ</p>
 ထပ်ကြိုးစားနိုင်သည်</p>
       <div class="stack">
         <AppButton variant="primary" block @click="goPayment">ထပ်ကြိုးစားပါ · {{ fmtPrice(selected) }}</AppButton>
+        <AppButton variant="ghost" block @click="backToCatalog">နောက်သို့</AppButton>
+      </div>
+    </div>
+  </div>
+
+  <!-- another device is already playing this video (Phase 6 concurrent limit) -->
+  <div v-else-if="screen === 'stream-in-use' && selected" class="screen">
+    <div class="center-col">
+      <div class="state-icon-pill"><Icon name="lock" :size="40" /></div>
+      <h2 class="state-title">တခြား device မှာ ကြည့်နေသည်</h2>
+      <p class="state-text">ဒီ video ကို တခြား device မှာ ဖွင့်ထားသည်။
+ဟိုဘက်မှာ ပိတ်ပြီးရင် ပြန်ကြိုးစားပါ</p>
+      <div class="stack">
+        <AppButton variant="primary" block @click="onStreamInUseRetry">ပြန်ကြိုးစားကြည့်မည်</AppButton>
         <AppButton variant="ghost" block @click="backToCatalog">နောက်သို့</AppButton>
       </div>
     </div>

@@ -4,7 +4,10 @@ import Icon from "./Icon.vue";
 import AppButton from "./AppButton.vue";
 import {
   absUrl,
+  ApiError,
   fetchPlay,
+  heartbeatStreamSession,
+  releaseStreamSession,
   saveProgress,
   type CatalogVideo,
   type PlayInfo,
@@ -19,12 +22,13 @@ import { hapticSuccess } from "../telegram";
  * blur-to-clear unlock transition plays. The paywall itself is server-side
  * (byte-limited tokens) — this layering is presentation only.
  */
-const props = defineProps<{ video: CatalogVideo }>();
+const props = defineProps<{ video: CatalogVideo; userId?: number }>();
 const emit = defineEmits<{
   back: [];
   "need-payment": [];
   expired: [];
   unlocked: [];
+  "stream-in-use": [];
 }>();
 
 const fullEl = ref<HTMLVideoElement | null>(null);
@@ -41,9 +45,40 @@ const needsTap = ref(false);
 
 let tokenTimer: number | null = null;
 let progressTimer: number | null = null;
+let heartbeatTimer: number | null = null;
 let lastSaved = -1;
 let disposed = false;
 let fullErrorRecoveryUsed = false;
+let sessionLost = false;
+
+/** One playback session per player mount (Phase 6 concurrent limit). In-memory only. */
+function newSessionId(): string {
+  const c = globalThis.crypto as Crypto | undefined;
+  if (c && typeof c.randomUUID === "function") return c.randomUUID();
+  const rand = () =>
+    Math.floor(Math.random() * 0x100000000)
+      .toString(16)
+      .padStart(8, "0");
+  return `s-${rand()}-${rand()}-${Date.now().toString(36)}`;
+}
+const sessionId = newSessionId();
+
+function isStreamInUse(err: unknown): boolean {
+  return err instanceof ApiError && err.code === "stream_in_use";
+}
+
+function handOverStreamInUse(): void {
+  if (sessionLost) return;
+  sessionLost = true;
+  clearTokenTimer();
+  if (heartbeatTimer !== null) {
+    window.clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
+  fullEl.value?.pause();
+  blurEl.value?.pause();
+  emit("stream-in-use");
+}
 
 const progressPct = computed(() => {
   const d = durationSec.value;
@@ -125,7 +160,7 @@ function scheduleTokenRefresh(info: PlayInfo, fetchedAtSec: number): void {
 /** Fetch fresh play tokens and apply server truth about entitlement. */
 async function loadPlay(): Promise<PlayInfo> {
   const fetchedAtSec = Date.now() / 1000;
-  const info = await fetchPlay(props.video.id);
+  const info = await fetchPlay(props.video.id, sessionId);
   // window is non-null exactly when the server considers us entitled.
   entitled.value = info.window.expiresAt !== null;
   previewSec.value = info.previewSec;
@@ -169,12 +204,30 @@ async function refreshTokens(): Promise<void> {
         }
       }
     }
-  } catch {
+  } catch (err) {
+    if (isStreamInUse(err)) {
+      handOverStreamInUse();
+      return;
+    }
     // transient failure — retry shortly instead of stranding playback
     clearTokenTimer();
     tokenTimer = window.setTimeout(() => {
       void refreshTokens();
     }, 10000);
+  }
+}
+
+async function beatSession(): Promise<void> {
+  if (disposed || sessionLost) return;
+  try {
+    await heartbeatStreamSession(props.video.id, sessionId);
+  } catch (err) {
+    if (err instanceof ApiError && err.code === "session_expired") {
+      // Slot went stale (e.g. background throttling): re-claim via /play.
+      // If another device took the slot meanwhile, refreshTokens hands over.
+      void refreshTokens();
+    }
+    // other errors (network, 401 handled by api retry): next beat retries
   }
 }
 
@@ -231,7 +284,11 @@ async function loadInitial(): Promise<void> {
     } catch {
       needsTap.value = true;
     }
-  } catch {
+  } catch (err) {
+    if (isStreamInUse(err)) {
+      handOverStreamInUse();
+      return;
+    }
     mode.value = "error";
   }
 }
@@ -239,9 +296,11 @@ async function loadInitial(): Promise<void> {
 /** Parent calls this when /state polling confirms the payment (unlock moment). */
 async function unlock(): Promise<void> {
   const t = visibleTime();
+  let info: PlayInfo;
   try {
-    const info = await loadPlay();
-  } catch {
+    info = await loadPlay();
+  } catch (err) {
+    if (isStreamInUse(err)) handOverStreamInUse();
     return;
   }
   const f = fullEl.value;
@@ -393,7 +452,11 @@ function onFullError(): void {
           }
         }
       }
-    } catch {
+    } catch (err) {
+      if (isStreamInUse(err)) {
+        handOverStreamInUse();
+        return;
+      }
       mode.value = "error";
     }
   })();
@@ -402,6 +465,9 @@ function onFullError(): void {
 onMounted(() => {
   void loadInitial();
   progressTimer = window.setInterval(() => saveNow(), 10_000);
+  heartbeatTimer = window.setInterval(() => {
+    void beatSession();
+  }, 20_000);
 });
 
 onBeforeUnmount(() => {
@@ -411,7 +477,12 @@ onBeforeUnmount(() => {
     window.clearInterval(progressTimer);
     progressTimer = null;
   }
+  if (heartbeatTimer !== null) {
+    window.clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
   saveNow(true);
+  releaseStreamSession(props.video.id, sessionId);
   fullEl.value?.pause();
   blurEl.value?.pause();
 });
@@ -458,6 +529,12 @@ onBeforeUnmount(() => {
         @error="onFullError"
         @click="togglePlay"
       />
+
+      <!-- Per-user watermark (Phase 6): viewer id rides over both layers so a
+           screen recording names its source. DOM overlay only, no re-encode. -->
+      <div v-if="userId" class="player-watermark" aria-hidden="true">
+        <span>ID {{ userId }}</span>
+      </div>
 
       <div v-if="mode === 'loading'" class="player-overlay">
         <div class="progress-pill player-loading-pill">
@@ -572,6 +649,60 @@ onBeforeUnmount(() => {
 
 .player-full {
   z-index: 2;
+}
+
+/* Per-user watermark: drifts between corners so it cannot be cropped away,
+   stays subtle under normal watching. Sits above both video layers. */
+.player-watermark {
+  position: absolute;
+  z-index: 3;
+  left: 4%;
+  top: 8%;
+  pointer-events: none;
+  animation: watermark-drift 36s ease-in-out infinite;
+}
+
+.player-watermark span {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+@keyframes watermark-drift {
+  0% {
+    left: 4%;
+    top: 8%;
+  }
+  25% {
+    left: 62%;
+    top: 8%;
+  }
+  50% {
+    left: 62%;
+    top: 74%;
+  }
+  75% {
+    left: 4%;
+    top: 74%;
+  }
+  100% {
+    left: 4%;
+    top: 8%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .player-watermark {
+    animation: none;
+    left: 12px;
+    top: 12px;
+  }
 }
 
 /* The unlock moment: full layer blurs in, then clears (<=400ms). */

@@ -64,8 +64,15 @@ export async function handlePay(req: Request, env: Env, now: number, deps: Deps)
   try {
     const pending = await findPendingRow(env.DB, result.id);
     if (pending) await notifyAdminsPending(deps.api, pending);
-  } catch {
-    // admins retry via /pending in the bot
+  } catch (err) {
+    // admins retry via /pending in the bot; never block the unlock flow (rule 18)
+    console.warn(
+      "pay_notify_failed",
+      JSON.stringify({
+        entitlementId: result.id,
+        name: err instanceof Error ? err.name : "unknown",
+      }),
+    );
   }
 
   return json({ entitlementId: result.id, videoId: video.id, state: "pending" }, 201);

@@ -4,7 +4,15 @@ import { handleAgeConfirm, handleAuth, handleMe, handleRefresh } from "./routes/
 import { handleAdmin } from "./routes/admin";
 import { handlePay, handleState, STATE_ROUTE_RE } from "./routes/payments";
 import { handleCatalog, handlePoster, handleProgress, POSTER_ROUTE_RE } from "./routes/videos";
-import { handlePlay, handleStream, PLAY_ROUTE_RE, STREAM_ROUTE_RE } from "./routes/stream";
+import {
+  handlePlay,
+  handleStream,
+  handleStreamHeartbeat,
+  handleStreamRelease,
+  PLAY_ROUTE_RE,
+  STREAM_ROUTE_RE,
+  STREAM_SESSION_ROUTE_RE,
+} from "./routes/stream";
 import type { StreamKind } from "./lib/stream-token";
 import {
   defaultDeps,
@@ -63,6 +71,12 @@ export async function handle(
       PLAY_ROUTE_RE.test(pathname)
     ) {
       res = await handlePlay(req, env, now);
+    } else if (req.method === "POST" && STREAM_SESSION_ROUTE_RE.test(pathname)) {
+      const action = STREAM_SESSION_ROUTE_RE.exec(pathname)?.[1];
+      res =
+        action === "release"
+          ? await handleStreamRelease(req, env, now)
+          : await handleStreamHeartbeat(req, env, now);
     } else if (req.method === "GET" && STREAM_ROUTE_RE.test(pathname)) {
       const streamMatch = STREAM_ROUTE_RE.exec(pathname);
       res = await handleStream(
@@ -86,7 +100,23 @@ export async function handle(
     return res;
   } catch (err) {
     if (err instanceof HttpError) return json({ error: err.code }, err.status, cors);
-    console.error("unhandled", err instanceof Error ? err.name : "unknown");
+    // Pathname only: the query string carries stream tokens and must never be logged.
+    const path = (() => {
+      try {
+        return new URL(req.url).pathname;
+      } catch {
+        return "unparseable";
+      }
+    })();
+    console.error(
+      "unhandled",
+      JSON.stringify({
+        method: req.method,
+        path,
+        name: err instanceof Error ? err.name : "unknown",
+        message: err instanceof Error ? err.message.slice(0, 300) : undefined,
+      }),
+    );
     return json({ error: "internal" }, 500, cors);
   }
 }

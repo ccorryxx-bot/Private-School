@@ -491,6 +491,36 @@ describe("stream token rejection at the endpoint", () => {
     expect((await streamGet(fullUrl, "bytes=0-", NOW + STREAM_TOKEN_TTL_SEC - 1)).status).toBe(206);
   });
 
+  it("serves a session-bound token, rejects s-claim payload tampering, and stops suffix probes", async () => {
+    await seedVideo();
+    const secret = await streamSecret(env);
+    const good = await signStreamToken(
+      { u: 42, v: "v1", k: "full", lim: PREVIEW_BYTES, exp: NOW + 60, s: "session-a-1" },
+      secret,
+    );
+    expect((await streamGet(`/stream/v1/full?t=${good}`, "bytes=0-9")).status).toBe(206);
+
+    // Rebuild the payload with a different session id but keep the old signature.
+    const parts = good.split(".");
+    const forgedPayload = Buffer.from(
+      JSON.stringify({ u: 42, v: "v1", k: "full", lim: PREVIEW_BYTES, exp: NOW + 60, s: "session-b-2" }),
+      "utf8",
+    ).toString("base64url");
+    const forged = `/stream/v1/full?t=${parts[0]}.${forgedPayload}.${parts[2]}`;
+    expect((await streamGet(forged, "bytes=0-9")).status).toBe(401);
+
+    // Suffix probing: the last byte of the file, and a suffix landing just past the limit.
+    const token = await login(42);
+    const { fullUrl } = await playOk(token);
+    const lastByte = await streamGet(fullUrl, "bytes=-1");
+    expect(lastByte.status).toBe(416);
+    expect(new Uint8Array(await lastByte.arrayBuffer()).byteLength).toBe(0);
+
+    const justInside = await streamGet(fullUrl, "bytes=-901");
+    expect(justInside.status).toBe(206);
+    expectBytes(new Uint8Array(await justInside.arrayBuffer()), FULL.subarray(99, 100));
+  });
+
   it("rejects a token minted for another video", async () => {
     await seedVideo("v1");
     await seedVideo("v2");

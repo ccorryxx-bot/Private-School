@@ -76,8 +76,12 @@ export async function notifyAdminsPending(api: TgApi, p: PendingRow): Promise<vo
   for (const adminId of ADMIN_IDS) {
     try {
       await api.sendMessage(adminId, formatPending(p), { buttons: pendingButtons(p.id) });
-    } catch {
+    } catch (err) {
       // one unreachable admin must not block the others
+      console.warn(
+        "notify_admin_failed",
+        JSON.stringify({ entitlementId: p.id, name: err instanceof Error ? err.name : "unknown" }),
+      );
     }
   }
 }
@@ -86,8 +90,12 @@ export async function notifyAdminsPending(api: TgApi, p: PendingRow): Promise<vo
 async function notifyUser(deps: BotDeps, tgId: number, text: string): Promise<void> {
   try {
     await deps.api.sendMessage(tgId, text);
-  } catch {
+  } catch (err) {
     // user never started the main bot, or blocked it
+    console.warn(
+      "notify_user_failed",
+      JSON.stringify({ tgId, name: err instanceof Error ? err.name : "unknown" }),
+    );
   }
 }
 
@@ -253,8 +261,12 @@ async function handleCallback(
   if (cb.message) {
     try {
       await api.editMessageText(cb.message.chat.id, cb.message.message_id, `${cb.message.text ?? `#${id}`}\n\n${result} (${cb.from.id})`);
-    } catch {
-      // message may be unchanged or too old to edit
+    } catch (err) {
+      // message may be unchanged or too old to edit; the decision itself already applied
+      console.warn(
+        "callback_edit_failed",
+        JSON.stringify({ entitlementId: id, name: err instanceof Error ? err.name : "unknown" }),
+      );
     }
   }
 }

@@ -314,19 +314,19 @@ Motion must stay readable while detail must not.
 - [x] Expired and rejected states
 
 ### Phase 6 — Hardening
-- [ ] Real device matrix: Android (several vendors), iOS
-- [ ] Verify screenshot/recording block inside the mini app WebView
-- [ ] Exact `preview_bytes` through `ffprobe`
-- [ ] Concurrent stream limit
-- [ ] Optional per-user watermark
-- [ ] Abuse test: tampered tokens, Range probing, txn id replay, double confirm
-- [ ] Load test on Range traffic
+- [ ] Real device matrix: Android (several vendors), iOS (checklist ready in `docs/runbook.md` §12 — owner runs it)
+- [ ] Verify screenshot/recording block inside the mini app WebView (research in `docs/runbook.md` §12 — device verification pending)
+- [x] Exact `preview_bytes` through `ffprobe` (implemented by the local processor since Phase 2; verified in `scripts/process-pending.mjs`)
+- [x] Concurrent stream limit (1 session per user+video; heartbeat 20s / stale 60s; `/play` 409 `stream_in_use`; mini app in-use screen + retry)
+- [x] Optional per-user watermark (mini app player DOM overlay showing viewer user id)
+- [x] Abuse test: tampered tokens, Range probing, txn id replay, double confirm (extended suites; worker 180 tests green)
+- [x] Load test on Range traffic (`scripts/load-range.mjs`; local wrangler-dev baseline run — production run is the owner's command in `docs/runbook.md` §11)
 
 ### Phase 7 — Launch and ops
-- [ ] D1 backup/export routine
-- [ ] Error and abuse monitoring (Worker logs, alerts)
-- [ ] Admin runbook (confirm, reject, refund, ban, add video)
-- [ ] Soft launch with a small group
+- [x] D1 backup/export routine (`scripts/export-d1.mjs` + restore steps in `docs/runbook.md` §7)
+- [x] Error and abuse monitoring (Worker logs, alerts) (observability on; log audit done; dashboard alert steps in `docs/runbook.md` §9)
+- [x] Admin runbook (confirm, reject, refund, ban, add video) (`docs/runbook.md`)
+- [ ] Soft launch with a small group (owner executes; checklist in `docs/runbook.md` §11)
 
 ---
 
@@ -342,8 +342,8 @@ Motion must stay readable while detail must not.
 ## 11. Known limitations and risks
 
 - Screen recording and filming a second device cannot be prevented. Accepted.
-- Screenshot/recording block inside the mini app WebView is unverified. Needs real-device testing. iOS support is likely weaker.
-- `preview_bytes` is approximate until the ffprobe hardening step.
+- Screenshot/recording block inside the mini app WebView is unverified. Needs real-device testing. iOS support is likely weaker. (Research + device checklist: `docs/runbook.md` §12.)
+- `preview_bytes` is exact since Phase 2: the processor derives it with ffprobe packet positions (`scripts/process-pending.mjs`).
 - Token TTL means revocation lags by up to the TTL.
 - Manual payment confirmation is the throughput bottleneck.
 - Provider policy: Cloudflare may restrict adult content. Account action would take the whole service down. Keep an exportable copy of all assets and the database.

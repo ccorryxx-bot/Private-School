@@ -236,6 +236,42 @@ describe("POST /api/pay", () => {
     expect(res.status).toBe(201);
     expect((await stateOf(token, "v1", NOW + 600)).state).toBe("pending");
   });
+
+  it("rejects replaying a txn id after its entitlement was confirmed", async () => {
+    seedVideo("v1");
+    seedVideo("v2");
+    const token = await login();
+    expect((await pay(token, { videoId: "v1", txnId: "REPLAY-1" })).status).toBe(201);
+    await decideEntitlement(env.DB, 1, "active", ADMIN_A, NOW + 10);
+    expect((await stateOf(token, "v1", NOW + 20)).state).toBe("active");
+
+    // Same user, same video, normalized variant of the confirmed txn.
+    const same = await pay(token, { videoId: "v1", txnId: " replay-1 " }, NOW + 600);
+    expect(same.status).toBe(409);
+    expect(await same.json()).toEqual({ error: "duplicate_txn" });
+
+    // Different user, different video, much later: the confirmed txn stays burned.
+    const tokenB = await login(43, NOW + 3600);
+    const other = await pay(tokenB, { videoId: "v2", txnId: "REPLAY-1" }, NOW + 3601);
+    expect(other.status).toBe(409);
+    expect(await other.json()).toEqual({ error: "duplicate_txn" });
+    expect(db.row("SELECT COUNT(*) AS n FROM entitlements")?.n).toBe(1);
+  });
+
+  it("keeps a rejected txn id burned (replay after reject is still a duplicate)", async () => {
+    seedVideo("v1");
+    const token = await login();
+    expect((await pay(token, { videoId: "v1", txnId: "BURNED-1" })).status).toBe(201);
+    await decideEntitlement(env.DB, 1, "rejected", ADMIN_A, NOW + 10);
+
+    // Documented current semantics: UNIQUE txn_id has no expiry, so even a
+    // rejected txn cannot be resubmitted. The runbook tells admins to say so.
+    const res = await pay(token, { videoId: "v1", txnId: " burned-1 " }, NOW + 600);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "duplicate_txn" });
+    expect(db.row("SELECT COUNT(*) AS n FROM entitlements")?.n).toBe(1);
+    expect((await stateOf(token, "v1", NOW + 600)).state).toBe("rejected");
+  });
 });
 
 describe("GET /api/videos/:id/state", () => {
@@ -418,6 +454,34 @@ describe("POST /api/progress", () => {
     const token = await login();
     expect((await progress(token, { videoId: "v1", positionSec: 999999 })).status).toBe(200);
     expect(db.row<{ position_sec: number }>("SELECT position_sec FROM progress")?.position_sec).toBe(100);
+  });
+
+  it("blocks banned users on catalog, state, and progress (play/pay covered elsewhere)", async () => {
+    seedVideo("v1");
+    const token = await login();
+    expect((await progress(token, { videoId: "v1", positionSec: 5 })).status).toBe(200);
+
+    db.exec("UPDATE users SET is_banned = 1 WHERE tg_id = 42");
+    const catalogRes = await handle(
+      new Request("https://api.test/api/videos", {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      env,
+      NOW,
+      makeDeps(api),
+    );
+    expect(catalogRes.status).toBe(403);
+    expect(await catalogRes.json()).toEqual({ error: "banned" });
+
+    const stateRes = await getState(token, "v1");
+    expect(stateRes.status).toBe(403);
+    expect(await stateRes.json()).toEqual({ error: "banned" });
+
+    const progressRes = await progress(token, { videoId: "v1", positionSec: 9 });
+    expect(progressRes.status).toBe(403);
+    expect(await progressRes.json()).toEqual({ error: "banned" });
+    // The banned progress write must not have landed.
+    expect(db.row<{ position_sec: number }>("SELECT position_sec FROM progress")?.position_sec).toBe(5);
   });
 });
 

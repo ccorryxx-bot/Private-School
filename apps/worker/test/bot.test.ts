@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { handle } from "../src";
 import { ADMIN_IDS } from "../src/config";
+import { decideEntitlement } from "../src/lib/entitlements";
 import { webhookSecrets } from "../src/lib/secrets";
 import { ADMIN_A, ADMIN_B, buildInitData, FakeTgApi, makeDeps, makeEnv, SqliteD1, userFields } from "./helpers";
 
@@ -189,6 +190,43 @@ describe("inline buttons", () => {
     await send(press(ADMIN_B, "rj:1"));
     expect(status()).toMatchObject({ status: "active", confirmed_by: ADMIN_A });
     expect(api.answers[1]?.text).toBe("#1 already decided.");
+  });
+
+  it("command-then-callback and callback-then-command decide exactly once", async () => {
+    // Command first, then a stale Reject button tap: decision and notify stick.
+    await send(msg(ADMIN_A, "/confirm 1"));
+    expect(status()).toMatchObject({ status: "active", confirmed_by: ADMIN_A });
+    const userNotices = () => api.sent.filter((s) => s.chatId === USER && s.text.includes("Payment")).length;
+    expect(userNotices()).toBe(1);
+    await send(press(ADMIN_B, "rj:1"));
+    expect(status()).toMatchObject({ status: "active", confirmed_by: ADMIN_A });
+    expect(userNotices()).toBe(1);
+    expect(api.answers[api.answers.length - 1]?.text).toBe("#1 already decided.");
+  });
+
+  it("a callback reject followed by a /confirm command changes nothing", async () => {
+    await send(press(ADMIN_B, "rj:1"));
+    expect(status()).toMatchObject({ status: "rejected", confirmed_by: ADMIN_B });
+    await send(msg(ADMIN_A, "/confirm 1"));
+    expect(status()).toMatchObject({ status: "rejected", confirmed_by: ADMIN_B });
+    expect(api.sent.filter((s) => s.chatId === USER)).toHaveLength(1);
+    expect(api.sent[api.sent.length - 1]?.text).toBe("#1 already decided.");
+  });
+
+  it("racing confirm vs reject decisions settle exactly once at the module layer", async () => {
+    const env = makeEnv(db);
+    const [a, b] = await Promise.all([
+      decideEntitlement(env.DB, 1, "active", ADMIN_A, NOW),
+      decideEntitlement(env.DB, 1, "rejected", ADMIN_B, NOW),
+    ]);
+    const oks = [a, b].filter((r) => r.ok);
+    const losers = [a, b].filter((r) => !r.ok);
+    expect(oks).toHaveLength(1);
+    expect(losers).toEqual([{ ok: false, reason: "not_pending" }]);
+    const winner = a.ok
+      ? { status: "active", confirmed_by: ADMIN_A }
+      : { status: "rejected", confirmed_by: ADMIN_B };
+    expect(status()).toMatchObject(winner);
   });
 
   it("non-admin taps are ignored", async () => {
