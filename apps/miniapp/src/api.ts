@@ -1,0 +1,245 @@
+/**
+ * Worker API client for the mini app.
+ *
+ * Session token lives in memory only (never storage): a reload re-auths
+ * from Telegram initData. The session is proactively refreshed before it
+ * expires (server allows refresh until 12h after original login); on a 401
+ * we retry refresh once, then one full re-auth from initData, then surface
+ * `auth_expired` so the app can show the reopen screen. initData freshness
+ * (server max-age 3600s) bounds how long re-auth can succeed — expected,
+ * and flagged "verify on device".
+ */
+
+export const API_BASE = (
+  (import.meta.env.VITE_API_BASE as string | undefined) ?? ""
+).replace(/\/+$/, "");
+
+/** Relative worker paths (stream/poster URLs from /play and catalog) made absolute. */
+export function absUrl(path: string): string {
+  return path.startsWith("http://") || path.startsWith("https://") ? path : `${API_BASE}${path}`;
+}
+
+export type UserVideoState = "locked" | "pending" | "active" | "expired" | "rejected";
+
+export interface PublicUser {
+  id: number;
+  username: string | null;
+  ageConfirmed: boolean;
+}
+
+export interface CatalogVideo {
+  id: string;
+  title: string;
+  price: number;
+  currency: string;
+  durationSec: number;
+  previewSec: number;
+  posterUrl: string | null;
+  state: UserVideoState;
+  startedAt: number | null;
+  expiresAt: number | null;
+  positionSec: number;
+}
+
+export interface CatalogResult {
+  videos: CatalogVideo[];
+  paymentInfo: string;
+}
+
+export interface VideoStateInfo {
+  videoId: string;
+  state: UserVideoState;
+  entitlementId: number | null;
+  startedAt: number | null;
+  expiresAt: number | null;
+  confirmedAt: number | null;
+}
+
+export interface PlayInfo {
+  fullUrl: string;
+  blurUrl: string;
+  tokenExpiresAt: number;
+  resumePositionSec: number;
+  previewSec: number;
+  durationSec: number;
+  window: { startedAt: number | null; expiresAt: number | null };
+}
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  /** Server state echoed on 409 already_open (plan: surface to UI copy). */
+  state?: string;
+
+  constructor(status: number, code: string, message: string, state?: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.state = state;
+  }
+}
+
+let token: string | null = null;
+let credentials: { initData: string; botId?: number } | null = null;
+let refreshTimer: number | null = null;
+
+export function setCredentials(initData: string, botId?: number): void {
+  credentials = { initData, ...(botId ? { botId } : {}) };
+}
+
+function clearRefreshTimer(): void {
+  if (refreshTimer !== null) {
+    window.clearTimeout(refreshTimer);
+    refreshTimer = null;
+  }
+}
+
+function scheduleRefresh(expiresAtSec: number): void {
+  clearRefreshTimer();
+  // Refresh 2 minutes before expiry, while the current token is still valid.
+  const delayMs = expiresAtSec * 1000 - Date.now() - 120_000;
+  if (delayMs <= 30_000) return;
+  refreshTimer = window.setTimeout(() => {
+    void refreshSession().catch(() => {
+      // A failed proactive refresh is recovered by the 401 path on next call.
+    });
+  }, delayMs);
+}
+
+function storeToken(nextToken: string, expiresAtSec: number): void {
+  token = nextToken;
+  scheduleRefresh(expiresAtSec);
+}
+
+async function toApiError(res: Response): Promise<ApiError> {
+  let code = "unknown_error";
+  let message = `HTTP ${res.status}`;
+  let state: string | undefined;
+  try {
+    const data = (await res.json()) as { error?: string; message?: string; state?: string };
+    if (typeof data?.error === "string") code = data.error;
+    if (typeof data?.message === "string" && data.message) message = data.message;
+    if (typeof data?.state === "string") state = data.state;
+  } catch {
+    // non-JSON error body — keep the HTTP status message
+  }
+  return new ApiError(res.status, code, message, state);
+}
+
+/** Single raw request: attaches the in-memory token, never retries. */
+async function rawJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    ...(init?.body ? { "Content-Type": "application/json" } : {}),
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${API_BASE}${path}`, { headers, ...init });
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as T;
+}
+
+interface AuthResult {
+  token: string;
+  expiresAt: number;
+  user: PublicUser;
+}
+
+/** POST /api/auth with the stored initData (+ botId for extra bots). */
+export async function authenticate(): Promise<AuthResult> {
+  if (!credentials) throw new ApiError(401, "auth_expired", "No Telegram session");
+  let result: AuthResult;
+  try {
+    result = await rawJson<AuthResult>("/api/auth", {
+      method: "POST",
+      body: JSON.stringify({
+        initData: credentials.initData,
+        ...(credentials.botId ? { botId: credentials.botId } : {}),
+      }),
+    });
+  } catch (err) {
+    if (err instanceof ApiError) {
+      if (err.code === "banned") throw err;
+      throw new ApiError(401, "auth_expired", "Session expired");
+    }
+    throw err;
+  }
+  storeToken(result.token, result.expiresAt);
+  return result;
+}
+
+/** POST /api/session/refresh — extends the session (same original login time). */
+async function refreshSession(): Promise<void> {
+  const result = await rawJson<{ token: string; expiresAt: number }>(
+    "/api/session/refresh",
+    { method: "POST" },
+  );
+  storeToken(result.token, result.expiresAt);
+}
+
+/**
+ * Authenticated request with one recovery attempt on 401: refresh, then
+ * full re-auth from initData, then retry the original request once.
+ */
+async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
+  try {
+    return await rawJson<T>(path, init);
+  } catch (err) {
+    if (!(err instanceof ApiError) || err.status !== 401) throw err;
+  }
+  try {
+    await refreshSession();
+  } catch {
+    try {
+      await authenticate();
+    } catch {
+      throw new ApiError(401, "auth_expired", "Session expired — reopen the app");
+    }
+  }
+  return rawJson<T>(path, init);
+}
+
+export function confirmAge(): Promise<{ ageConfirmed: boolean }> {
+  return apiJson("/api/age-confirm", {
+    method: "POST",
+    body: JSON.stringify({ confirmed: true }),
+  });
+}
+
+export function fetchCatalog(): Promise<CatalogResult> {
+  return apiJson("/api/videos");
+}
+
+export function fetchState(videoId: string): Promise<VideoStateInfo> {
+  return apiJson(`/api/videos/${encodeURIComponent(videoId)}/state`);
+}
+
+export function submitPay(
+  videoId: string,
+  txnId: string,
+): Promise<{ entitlementId: number; videoId: string; state: string }> {
+  return apiJson("/api/pay", {
+    method: "POST",
+    body: JSON.stringify({ videoId, txnId }),
+  });
+}
+
+export function fetchPlay(videoId: string): Promise<PlayInfo> {
+  return apiJson(`/api/videos/${encodeURIComponent(videoId)}/play`, { method: "POST" });
+}
+
+/** Fire-and-forget resume-position save. keepalive lets it survive unmount. */
+export function saveProgress(videoId: string, positionSec: number): void {
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    "Content-Type": "application/json",
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  void fetch(`${API_BASE}/api/progress`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ videoId, positionSec }),
+    keepalive: true,
+  }).catch(() => {
+    // best effort — next save/pause event retries naturally
+  });
+}

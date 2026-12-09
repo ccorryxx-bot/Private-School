@@ -8,6 +8,7 @@ export interface UserRow {
   username: string | null;
   age_confirmed_at: number | null;
   is_banned: number;
+  last_bot_id: number | null;
 }
 
 export interface PublicUser {
@@ -33,7 +34,7 @@ export async function requireUser(
   if (!claims) throw new HttpError(401, "unauthorized");
 
   const user = await env.DB.prepare(
-    "SELECT tg_id, username, age_confirmed_at, is_banned FROM users WHERE tg_id = ?1",
+    "SELECT tg_id, username, age_confirmed_at, is_banned, last_bot_id FROM users WHERE tg_id = ?1",
   )
     .bind(claims.u)
     .first<UserRow>();

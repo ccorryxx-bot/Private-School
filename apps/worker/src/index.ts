@@ -2,6 +2,8 @@ import type { Env } from "./env";
 import { corsHeaders, HttpError, json } from "./lib/http";
 import { handleAgeConfirm, handleAuth, handleMe, handleRefresh } from "./routes/auth";
 import { handleAdmin } from "./routes/admin";
+import { handlePay, handleState, STATE_ROUTE_RE } from "./routes/payments";
+import { handleCatalog, handlePoster, handleProgress, POSTER_ROUTE_RE } from "./routes/videos";
 import { handlePlay, handleStream, PLAY_ROUTE_RE, STREAM_ROUTE_RE } from "./routes/stream";
 import type { StreamKind } from "./lib/stream-token";
 import {
@@ -18,6 +20,9 @@ const routes: Record<string, Handler> = {
   "POST /api/session/refresh": handleRefresh,
   "GET /api/me": handleMe,
   "POST /api/age-confirm": handleAgeConfirm,
+  "POST /api/pay": handlePay,
+  "POST /api/progress": handleProgress,
+  "GET /api/videos": handleCatalog,
   "GET /tg/setup": handleSetup,
 };
 
@@ -67,6 +72,10 @@ export async function handle(
         (streamMatch?.[2] ?? "full") as StreamKind,
         streamMatch?.[1] ?? "",
       );
+    } else if (req.method === "GET" && STATE_ROUTE_RE.test(pathname)) {
+      res = await handleState(req, env, now);
+    } else if (req.method === "GET" && POSTER_ROUTE_RE.test(pathname)) {
+      res = await handlePoster(req, env, POSTER_ROUTE_RE.exec(pathname)?.[1] ?? "");
     } else {
       const handler = routes[`${req.method} ${pathname}`];
       if (!handler) throw new HttpError(404, "not_found");

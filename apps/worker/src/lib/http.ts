@@ -25,7 +25,9 @@ export function json(data: unknown, status = 200, extra: Record<string, string> 
 export function corsHeaders(req: Request, env: Env): Record<string, string> {
   const allowed = env.ALLOWED_ORIGIN;
   const origin = req.headers.get("Origin");
-  if (!allowed || !origin || origin !== allowed) return {};
+  if (!allowed || !origin) return {};
+  const origins = allowed.split(",").map((o) => o.trim()).filter(Boolean);
+  if (!origins.includes(origin)) return {};
   return {
     "Access-Control-Allow-Origin": origin,
     "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",

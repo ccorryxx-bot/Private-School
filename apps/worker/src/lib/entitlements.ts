@@ -168,6 +168,242 @@ export interface UserSummary {
   pending: number;
 }
 
+export type EntitlementState = "locked" | "pending" | "active" | "expired" | "rejected";
+
+export interface UserVideoState {
+  state: EntitlementState;
+  entitlementId: number | null;
+  createdAt: number | null;
+  confirmedAt: number | null;
+  startedAt: number | null;
+  expiresAt: number | null;
+}
+
+const TXN_ID_RE = /^[A-Z0-9_-]{4,64}$/;
+
+/** Txn ids are matched against the wallet record, so normalize before the unique check (roadmap 6.4). */
+export function normalizeTxnId(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const normalized = raw.trim().toUpperCase();
+  return TXN_ID_RE.test(normalized) ? normalized : null;
+}
+
+/** Boring D1 rate limit for /api/pay: at most one entitlement creation per user per minute (roadmap 6.4). */
+export async function payRateLimited(db: D1Database, tgId: number, now: number): Promise<boolean> {
+  const row = await db
+    .prepare("SELECT COUNT(*) AS n FROM entitlements WHERE tg_id = ?1 AND created_at > ?2")
+    .bind(tgId, now - 60)
+    .first<{ n: number }>();
+  return (row?.n ?? 0) > 0;
+}
+
+export type CreatePendingResult =
+  | { ok: true; id: number }
+  | { ok: false; reason: "duplicate_txn" | "already_open" | "rate_limited" };
+
+interface OpenRow {
+  id: number;
+  status: string;
+  expires_at: number | null;
+}
+
+/**
+ * Creates a pending entitlement for a submitted txn id. Amount is always the
+ * server-side video price. Pre-checks give friendly 409s; the UNIQUE txn id and
+ * the one-open partial index remain the real guards against races/replays.
+ */
+export async function createPendingEntitlement(
+  db: D1Database,
+  input: { tgId: number; videoId: string; txnId: string; amount: number; botId: number | null; now: number },
+): Promise<CreatePendingResult> {
+  const dup = await db
+    .prepare("SELECT id FROM entitlements WHERE txn_id = ?1")
+    .bind(input.txnId)
+    .first<{ id: number }>();
+  if (dup) return { ok: false, reason: "duplicate_txn" };
+
+  const open = await db
+    .prepare(
+      `SELECT id, status, expires_at FROM entitlements
+        WHERE tg_id = ?1 AND video_id = ?2 AND status IN ('pending', 'active')`,
+    )
+    .bind(input.tgId, input.videoId)
+    .first<OpenRow>();
+  if (open) {
+    if (open.status === "active" && open.expires_at !== null && input.now >= open.expires_at) {
+      await expireEntitlement(db, open.id);
+    } else {
+      return { ok: false, reason: "already_open" };
+    }
+  }
+
+  if (await payRateLimited(db, input.tgId, input.now)) {
+    return { ok: false, reason: "rate_limited" };
+  }
+
+  try {
+    const row = await db
+      .prepare(
+        `INSERT INTO entitlements (tg_id, video_id, status, txn_id, amount, bot_id, created_at)
+         VALUES (?1, ?2, 'pending', ?3, ?4, ?5, ?6)
+         RETURNING id`,
+      )
+      .bind(input.tgId, input.videoId, input.txnId, input.amount, input.botId, input.now)
+      .first<{ id: number }>();
+    if (!row) return { ok: false, reason: "already_open" };
+    return { ok: true, id: row.id };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (/unique|constraint/i.test(msg)) {
+      const raced = await db
+        .prepare("SELECT id FROM entitlements WHERE txn_id = ?1")
+        .bind(input.txnId)
+        .first<{ id: number }>();
+      return { ok: false, reason: raced ? "duplicate_txn" : "already_open" };
+    }
+    throw err;
+  }
+}
+
+/** One pending row in the shape notifyAdminsPending expects, or null. */
+export async function findPendingRow(db: D1Database, id: number): Promise<PendingRow | null> {
+  return db
+    .prepare(
+      `SELECT e.id, e.tg_id, u.username, e.video_id, v.title, e.amount, v.currency, e.txn_id, e.created_at
+         FROM entitlements e
+         JOIN users u ON u.tg_id = e.tg_id
+         JOIN videos v ON v.id = e.video_id
+        WHERE e.id = ?1 AND e.status = 'pending'`,
+    )
+    .bind(id)
+    .first<PendingRow>();
+}
+
+interface StateRow {
+  id: number;
+  status: string;
+  created_at: number;
+  confirmed_at: number | null;
+  started_at: number | null;
+  expires_at: number | null;
+}
+
+function toUserVideoState(row: StateRow, stateFlow: EntitlementState): UserVideoState {
+  return {
+    state: stateFlow,
+    entitlementId: row.id,
+    createdAt: row.created_at,
+    confirmedAt: row.confirmed_at,
+    startedAt: row.started_at,
+    expiresAt: row.expires_at,
+  };
+}
+
+/**
+ * Single source of truth for a user's payment state on one video (catalog,
+ * /state, pay re-check). An overdue active entitlement is lazily expired here,
+ * matching the play path, so every surface agrees on the 24h window.
+ */
+export async function deriveUserVideoState(
+  db: D1Database,
+  tgId: number,
+  videoId: string,
+  now: number,
+): Promise<UserVideoState> {
+  const open = await db
+    .prepare(
+      `SELECT id, status, created_at, confirmed_at, started_at, expires_at
+         FROM entitlements
+        WHERE tg_id = ?1 AND video_id = ?2 AND status IN ('pending', 'active')`,
+    )
+    .bind(tgId, videoId)
+    .first<StateRow>();
+  if (open) {
+    if (open.status === "active" && open.expires_at !== null && now >= open.expires_at) {
+      await expireEntitlement(db, open.id);
+      return toUserVideoState(open, "expired");
+    }
+    return toUserVideoState(open, open.status as EntitlementState);
+  }
+
+  const closed = await db
+    .prepare(
+      `SELECT id, status, created_at, confirmed_at, started_at, expires_at
+         FROM entitlements
+        WHERE tg_id = ?1 AND video_id = ?2 AND status IN ('expired', 'rejected')
+        ORDER BY id DESC LIMIT 1`,
+    )
+    .bind(tgId, videoId)
+    .first<StateRow>();
+  if (closed) return toUserVideoState(closed, closed.status as EntitlementState);
+
+  return { state: "locked", entitlementId: null, createdAt: null, confirmedAt: null, startedAt: null, expiresAt: null };
+}
+
+/**
+ * Catalog variant of deriveUserVideoState for every video the user has touched.
+ * Open rows win; otherwise the latest closed row per video is the state.
+ * Fine at pre-launch volume (tens of videos); revisit if the catalog grows large.
+ */
+export async function listUserEntitlementStates(
+  db: D1Database,
+  tgId: number,
+  now: number,
+): Promise<Map<string, UserVideoState>> {
+  const states = new Map<string, UserVideoState>();
+
+  const closed = await db
+    .prepare(
+      `SELECT id, video_id, status, created_at, confirmed_at, started_at, expires_at
+         FROM entitlements
+        WHERE tg_id = ?1 AND status IN ('expired', 'rejected')
+        ORDER BY id DESC`,
+    )
+    .bind(tgId)
+    .all<StateRow & { video_id: string }>();
+  for (const row of closed.results) {
+    if (!states.has(row.video_id)) states.set(row.video_id, toUserVideoState(row, row.status as EntitlementState));
+  }
+
+  const open = await db
+    .prepare(
+      `SELECT id, video_id, status, created_at, confirmed_at, started_at, expires_at
+         FROM entitlements
+        WHERE tg_id = ?1 AND status IN ('pending', 'active')`,
+    )
+    .bind(tgId)
+    .all<StateRow & { video_id: string }>();
+  for (const row of open.results) {
+    if (row.status === "active" && row.expires_at !== null && now >= row.expires_at) {
+      await expireEntitlement(db, row.id);
+      states.set(row.video_id, toUserVideoState(row, "expired"));
+    } else {
+      states.set(row.video_id, toUserVideoState(row, row.status as EntitlementState));
+    }
+  }
+  return states;
+}
+
+/** Resume position write. Play reads this back as resumePositionSec. */
+export async function saveProgress(
+  db: D1Database,
+  tgId: number,
+  videoId: string,
+  positionSec: number,
+  now: number,
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO progress (tg_id, video_id, position_sec, updated_at)
+       VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT (tg_id, video_id) DO UPDATE SET
+         position_sec = excluded.position_sec,
+         updated_at = excluded.updated_at`,
+    )
+    .bind(tgId, videoId, positionSec, now)
+    .run();
+}
+
 export async function getUserSummary(db: D1Database, tgId: number): Promise<UserSummary | null> {
   return db
     .prepare(

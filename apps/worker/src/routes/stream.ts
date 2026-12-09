@@ -15,8 +15,8 @@ import {
   type StreamKind,
 } from "../lib/stream-token";
 
-/** Same id shape the admin routes accept (admin.ts VIDEO_ID_RE). */
-const VIDEO_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+/** Same id shape the admin routes accept (admin.ts VIDEO_ID_RE). Shared with catalog/pay routes. */
+export const VIDEO_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 
 export const PLAY_ROUTE_RE = /^\/api\/videos\/([^/]+)\/play$/;
 export const STREAM_ROUTE_RE = /^\/stream\/([^/]+)\/(full|blur)$/;
