@@ -13,7 +13,8 @@
  * file can be watched locally for the blur-strength review).
  */
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -80,28 +81,68 @@ export function remotePath(remote, key) {
 
 const OUTPUT_TAIL_CAP = 16 * 1024;
 
-function runCommand(cmd, args) {
+/**
+ * Runs a command, keeping only a tail of stdout/stderr in memory (ffmpeg and
+ * rclone never need their stdout parsed — only exit code + error tail).
+ * Pass `opts.stdoutPath` to stream full stdout to a file instead (ffprobe JSON
+ * is megabytes on a real video; a 16 KB tail is unparseable). The returned
+ * `stdout` is then "" and `stdoutPath` points at the complete file.
+ */
+export function runCommand(cmd, args = [], opts = {}) {
+  const { stdoutPath } = opts;
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
-    child.stdout.on("data", (d) => {
-      stdout = (stdout + d.toString()).slice(-OUTPUT_TAIL_CAP);
-    });
-    child.stderr.on("data", (d) => {
+    let stdoutStream = null;
+    let streamError = null;
+    let settled = false;
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      err.stderrTail = truncateTail(stderr || stdout || err.message);
+      reject(err);
+    };
+
+    if (stdoutPath) {
+      stdoutStream = createWriteStream(stdoutPath);
+      stdoutStream.on("error", (err) => {
+        streamError = err;
+        fail(err);
+      });
+      child.stdout?.pipe(stdoutStream);
+    } else {
+      child.stdout?.on("data", (d) => {
+        stdout = (stdout + d.toString()).slice(-OUTPUT_TAIL_CAP);
+      });
+    }
+    child.stderr?.on("data", (d) => {
       stderr = (stderr + d.toString()).slice(-OUTPUT_TAIL_CAP);
     });
-    child.on("error", (err) => {
-      err.stderrTail = truncateTail(stderr || err.message);
-      reject(err);
-    });
+    child.on("error", fail);
     child.on("close", (code) => {
-      if (code === 0) {
-        resolve({ stdout, stderr });
+      const finish = () => {
+        if (settled) return;
+        if (streamError) {
+          fail(streamError);
+          return;
+        }
+        if (code === 0) {
+          settled = true;
+          resolve(stdoutPath ? { stdout: "", stderr, stdoutPath } : { stdout, stderr });
+        } else {
+          const err = new Error(`${cmd} exited with code ${code}: ${args.join(" ")}`);
+          err.stderrTail = truncateTail(stderr || stdout);
+          settled = true;
+          reject(err);
+        }
+      };
+      // Wait for the file to flush before resolving so callers can read it whole.
+      if (stdoutStream) {
+        stdoutStream.end(finish);
       } else {
-        const err = new Error(`${cmd} exited with code ${code}: ${args.join(" ")}`);
-        err.stderrTail = truncateTail(stderr || stdout);
-        reject(err);
+        finish();
       }
     });
   });
@@ -186,12 +227,15 @@ async function processJob(job, ctx) {
     console.log(`[job ${job.id}] ffmpeg faststart remux`);
     await runCommand("ffmpeg", ["-y", "-i", source, "-c", "copy", "-movflags", "+faststart", full]);
 
-    // exact metadata from the file that will actually be uploaded
-    const probe = await runCommand("ffprobe", [
+    // exact metadata from the file that will actually be uploaded.
+    // ffprobe packets JSON is megabytes on a real video — stream it to a file,
+    // never through the 16 KB stdout tail (that made JSON.parse throw).
+    const probePath = join(dir, "probe.json");
+    await runCommand("ffprobe", [
       "-v", "error", "-select_streams", "v:0",
       "-show_packets", "-show_format", "-of", "json", full,
-    ]);
-    const probeJson = JSON.parse(probe.stdout);
+    ], { stdoutPath: probePath });
+    const probeJson = JSON.parse(await readFile(probePath, "utf8"));
     const durationSec = parseDurationSec(probeJson);
     if (!(previewSec < durationSec)) {
       throw new Error(`preview_sec (${previewSec}) must be shorter than duration_sec (${durationSec})`);
