@@ -10,12 +10,15 @@ export interface TgUser {
   language_code?: string;
 }
 
+// No "expired" failure: initData has no age limit (owner decision, 2026-12-10).
+// The signature (HMAC / Ed25519) is the gate, so a correctly signed payload
+// verifies however old its auth_date is. Accepted risk: a leaked initData
+// string stays replayable until the bot token / session secret rotates.
 export type InitDataFailure =
   | "malformed"
   | "bad_hash"
   | "bad_signature"
   | "no_signature"
-  | "expired"
   | "future"
   | "no_user";
 
@@ -38,7 +41,6 @@ export async function verifyInitData(
   initData: string,
   botToken: string,
   now: number,
-  maxAgeSec: number,
 ): Promise<InitDataResult> {
   if (!initData || initData.length > MAX_INIT_DATA_LENGTH) {
     return { ok: false, reason: "malformed" };
@@ -60,14 +62,15 @@ export async function verifyInitData(
   const expected = await hmacSha256(secretKey, utf8(dataCheckString));
   if (!timingSafeEqual(given, expected)) return { ok: false, reason: "bad_hash" };
 
-  return checkFields(params, now, maxAgeSec);
+  return checkFields(params, now);
 }
 
-function checkFields(params: URLSearchParams, now: number, maxAgeSec: number): InitDataResult {
+// Shared by the main-bot HMAC path and the extra-bot Ed25519 path, so both
+// accept old-but-correctly-signed initData. Only the future-date guard stays.
+function checkFields(params: URLSearchParams, now: number): InitDataResult {
   const authDate = Number(params.get("auth_date"));
   if (!Number.isInteger(authDate) || authDate <= 0) return { ok: false, reason: "malformed" };
   if (authDate > now + CLOCK_SKEW_SEC) return { ok: false, reason: "future" };
-  if (now - authDate > maxAgeSec) return { ok: false, reason: "expired" };
 
   const userRaw = params.get("user");
   if (!userRaw) return { ok: false, reason: "no_user" };
@@ -101,7 +104,6 @@ export async function verifyInitDataSignature(
   initData: string,
   botId: number,
   now: number,
-  maxAgeSec: number,
   publicKeyHex: string = TELEGRAM_PUBLIC_KEY_PROD,
 ): Promise<InitDataResult> {
   if (!initData || initData.length > MAX_INIT_DATA_LENGTH) return { ok: false, reason: "malformed" };
@@ -132,5 +134,5 @@ export async function verifyInitDataSignature(
   }
   if (!valid) return { ok: false, reason: "bad_signature" };
 
-  return checkFields(params, now, maxAgeSec);
+  return checkFields(params, now);
 }

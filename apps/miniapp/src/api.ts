@@ -2,12 +2,14 @@
  * Worker API client for the mini app.
  *
  * Session token lives in memory only (never storage): a reload re-auths
- * from Telegram initData. The session is proactively refreshed before it
- * expires (server allows refresh until 12h after original login); on a 401
- * we retry refresh once, then one full re-auth from initData, then surface
- * `auth_expired` so the app can show the reopen screen. initData freshness
- * (server max-age 3600s) bounds how long re-auth can succeed — expected,
- * and flagged "verify on device".
+ * from Telegram initData. The session is proactively refreshed before its
+ * 1h token expires, and the server allows refresh indefinitely (no 12h
+ * ceiling); on a 401 we retry refresh once, then one full re-auth from
+ * initData, then surface `auth_expired` so the app can show the reopen
+ * screen. initData has no age limit server-side (the signature is the
+ * gate), so re-auth succeeds however long the page has been open —
+ * `auth_expired` now only surfaces on genuine failures (bad signature,
+ * network), which keeps the reopen screen as a real fallback.
  */
 
 export const API_BASE = (

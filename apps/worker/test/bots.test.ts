@@ -183,7 +183,7 @@ describe("login through registered bots (Ed25519 signature, no token)", () => {
     expect((await login(signedForOther, EXT1)).status).toBe(401);
   });
 
-  it("rejects a forged signature, a tampered field, a missing signature and stale data", async () => {
+  it("rejects a forged signature, a tampered field and a missing signature", async () => {
     const attacker = generateKeyPairSync("ed25519");
     expect((await login(buildSignedInitData(userFields(777, NOW - 5), EXT1, attacker), EXT1)).status).toBe(401);
 
@@ -194,8 +194,13 @@ describe("login through registered bots (Ed25519 signature, no token)", () => {
 
     expect((await login(buildInitData(userFields(777, NOW - 5), BOT_TOKEN), EXT1)).status).toBe(401); // hash only, no signature
 
-    expect((await login(buildSignedInitData(userFields(777, NOW - 7200), EXT1), EXT1)).status).toBe(401);
     expect(db.row<{ n: number }>("SELECT COUNT(*) AS n FROM users")?.n).toBe(0);
+  });
+
+  it("accepts old but correctly signed initData (no freshness expiry on the extra-bot path either)", async () => {
+    const old = buildSignedInitData(userFields(777, NOW - 30 * 24 * 3600), EXT1);
+    expect((await login(old, EXT1)).status).toBe(200);
+    expect(db.row("SELECT tg_id FROM users WHERE tg_id = 777")).not.toBeNull();
   });
 
   it("an extra bot id cannot be used to claim the main bot, and the main token is not accepted for extras", async () => {
@@ -224,11 +229,11 @@ describe("signature self-test for admins on the main bot", () => {
 describe("verifyInitDataSignature", () => {
   it("accepts base64url padding variants and rejects a wrong public key", async () => {
     const data = buildSignedInitData(userFields(777, NOW - 5), EXT1);
-    expect((await verifyInitDataSignature(data, EXT1, NOW, 3600, TG_PUBKEY_HEX)).ok).toBe(true);
+    expect((await verifyInitDataSignature(data, EXT1, NOW, TG_PUBKEY_HEX)).ok).toBe(true);
     const other = Buffer.from((generateKeyPairSync("ed25519").publicKey.export({ format: "jwk" }) as { x: string }).x, "base64url").toString("hex");
-    expect(await verifyInitDataSignature(data, EXT1, NOW, 3600, other)).toEqual({ ok: false, reason: "bad_signature" });
-    expect(await verifyInitDataSignature(data, EXT1, NOW, 3600, "zz")).toEqual({ ok: false, reason: "bad_signature" });
-    expect(await verifyInitDataSignature("", EXT1, NOW, 3600, TG_PUBKEY_HEX)).toEqual({ ok: false, reason: "malformed" });
+    expect(await verifyInitDataSignature(data, EXT1, NOW, other)).toEqual({ ok: false, reason: "bad_signature" });
+    expect(await verifyInitDataSignature(data, EXT1, NOW, "zz")).toEqual({ ok: false, reason: "bad_signature" });
+    expect(await verifyInitDataSignature("", EXT1, NOW, TG_PUBKEY_HEX)).toEqual({ ok: false, reason: "malformed" });
   });
 });
 

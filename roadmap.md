@@ -5,7 +5,7 @@ Each video has its own free preview length and its own price. After the free
 seconds the video keeps playing blurred; payment removes the blur and playback
 continues from the same position.
 
-Status: Phases 1-5 built and deployed. Mini app live at private-school-app.ccorryxx.workers.dev; in-Telegram E2E is owner-verify. Last updated: 2026-12-09.
+Status: Phases 1-5 built and deployed. Mini app live at private-school-app.ccorryxx.workers.dev; in-Telegram E2E is owner-verify. Last updated: 2026-12-10.
 
 ---
 
@@ -26,6 +26,7 @@ Status: Phases 1-5 built and deployed. Mini app live at private-school-app.ccorr
 | D11 | Dark-only UI, black background, floating overlay controls | See `CLAUDE.md` visual language |
 | D12 | Multi-bot: one main bot plus extra bots that only open the mini app. One account per Telegram id | Max 20 live bots including main. Both admins may add or remove bots |
 | D13 | Extra bots are registered by id only. No tokens stored, no Telegram calls for them | Their webhooks belong to other systems. Login verified by Telegram's Ed25519 signature |
+| D14 | Mini app login has no time expiry (owner decision, 2026-12-10) | No `auth_date` age limit at `/api/auth` and no absolute session max age: the initData signature (HMAC / Ed25519) is verified on every login, session tokens are 1h and refreshable indefinitely. Accepted risk: a leaked initData/session string stays replayable until bot-token/session-secret rotation — owner chose "enter whenever, stay indefinitely" over a freshness window. Banned users are still blocked per request. Stream tokens, 24h entitlement window, stream-session slots, and the admin password session keep their own TTLs |
 
 ---
 
@@ -287,7 +288,7 @@ legacy:  (none) --pay--> pending --admin confirm--> active ...   (pre-wallet row
 
 | Threat | Mitigation |
 |--------|-----------|
-| Fake user identity | `initData` HMAC check with bot token, plus `auth_date` freshness |
+| Fake user identity | `initData` signature check (HMAC with bot token / Telegram Ed25519 public key) on every login → verified user id only. No `auth_date` age limit since 2026-12-10 (decision D14): a valid signature cannot be forged, so age adds nothing; the accepted risk is replay of a leaked string until secret rotation |
 | Removing blur or popup in DevTools | Worker never sends paid bytes without an active entitlement |
 | Sharing stream URLs | Token bound to user + video, short TTL |
 | Replaying a txn id | `UNIQUE` on normalized `txn_id` |
@@ -334,7 +335,7 @@ Motion must stay readable while detail must not.
 ### Phase 1 — Auth and data
 - [x] D1 migrations (section 3): `db/migrations/0001_init.sql`
 - [x] `initData` verification: `apps/worker/src/lib/telegram.ts`
-- [x] Session issue and refresh: `apps/worker/src/lib/session.ts` (1h token, refresh until 12h after login)
+- [x] Session issue and refresh: `apps/worker/src/lib/session.ts` (1h token, refreshable indefinitely — no absolute ceiling and no initData age limit; owner decision D14, 2026-12-10, supersedes the former 1h-initData / 12h-session limits)
 - [x] Age confirmation (18+) stored: `POST /api/age-confirm`
 - [x] Tests: 67 passing on real SQL (SQLite running the migration files). Typecheck clean.
 - [x] D1 `private-school` created, `0001_init.sql` applied (migration tracked, so wrangler will not re-run it)

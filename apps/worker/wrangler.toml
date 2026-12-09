@@ -25,8 +25,8 @@ bucket_name = "private-school-media"
 ADMIN_DEV_MODE = "false"
 ALLOWED_ORIGIN = "https://private-school-admin.ccorryxx.workers.dev,https://private-school-app.ccorryxx.workers.dev"
 ENVIRONMENT = "production"
-# Max age of Telegram initData accepted at /api/auth
-INIT_DATA_MAX_AGE_SEC = "3600"
+# No initData/session age expiry by owner decision (2026-12-10): the signature
+# is the gate at /api/auth. Do not re-add an age var — see roadmap D14.
 # "true" enables GET /tg/setup (webhook + command menus). Set to "false" after setup.
 SETUP_ENABLED = "false"
 # HTTPS url of the mini app (adds the Open button to /start).

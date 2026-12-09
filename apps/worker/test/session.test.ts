@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   issueSession,
-  SESSION_MAX_AGE_SEC,
   SESSION_TTL_SEC,
   signSession,
   verifySession,
@@ -42,18 +41,27 @@ describe("session tokens", () => {
     expect(await verifySession("v2.a.b", SESSION_SECRET, NOW)).toBeNull();
   });
 
-  it("refresh keeps the original login time and stops at the absolute max age", async () => {
+  it("refresh keeps the original login time and works indefinitely (no absolute ceiling)", async () => {
     const first = await issueSession(42, NOW, SESSION_SECRET);
-    const later = NOW + SESSION_MAX_AGE_SEC - 100;
+    // 30 days after the original login — far past the former 12h ceiling.
+    const later = NOW + 30 * 24 * 3600;
     const refreshed = await issueSession(42, later, SESSION_SECRET, first.claims.oiat);
     expect(refreshed.claims.oiat).toBe(NOW);
-    expect(refreshed.claims.exp).toBe(NOW + SESSION_MAX_AGE_SEC);
+    // Per-token exp is now + TTL, never capped by the original login time.
+    expect(refreshed.claims.exp).toBe(later + SESSION_TTL_SEC);
+    expect(await verifySession(refreshed.token, SESSION_SECRET, later + 5)).toMatchObject({
+      u: 42,
+      oiat: NOW,
+    });
 
-    const tooLate = NOW + SESSION_MAX_AGE_SEC + 1;
-    const stale = await signSession(
-      { u: 42, iat: tooLate - 10, exp: tooLate + 1000, oiat: NOW },
+    // A correctly signed token whose oiat is ancient but whose exp is still
+    // in the future verifies: only the per-token exp gates validity now.
+    const ancient = await signSession(
+      { u: 42, iat: later - 10, exp: later + 1000, oiat: NOW },
       SESSION_SECRET,
     );
-    expect(await verifySession(stale, SESSION_SECRET, tooLate)).toBeNull();
+    expect(await verifySession(ancient, SESSION_SECRET, later)).not.toBeNull();
+    // ...but once that per-token exp passes without a refresh, it is rejected.
+    expect(await verifySession(ancient, SESSION_SECRET, later + 1000)).toBeNull();
   });
 });

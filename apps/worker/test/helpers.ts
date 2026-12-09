@@ -155,7 +155,6 @@ export function makeEnv(db: SqliteD1, overrides: Partial<Env> = {}): Env {
     TG_PUBKEY: TG_PUBKEY_HEX,
     BOT_TOKEN,
     ALLOWED_ORIGIN: "https://app.example.test",
-    INIT_DATA_MAX_AGE_SEC: "3600",
     ...overrides,
   };
 }

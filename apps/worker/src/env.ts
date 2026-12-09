@@ -9,7 +9,6 @@ export interface Env {
   /** Hex Ed25519 public key used to verify initData signatures. Defaults to Telegram production. */
   TG_PUBKEY?: string;
   ALLOWED_ORIGIN?: string;
-  INIT_DATA_MAX_AGE_SEC?: string;
   /** "true" enables GET /tg/setup (webhook + command registration). Switch off after setup. */
   SETUP_ENABLED?: string;
   /** HTTPS url of the mini app. Adds an Open button to /start when set. */

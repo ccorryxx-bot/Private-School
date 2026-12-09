@@ -2,7 +2,7 @@ import type { Env } from "../env";
 import { isActiveBot, mainBotId } from "../lib/bots";
 import { isAdmin } from "../config";
 import { requireUser, toPublicUser, type UserRow } from "../lib/guard";
-import { HttpError, json, parsePositiveInt, readJson } from "../lib/http";
+import { HttpError, json, readJson } from "../lib/http";
 import { sessionSecret } from "../lib/secrets";
 import { issueSession } from "../lib/session";
 import { TELEGRAM_PUBLIC_KEY_PROD, verifyInitData, verifyInitDataSignature } from "../lib/telegram";
@@ -11,7 +11,6 @@ import { TELEGRAM_PUBLIC_KEY_PROD, verifyInitData, verifyInitDataSignature } fro
 export async function handleAuth(req: Request, env: Env, now: number): Promise<Response> {
   const body = await readJson(req);
   const initData = typeof body.initData === "string" ? body.initData : "";
-  const maxAge = parsePositiveInt(env.INIT_DATA_MAX_AGE_SEC, 3600);
 
   // Which bot opened the mini app? Default: main (verified with the token hash).
   // A registered extra bot is verified by Telegram's Ed25519 signature over its id. No token involved.
@@ -30,8 +29,8 @@ export async function handleAuth(req: Request, env: Env, now: number): Promise<R
   }
 
   const result = viaExtra
-    ? await verifyInitDataSignature(initData, botId, now, maxAge, pubKey)
-    : await verifyInitData(initData, env.BOT_TOKEN, now, maxAge);
+    ? await verifyInitDataSignature(initData, botId, now, pubKey)
+    : await verifyInitData(initData, env.BOT_TOKEN, now);
   if (!result.ok) {
     console.warn("auth_rejected", result.reason);
     throw new HttpError(401, "invalid_init_data");
@@ -56,7 +55,7 @@ export async function handleAuth(req: Request, env: Env, now: number): Promise<R
   // This proves the token-free path before any extra bot relies on it.
   let diag: { signature: string } | undefined;
   if (isAdmin(row.tg_id) && !viaExtra) {
-    const sig = await verifyInitDataSignature(initData, mainId, now, maxAge, pubKey);
+    const sig = await verifyInitDataSignature(initData, mainId, now, pubKey);
     diag = { signature: sig.ok ? "ok" : sig.reason };
   }
   return json({ token, expiresAt: claims.exp, user: toPublicUser(row), ...(diag ? { diag } : {}) });

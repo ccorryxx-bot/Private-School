@@ -77,6 +77,9 @@ describe("auth flow (real SQL)", () => {
     const token = await login(42);
     db.exec("UPDATE users SET is_banned = 1 WHERE tg_id = 42");
     expect((await handle(get("/api/me", token), makeEnv(db), NOW + 1)).status).toBe(403);
+    // Refresh goes through the same per-request ban check — a never-expiring
+    // session must not let a banned user extend their way back in.
+    expect((await handle(post("/api/session/refresh", {}, token), makeEnv(db), NOW + 1)).status).toBe(403);
     const initData = buildInitData(userFields(42, NOW - 5));
     expect((await handle(post("/api/auth", { initData }), makeEnv(db), NOW)).status).toBe(403);
   });

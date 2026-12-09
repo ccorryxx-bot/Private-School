@@ -9,9 +9,15 @@ import {
 
 const VERSION = "v1";
 
-/** A session token lives 1 hour and can be refreshed until 12 hours after the original login. */
+/**
+ * A session token lives 1 hour and can be refreshed indefinitely — there is
+ * no absolute max age (owner decision, 2026-12-10: enter whenever, stay as
+ * long as needed). `oiat` stays in the claims for format compatibility and
+ * observability, but nothing enforces a ceiling on it any more. Trade-off:
+ * a leaked session string stays usable until the session secret rotates;
+ * banned users are still blocked per request (see lib/guard.ts).
+ */
 export const SESSION_TTL_SEC = 60 * 60;
-export const SESSION_MAX_AGE_SEC = 12 * 60 * 60;
 const CLOCK_SKEW_SEC = 60;
 
 export interface SessionClaims {
@@ -73,7 +79,6 @@ export async function verifySession(
 
   if (now >= claims.exp) return null;
   if (claims.iat > now + CLOCK_SKEW_SEC) return null;
-  if (now - claims.oiat > SESSION_MAX_AGE_SEC) return null;
   return claims;
 }
 
@@ -86,7 +91,7 @@ export async function issueSession(
   const claims: SessionClaims = {
     u: tgId,
     iat: now,
-    exp: Math.min(now + SESSION_TTL_SEC, originalIat + SESSION_MAX_AGE_SEC),
+    exp: now + SESSION_TTL_SEC,
     oiat: originalIat,
   };
   return { token: await signSession(claims, secret), claims };
