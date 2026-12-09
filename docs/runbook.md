@@ -2,9 +2,12 @@
 
 Admin လုပ်ငန်းအားလုံး **main bot** တွင်သာ လုပ်သည်။ Admin မဟုတ်သော user ကို bot က
 အကြောင်းမပြန်ဘူး (လျှို့ဝှက်ချက် မဟုတ်ပေမယ့် စည်းကမ်းအဖြစ် ထိုအတိုင်းထားသည်)။
-Mini app နှင့် API ကို deploy လုပ်ပြီးသားအတိုင်းသုံးသည် — deploy အဆင့်များ:
-`apps/worker` တွင် `npm run deploy` (Worker) နှင့် `apps/miniapp` တွင်
-`npm run build` + deploy (mini app)။
+Deploy အဆင့်များ: `apps/worker` တွင် `npm run deploy` (Worker) နှင့်
+`apps/miniapp` တွင် `npm run build` ပြီးနောက်
+`npx wrangler deploy --name private-school-app --assets dist --compatibility-date 2025-09-01`
+(mini app — config file မရှိသော assets-only worker)။ Migration အသစ်ရှိလျှင်
+worker deploy မတိုင်မီ `npx wrangler d1 migrations apply private-school --remote`
+ကို အရင် မောင်းပါ။
 
 > `<...>` သည် ဖြည့်ရမည့် တန်ဖိုးဖြစ်သည်။ SQL များကို မပြောင်းလဲမီ အမြဲ
 > `SELECT` ဖြင့် အရင်စစ်ပါ။
