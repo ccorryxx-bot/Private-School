@@ -1,5 +1,7 @@
 export interface Env {
   DB: D1Database;
+  /** R2 media bucket (Phase 2). Absent until the bucket is bound in wrangler.toml. */
+  MEDIA?: R2Bucket;
   /** Telegram bot token (secret). */
   BOT_TOKEN: string;
   /** Optional override. When absent, the session key is derived from BOT_TOKEN. */
@@ -12,4 +14,19 @@ export interface Env {
   SETUP_ENABLED?: string;
   /** HTTPS url of the mini app. Adds an Open button to /start when set. */
   MINI_APP_URL?: string;
+  /** Bearer token the local processor script presents to /admin/jobs/* (secret). */
+  PROCESSOR_TOKEN?: string;
+  /** Raw upload size cap in bytes for PUT /admin/videos/:id/raw. Defaults to 2 GiB. */
+  MAX_UPLOAD_BYTES?: string;
+  /** Dashboard password checked by POST /admin/login (secret, wrangler secret). */
+  ADMIN_DASHBOARD_PASSWORD?: string;
+  /** Optional override for the dashboard session signing key (secret). When
+   *  absent the key derives from BOT_TOKEN + the password digest, so rotating
+   *  the password invalidates sessions. */
+  ADMIN_SESSION_SECRET?: string;
+  /** "true" lets local dev skip the dashboard password. Honored only outside
+   *  production (see lib/admin-auth.ts). Never enable in production. */
+  ADMIN_DEV_MODE?: string;
+  /** Deployment environment name. The exact value "production" hard-disables the dev bypass. */
+  ENVIRONMENT?: string;
 }

@@ -8,8 +8,15 @@ database_name = "private-school"
 database_id = "539a2f54-3b04-4af5-8ce6-d430be10b4a2"
 migrations_dir = "../../db/migrations"
 
+# R2 media bucket (Phase 2 admin uploads). Create once, then deploy binds it:
+#   npx wrangler r2 bucket create private-school-media
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "private-school-media"
+
 [vars]
-# Exact origin of the mini app (https://...). Empty = no CORS headers (same-origin).
+# Exact origin allowed by CORS. Phase 2: the admin dashboard's workers.dev
+# origin (https://private-school-admin.<subdomain>.workers.dev).
 ALLOWED_ORIGIN = ""
 # Max age of Telegram initData accepted at /api/auth
 INIT_DATA_MAX_AGE_SEC = "3600"
@@ -21,4 +28,13 @@ MINI_APP_URL = ""
 # Secrets (never in this file): BOT_TOKEN (SESSION_SECRET is optional, derived from BOT_TOKEN when absent)
 #   wrangler secret put BOT_TOKEN
 #   wrangler secret put SESSION_SECRET
+#   wrangler secret put PROCESSOR_TOKEN
+#   wrangler secret put ADMIN_DASHBOARD_PASSWORD
+#   wrangler secret put ADMIN_SESSION_SECRET   (optional signing-key override)
 # Local dev: put them in apps/worker/.dev.vars (git-ignored)
+#
+# Phase 2 admin dashboard (non-secret vars; uncomment + fill per account):
+# MAX_UPLOAD_BYTES = "2147483648"
+# ADMIN_DEV_MODE = "false"
+# ENVIRONMENT = "production"
+# Dashboard auth is password-only (POST /admin/login). No email/Access vars.

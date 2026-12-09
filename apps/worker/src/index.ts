@@ -1,6 +1,7 @@
 import type { Env } from "./env";
 import { corsHeaders, HttpError, json } from "./lib/http";
 import { handleAgeConfirm, handleAuth, handleMe, handleRefresh } from "./routes/auth";
+import { handleAdmin } from "./routes/admin";
 import {
   defaultDeps,
   handleSetup,
@@ -48,6 +49,8 @@ export async function handle(
     let res: Response;
     if (req.method === "POST" && pathname.startsWith(WEBHOOK_PREFIX)) {
       res = await handleWebhook(req, env, now, resolved, pathname.slice(WEBHOOK_PREFIX.length));
+    } else if (pathname === "/admin" || pathname.startsWith("/admin/")) {
+      res = await handleAdmin(req, env, now, pathname);
     } else {
       const handler = routes[`${req.method} ${pathname}`];
       if (!handler) throw new HttpError(404, "not_found");
