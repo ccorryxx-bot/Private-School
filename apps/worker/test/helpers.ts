@@ -66,9 +66,68 @@ export function buildSignedInitData(
   return botToken ? buildInitData(withSig, botToken) : new URLSearchParams({ ...withSig, hash: "f".repeat(64) }).toString();
 }
 
+/** In-memory R2 stand-in: put() accepts streams/bytes/strings like the real binding. */
+export class FakeR2 {
+  objects = new Map<string, Uint8Array>();
+
+  async put(key: string, value: unknown): Promise<void> {
+    if (typeof value === "string") {
+      this.objects.set(key, new TextEncoder().encode(value));
+      return;
+    }
+    if (value instanceof Uint8Array) {
+      this.objects.set(key, new Uint8Array(value));
+      return;
+    }
+    if (value instanceof ArrayBuffer) {
+      this.objects.set(key, new Uint8Array(value));
+      return;
+    }
+    if (value instanceof Blob) {
+      this.objects.set(key, new Uint8Array(await value.arrayBuffer()));
+      return;
+    }
+    const reader = (value as ReadableStream<Uint8Array>).getReader();
+    const chunks: Uint8Array[] = [];
+    for (;;) {
+      const { done, value: chunk } = await reader.read();
+      if (done) break;
+      if (chunk) chunks.push(new Uint8Array(chunk));
+    }
+    const out = new Uint8Array(chunks.reduce((n, c) => n + c.byteLength, 0));
+    let off = 0;
+    for (const c of chunks) {
+      out.set(c, off);
+      off += c.byteLength;
+    }
+    this.objects.set(key, out);
+  }
+
+  async get(key: string) {
+    const body = this.objects.get(key);
+    if (!body) return null;
+    const copy = new Uint8Array(body);
+    return {
+      size: body.byteLength,
+      arrayBuffer: async () => copy.buffer.slice(0) as ArrayBuffer,
+      text: async () => new TextDecoder().decode(copy),
+    };
+  }
+
+  async head(key: string) {
+    const body = this.objects.get(key);
+    return body ? { size: body.byteLength } : null;
+  }
+
+  async delete(key: string): Promise<void> {
+    this.objects.delete(key);
+  }
+}
+
 export function makeEnv(db: SqliteD1, overrides: Partial<Env> = {}): Env {
   return {
     DB: db as unknown as D1Database,
+    MEDIA: new FakeR2() as unknown as R2Bucket,
     TG_PUBKEY: TG_PUBKEY_HEX,
     BOT_TOKEN,
     ALLOWED_ORIGIN: "https://app.example.test",
