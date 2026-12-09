@@ -5,7 +5,7 @@ Each video has its own free preview length and its own price. After the free
 seconds the video keeps playing blurred; payment removes the blur and playback
 continues from the same position.
 
-Status: Phase 1 complete, bot admin tooling built, deploying. Last updated: 2026-12-07.
+Status: Phases 1-5 built and deployed. Mini app live at private-school-app.ccorryxx.workers.dev; in-Telegram E2E is owner-verify. Last updated: 2026-12-09.
 
 ---
 
@@ -267,7 +267,7 @@ Motion must stay readable while detail must not.
 - [ ] Telegram bot created, webhook secret set
 - [ ] Secrets set through `wrangler secret`
 - [ ] Cloudflare ToS check for adult content on R2 / Workers / hosting. Owner decision 2026-12-07: not checked, proceed anyway (accepted risk). Keep assets and DB exportable.
-- [ ] Decide mini app UI language(s) (assumption A2)
+- [x] Decide mini app UI language(s) (assumption A2): Burmese-first
 
 ### Phase 1 — Auth and data
 - [x] D1 migrations (section 3): `db/migrations/0001_init.sql`
@@ -294,24 +294,24 @@ Motion must stay readable while detail must not.
 - [x] Test: unpaid user cannot read past `preview_bytes` by any Range request
 
 ### Phase 4 — Payments and admin
-- [ ] `/api/pay` and `/state` (call `notifyAdminsPending` after insert; store the caller's `bot_id` on the entitlement)
+- [x] `/api/pay` and `/state` (call `notifyAdminsPending` after insert; store the caller's `bot_id` on the entitlement)
 - [x] Admin Telegram message with Confirm / Reject buttons (`cf:<id>` / `rj:<id>`)
 - [x] Webhook with path secret + header secret, hardcoded admin ids (`src/config.ts`), atomic idempotent decisions
 - [x] User notification after confirm / reject
 - [x] Admin commands: `/admin /pending /confirm /reject /user /ban /unban /stats`; public: `/start /whoami`
 - [x] Multi-bot by id: `/add_bots`, `/bots`, `/remove_bot`, `/sync_menu`, signature login (migrations `0002`, `0004` applied to production)
 - [x] `GET /tg/setup` registers webhook and command menus (only while `SETUP_ENABLED = "true"`; switch off after setup)
-- [ ] 24h window logic and expiry
+- [x] 24h window logic and expiry (window starts at first play; pay/state/catalog derive state consistently with lazy expiry on read)
 
 ### Phase 5 — Mini app UI
-- [ ] Mini app reads `b` from its URL and sends `botId` to `/api/auth` (multi-bot)
-- [ ] Design tokens, button system, SVG icon set (see `CLAUDE.md`)
-- [ ] Catalog screen
-- [ ] Player with dual video switch
-- [ ] Payment sheet and payment page
-- [ ] Loading / waiting-for-admin state
-- [ ] Resume flow after confirm
-- [ ] Expired and rejected states
+- [x] Mini app reads `b` from its URL and sends `botId` to `/api/auth` (multi-bot)
+- [x] Design tokens, button system, SVG icon set (see `CLAUDE.md`)
+- [x] Catalog screen
+- [x] Player with dual video switch
+- [x] Payment sheet and payment page
+- [x] Loading / waiting-for-admin state
+- [x] Resume flow after confirm
+- [x] Expired and rejected states
 
 ### Phase 6 — Hardening
 - [ ] Real device matrix: Android (several vendors), iOS
