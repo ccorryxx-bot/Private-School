@@ -2,6 +2,8 @@ import type { Env } from "./env";
 import { corsHeaders, HttpError, json } from "./lib/http";
 import { handleAgeConfirm, handleAuth, handleMe, handleRefresh } from "./routes/auth";
 import { handleAdmin } from "./routes/admin";
+import { handlePlay, handleStream, PLAY_ROUTE_RE, STREAM_ROUTE_RE } from "./routes/stream";
+import type { StreamKind } from "./lib/stream-token";
 import {
   defaultDeps,
   handleSetup,
@@ -51,6 +53,20 @@ export async function handle(
       res = await handleWebhook(req, env, now, resolved, pathname.slice(WEBHOOK_PREFIX.length));
     } else if (pathname === "/admin" || pathname.startsWith("/admin/")) {
       res = await handleAdmin(req, env, now, pathname);
+    } else if (
+      req.method === "POST" &&
+      PLAY_ROUTE_RE.test(pathname)
+    ) {
+      res = await handlePlay(req, env, now);
+    } else if (req.method === "GET" && STREAM_ROUTE_RE.test(pathname)) {
+      const streamMatch = STREAM_ROUTE_RE.exec(pathname);
+      res = await handleStream(
+        req,
+        env,
+        now,
+        (streamMatch?.[2] ?? "full") as StreamKind,
+        streamMatch?.[1] ?? "",
+      );
     } else {
       const handler = routes[`${req.method} ${pathname}`];
       if (!handler) throw new HttpError(404, "not_found");

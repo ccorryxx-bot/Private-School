@@ -14,6 +14,12 @@ export async function sessionSecret(env: Env): Promise<string> {
   return env.SESSION_SECRET ? env.SESSION_SECRET : derive(env.BOT_TOKEN, "session");
 }
 
+/** Signing key for stream URL tokens. Derived from BOT_TOKEN like the session
+ *  and webhook keys: stream tokens are short-lived, so no extra secret to provision. */
+export async function streamSecret(env: Env): Promise<string> {
+  return derive(env.BOT_TOKEN, "stream");
+}
+
 /**
  * Signing key for dashboard admin session tokens. ADMIN_SESSION_SECRET wins
  * when set; otherwise the key derives from BOT_TOKEN and the SHA-256 digest

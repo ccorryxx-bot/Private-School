@@ -103,14 +103,38 @@ export class FakeR2 {
     this.objects.set(key, out);
   }
 
-  async get(key: string) {
+  async get(
+    key: string,
+    options?: { range?: { offset?: number; length?: number; suffix?: number } },
+  ) {
     const body = this.objects.get(key);
     if (!body) return null;
     const copy = new Uint8Array(body);
+    let slice: Uint8Array = copy;
+    const range = options?.range;
+    if (range) {
+      if (range.suffix !== undefined) {
+        slice = copy.subarray(Math.max(copy.byteLength - range.suffix, 0));
+      } else {
+        const offset = range.offset ?? 0;
+        const end =
+          range.length !== undefined
+            ? Math.min(offset + range.length, copy.byteLength)
+            : copy.byteLength;
+        slice = copy.subarray(offset, end);
+      }
+    }
+    const out = new Uint8Array(slice);
     return {
-      size: body.byteLength,
-      arrayBuffer: async () => copy.buffer.slice(0) as ArrayBuffer,
-      text: async () => new TextDecoder().decode(copy),
+      size: out.byteLength,
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(out);
+          controller.close();
+        },
+      }),
+      arrayBuffer: async () => out.buffer.slice(0) as ArrayBuffer,
+      text: async () => new TextDecoder().decode(out),
     };
   }
 

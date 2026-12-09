@@ -287,11 +287,11 @@ Motion must stay readable while detail must not.
 - [ ] Blur strength review on real material
 
 ### Phase 3 — Streaming
-- [ ] Token sign/verify
-- [ ] `/stream/:id/full` with Range + byte limit
-- [ ] `/stream/:id/blur`
-- [ ] `/api/videos/:id/play`
-- [ ] Test: unpaid user cannot read past `preview_bytes` by any Range request
+- [x] Token sign/verify
+- [x] `/stream/:id/full` with Range + byte limit
+- [x] `/stream/:id/blur`
+- [x] `/api/videos/:id/play`
+- [x] Test: unpaid user cannot read past `preview_bytes` by any Range request
 
 ### Phase 4 — Payments and admin
 - [ ] `/api/pay` and `/state` (call `notifyAdminsPending` after insert; store the caller's `bot_id` on the entitlement)

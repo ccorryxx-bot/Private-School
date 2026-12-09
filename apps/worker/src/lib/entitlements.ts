@@ -40,6 +40,68 @@ export async function decideEntitlement(
   return { ok: false, reason: existing ? "not_pending" : "not_found" };
 }
 
+/** Paid access lasts 24 hours from the first full-stream token request (roadmap 6.3). */
+export const WINDOW_SEC = 24 * 60 * 60;
+
+export interface ActiveEntitlementRow {
+  id: number;
+  tg_id: number;
+  video_id: string;
+  started_at: number | null;
+  expires_at: number | null;
+}
+
+/** The user's active entitlement for a video, if any. The partial unique index
+ *  (one open entitlement per user per video) guarantees at most one row. */
+export async function findActiveEntitlement(
+  db: D1Database,
+  tgId: number,
+  videoId: string,
+): Promise<ActiveEntitlementRow | null> {
+  return db
+    .prepare(
+      `SELECT id, tg_id, video_id, started_at, expires_at
+         FROM entitlements
+        WHERE tg_id = ?1 AND video_id = ?2 AND status = 'active'`,
+    )
+    .bind(tgId, videoId)
+    .first<ActiveEntitlementRow>();
+}
+
+/**
+ * Starts the 24h window exactly once: the UPDATE only lands while started_at
+ * is still null, so concurrent first-play requests cannot move the window.
+ * Returns the window timestamps when this call won the race, null when the
+ * window was already running (re-read the row for the existing values).
+ */
+export async function startEntitlementWindow(
+  db: D1Database,
+  id: number,
+  now: number,
+): Promise<{ started_at: number; expires_at: number } | null> {
+  return db
+    .prepare(
+      `UPDATE entitlements
+          SET started_at = ?1, expires_at = ?2
+        WHERE id = ?3 AND status = 'active' AND started_at IS NULL
+      RETURNING started_at, expires_at`,
+    )
+    .bind(now, now + WINDOW_SEC, id)
+    .first<{ started_at: number; expires_at: number }>();
+}
+
+/** active -> expired once the wall clock passes expires_at. Guarded by status,
+ *  so calling it repeatedly (or after a window start) is a no-op. */
+export async function expireEntitlement(db: D1Database, id: number): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE entitlements SET status = 'expired'
+        WHERE id = ?1 AND status = 'active'`,
+    )
+    .bind(id)
+    .run();
+}
+
 export interface PendingRow {
   id: number;
   tg_id: number;
