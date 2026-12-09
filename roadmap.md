@@ -17,7 +17,7 @@ Status: Phases 1-5 built and deployed. Mini app live at private-school-app.ccorr
 | D2 | One MP4 per video (`faststart`) + one blurred proxy MP4 | No clip splitting, no HLS |
 | D3 | Free preview = first `preview_sec` of the full file | Enforced by the Worker, never by client JS |
 | D4 | After preview, player switches to the blurred proxy | Motion stays visible behind the blur (live feel) |
-| D5 | Payment: manual txn id, admin confirms | Admin confirms from a Telegram chat via inline buttons |
+| D5 | Payment: wallet balance + manual top-up (owner decision, 2026-12-09) | User tops up via KBZPay/WavePay txn id, admin confirms in bot; buying deducts from balance instantly. Supersedes the original per-video txn decision. Payment method info is DB-backed and editable from the admin dashboard |
 | D6 | Access key is server-side only | Never shown to the user, no input box anywhere |
 | D7 | Paid access = 24h window | Window starts at first full playback (see 6.3) |
 | D8 | Screenshot/recording block through Telegram settings | Recording leaks outside our control. Accepted |
@@ -77,7 +77,8 @@ CREATE TABLE users (
   username         TEXT,
   first_seen_at    INTEGER NOT NULL,
   age_confirmed_at INTEGER,
-  is_banned        INTEGER NOT NULL DEFAULT 0
+  is_banned        INTEGER NOT NULL DEFAULT 0,
+  balance_mmk      INTEGER NOT NULL DEFAULT 0   -- migration 0007: wallet balance (MMK)
 );
 
 CREATE TABLE videos (
@@ -114,6 +115,40 @@ CREATE UNIQUE INDEX one_open_entitlement
   ON entitlements (tg_id, video_id)
   WHERE status IN ('pending','active');
 
+-- migration 0007: wallet top-ups (manual KBZPay/WavePay txn, admin-confirmed)
+CREATE TABLE topups (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  tg_id       INTEGER NOT NULL REFERENCES users(tg_id),
+  bot_id      INTEGER,
+  amount_mmk  INTEGER NOT NULL CHECK (amount_mmk > 0),
+  txn_ref     TEXT NOT NULL UNIQUE,        -- normalized like entitlement txn_id
+  status      TEXT NOT NULL CHECK (status IN ('pending','confirmed','rejected')),
+  created_at  INTEGER NOT NULL,
+  decided_at  INTEGER,
+  decided_by  INTEGER
+);
+
+-- migration 0007: audit ledger. Every balance change writes one row here;
+-- balance_mmk must always equal SUM(amount_mmk) for the user.
+CREATE TABLE wallet_entries (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  tg_id             INTEGER NOT NULL REFERENCES users(tg_id),
+  kind              TEXT NOT NULL CHECK (kind IN ('topup','purchase','refund','adjustment')),
+  amount_mmk        INTEGER NOT NULL,       -- signed: topup/refund +, purchase -
+  balance_after_mmk INTEGER NOT NULL,
+  ref_type          TEXT NOT NULL,          -- 'topup' | 'entitlement' | 'buy_compensation' | 'manual'
+  ref_id            INTEGER NOT NULL,
+  created_at        INTEGER NOT NULL
+);
+
+-- migration 0007: payment method info shown on the mini app Top Up screen.
+-- Owner edits these from the admin dashboard (Payment Settings). No wrangler var.
+CREATE TABLE settings (
+  key        TEXT PRIMARY KEY,              -- kbz_label, kbz_number, wave_label, wave_number, payment_instructions
+  value      TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL
+);
+
 CREATE TABLE progress (
   tg_id        INTEGER NOT NULL,
   video_id     TEXT NOT NULL,
@@ -134,8 +169,12 @@ CREATE TABLE progress (
 | POST | `/api/videos/:id/play` | Return signed full + blur stream URLs, resume position, window info |
 | GET | `/stream/:id/full?t=` | Range stream of the full file (byte-limited without entitlement) |
 | GET | `/stream/:id/blur?t=` | Range stream of the blurred proxy (no audio) |
-| POST | `/api/pay` | Submit txn id, create `pending` entitlement, notify admin |
-| GET | `/api/videos/:id/state` | Poll payment state (3-5 s while pending) |
+| POST | `/api/pay` | Buy from balance: deduct price atomically, create `active` entitlement (402 `insufficient_balance` carries `balanceMmk` + `priceMmk`) |
+| POST | `/api/topups` | Create pending top-up (amountMmk 1,000–1,000,000 + txn id), notify admins |
+| GET | `/api/topups/:id/state` | Poll top-up state (ownership-scoped) |
+| GET | `/api/wallet` | Balance, `paymentInfo`, latest top-up |
+| GET/PUT | `/admin/settings/payment` | Payment info read/write (admin dashboard; DB-backed) |
+| GET | `/api/videos/:id/state` | Poll entitlement state (3-5 s while pending; legacy rows) |
 | POST | `/api/progress` | Save playback position |
 | POST | `/tg/webhook/:secret` | Bot webhook: admin Confirm / Reject callbacks |
 
@@ -189,18 +228,38 @@ t = HMAC-signed { u: tg_id, v: video_id, k: 'full' | 'blur', lim: bytes | null, 
 
 ### 6.1 User flow
 
-1. Preview ends, blur continues, payment sheet opens
-2. Tap price, payment page opens
-3. Enter transaction id, submit
-4. Loading state, mini app polls `/state`
-5. Admin confirms in Telegram
-6. Mini app returns to the video, blur removed, playback resumes
+> Wallet model (owner decision, 2026-12-09): users hold an MMK balance.
+> Top-ups are manual (KBZPay/WavePay txn id + admin Confirm/Reject in the bot);
+> buying a video deducts the price from the balance instantly. This supersedes
+> the original per-video txn flow. Legacy pending entitlements from the old
+> flow still derive and decide normally.
+
+Top-up:
+
+1. User opens Top Up (catalog balance chip or the buy sheet)
+2. User sends money to the KBZPay/WavePay number shown (admin dashboard settings)
+3. User enters amount (1,000–1,000,000 MMK) + txn id, submits
+4. Mini app polls `/api/topups/:id/state` while the admin checks the wallet app
+5. Admin taps Confirm (`tc:<id>`) or Reject (`tr:<id>`) in the bot; balance is
+   credited exactly once on confirm, user is notified with the new balance
+
+Buy:
+
+1. Preview ends, blur continues, payment sheet opens (price vs balance shown)
+2. Balance sufficient: tap buy → price deducted atomically, entitlement active
+   immediately, blur removed, playback resumes (when the top-up was started
+   from the player, confirm triggers an automatic buy)
+3. Balance insufficient: the sheet routes to Top Up with the shortfall pre-filled
 
 ### 6.2 State machine
 
 ```
-(none) --pay--> pending --admin confirm--> active --first full play--> active(window running) --24h--> expired
-                   \--admin reject--> rejected
+topup:   (none) --submit--> pending --admin confirm--> confirmed (balance += amount)
+                             \--admin reject--> rejected
+
+buy:     balance -= price --> active --first full play--> active(window running) --24h--> expired
+
+legacy:  (none) --pay--> pending --admin confirm--> active ...   (pre-wallet rows only)
 ```
 
 ### 6.3 24h window rules
@@ -213,10 +272,13 @@ t = HMAC-signed { u: tg_id, v: video_id, k: 'full' | 'blur', lim: bytes | null, 
 
 ### 6.4 Abuse controls
 
-- `txn_id` is globally unique and normalized
-- Admin Confirm button is restricted to an admin Telegram id allowlist
-- Admin message shows user, video, price, txn id, so amount and id can be matched against the wallet history before tapping Confirm
-- Rate limit `/api/pay` per user
+- `txn_ref` is globally unique across topups and legacy entitlement txn ids, and normalized before the unique check
+- The conditional debit (`UPDATE ... WHERE balance_mmk >= price`) is the overdraw gate — concurrent buys cannot drive the balance negative
+- Every balance change writes one `wallet_entries` ledger row; balance must always equal the ledger sum
+- Top-up confirm/reject flip is guarded: exactly one decision applies, the credit happens once, a double-tap is a no-op reply
+- Admin buttons are restricted to the admin Telegram id allowlist; the admin message shows user, amount, txn id so they can be matched against wallet history before tapping Confirm
+- Rate limit top-up creation per user (1/min); buys are not rate limited
+- Banned users get 403 on every money path (buy, top-up, wallet)
 - One open entitlement per user per video (partial unique index)
 
 ---
@@ -302,14 +364,18 @@ Motion must stay readable while detail must not.
 - [x] Multi-bot by id: `/add_bots`, `/bots`, `/remove_bot`, `/sync_menu`, signature login (migrations `0002`, `0004` applied to production)
 - [x] `GET /tg/setup` registers webhook and command menus (only while `SETUP_ENABLED = "true"`; switch off after setup)
 - [x] 24h window logic and expiry (window starts at first play; pay/state/catalog derive state consistently with lazy expiry on read)
+- [x] Wallet model (owner decision, 2026-12-09; migration `0007`): `users.balance_mmk` + `topups` + `wallet_entries` ledger + DB `settings`
+- [x] Top-up flow: `POST /api/topups` (1,000–1,000,000 MMK, global txn dedupe, 1/min rate limit), bot `tc:`/`tr:` buttons + `/tconfirm` `/treject`, exactly-once credit, user notified with balance
+- [x] Buy from balance: `/api/pay` deducts atomically and activates immediately (402 `insufficient_balance`; synthetic `BAL-` txn ids); legacy pending rows still decide via `cf:`/`rj:`
+- [x] Payment info (`GET/PUT /admin/settings/payment`) edited from the admin dashboard; `PAYMENT_INFO` wrangler var retired
 
 ### Phase 5 — Mini app UI
 - [x] Mini app reads `b` from its URL and sends `botId` to `/api/auth` (multi-bot)
 - [x] Design tokens, button system, SVG icon set (see `CLAUDE.md`)
 - [x] Catalog screen
 - [x] Player with dual video switch
-- [x] Payment sheet and payment page
-- [x] Loading / waiting-for-admin state
+- [x] Payment sheet (balance-aware buy) and Top Up page (KBZ/Wave info from API, amount + txn id)
+- [x] Loading / waiting-for-admin state (top-up poll; auto-buy on confirm when started from player)
 - [x] Resume flow after confirm
 - [x] Expired and rejected states
 
@@ -335,7 +401,7 @@ Motion must stay readable while detail must not.
 - **A1** Unplayed active entitlements never expire. Consider a long cap (for example 30 days) before launch.
 - **A2** UI copy is Burmese first. Confirm before Phase 5.
 - **A3** Prices are stored as integers in one currency per video (default MMK).
-- **A4** Refunds are manual and handled outside the app.
+- **A4** Refunds are manual: credit the balance back with a `wallet_entries` ledger row (kind `refund`) plus the entitlement status change — see `docs/runbook.md` §5.
 
 ---
 

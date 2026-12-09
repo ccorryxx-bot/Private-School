@@ -14,7 +14,9 @@ let api: FakeTgApi;
 
 beforeEach(() => {
   db = new SqliteD1();
-  env = makeEnv(db, { PAYMENT_INFO: "KBZPay 09-12345" });
+  env = makeEnv(db);
+  db.exec("UPDATE settings SET value = 'KBZPay', updated_at = 1 WHERE key = 'kbz_label'");
+  db.exec("UPDATE settings SET value = '09-12345', updated_at = 1 WHERE key = 'kbz_number'");
   media = env.MEDIA as unknown as FakeR2;
   api = new FakeTgApi();
 });
@@ -103,174 +105,139 @@ async function stateOf(token: string, id: string, at = NOW): Promise<StateBody> 
   return (await res.json()) as StateBody;
 }
 
-describe("POST /api/pay", () => {
+function setBalance(tgId: number, amountMmk: number): void {
+  db.exec(`UPDATE users SET balance_mmk = ${amountMmk} WHERE tg_id = ${tgId}`);
+}
+
+describe("POST /api/pay (buy from balance)", () => {
   it("requires auth and rejects banned users", async () => {
     seedVideo("v1");
-    expect((await pay(null, { videoId: "v1", txnId: "ABC123" })).status).toBe(401);
+    expect((await pay(null, { videoId: "v1" })).status).toBe(401);
 
     const token = await login();
+    setBalance(42, 50000);
     db.exec("UPDATE users SET is_banned = 1 WHERE tg_id = 42");
-    const res = await pay(token, { videoId: "v1", txnId: "ABC123" });
+    const res = await pay(token, { videoId: "v1" });
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({ error: "banned" });
-  });
-
-  it("rejects bad txn ids and unpublished or missing videos", async () => {
-    seedVideo("v1");
-    seedVideo("draft", { published: 0 });
-    const token = await login();
-
-    for (const txnId of ["", "ab", "has space", "bad!chars#", 12345, null]) {
-      const res = await pay(token, { videoId: "v1", txnId });
-      expect(res.status, String(txnId)).toBe(400);
-      expect(await res.json()).toEqual({ error: "bad_txn_id" });
-    }
-    expect((await pay(token, { videoId: "draft", txnId: "ABC123" })).status).toBe(404);
-    expect((await pay(token, { videoId: "missing", txnId: "ABC123" })).status).toBe(404);
-    expect((await pay(token, { videoId: "Bad Id", txnId: "ABC123" })).status).toBe(404);
     expect(db.row("SELECT COUNT(*) AS n FROM entitlements")?.n).toBe(0);
   });
 
-  it("creates a pending entitlement with server amount, normalized txn, caller bot_id, and notifies both admins", async () => {
+  it("404s for unpublished, missing, malformed, or absent video ids", async () => {
+    seedVideo("v1");
+    seedVideo("draft", { published: 0 });
+    const token = await login();
+    setBalance(42, 50000);
+
+    expect((await pay(token, { videoId: "draft" })).status).toBe(404);
+    expect((await pay(token, { videoId: "missing" })).status).toBe(404);
+    expect((await pay(token, { videoId: "Bad Id" })).status).toBe(404);
+    expect((await pay(token, {})).status).toBe(404);
+    expect((await pay(token, { videoId: 42 })).status).toBe(404);
+    expect(db.row("SELECT COUNT(*) AS n FROM entitlements")?.n).toBe(0);
+    expect(db.row("SELECT COUNT(*) AS n FROM wallet_entries")?.n).toBe(0);
+  });
+
+  it("deducts the server price, activates immediately, and writes a purchase ledger row", async () => {
     seedVideo("v1");
     const token = await login();
+    setBalance(42, 20000);
 
     // Client-sent amount/botId fields must be ignored.
-    const res = await pay(token, { videoId: "v1", txnId: "  abc123 ", amount: 1, botId: 999 });
+    const res = await pay(token, { videoId: "v1", amount: 1, botId: 999 });
     expect(res.status).toBe(201);
-    const body = (await res.json()) as { entitlementId: number; videoId: string; state: string };
-    expect(body).toMatchObject({ videoId: "v1", state: "pending" });
+    const body = (await res.json()) as { entitlementId: number; videoId: string; state: string; balanceMmk: number };
+    expect(body).toMatchObject({ videoId: "v1", state: "active", balanceMmk: 15000 });
 
-    const row = db.row<{ txn_id: string; amount: number; bot_id: number; status: string }>(
-      "SELECT txn_id, amount, bot_id, status FROM entitlements WHERE id = ?1",
+    const row = db.row<{ txn_id: string; amount: number; bot_id: number; status: string; confirmed_at: number; started_at: number | null; expires_at: number | null }>(
+      "SELECT txn_id, amount, bot_id, status, confirmed_at, started_at, expires_at FROM entitlements WHERE id = ?1",
       body.entitlementId,
     );
-    expect(row).toEqual({ txn_id: "ABC123", amount: 5000, bot_id: 123456, status: "pending" });
+    expect(row?.txn_id).toMatch(/^BAL-[0-9A-F]{24}$/);
+    expect(row).toMatchObject({ amount: 5000, bot_id: 123456, status: "active", confirmed_at: NOW, started_at: null, expires_at: null });
 
-    expect(api.sent.map((s) => s.chatId)).toEqual([ADMIN_A, ADMIN_B]);
-    for (const msg of api.sent) {
-      expect(msg.text).toContain(`#${body.entitlementId}`);
-      expect(msg.text).toContain("Video v1");
-      expect(msg.text).toContain("Amount: 5000 MMK");
-      expect(msg.text).toContain("Txn: ABC123");
-      expect(msg.opts?.buttons?.[0]?.map((b) => b.callback_data)).toEqual([`cf:${body.entitlementId}`, `rj:${body.entitlementId}`]);
-    }
+    const ledger = db.row<{ kind: string; amount_mmk: number; balance_after_mmk: number; ref_type: string; ref_id: number }>(
+      "SELECT kind, amount_mmk, balance_after_mmk, ref_type, ref_id FROM wallet_entries",
+    );
+    expect(ledger).toEqual({
+      kind: "purchase",
+      amount_mmk: -5000,
+      balance_after_mmk: 15000,
+      ref_type: "entitlement",
+      ref_id: body.entitlementId,
+    });
+    expect(db.row<{ balance_mmk: number }>("SELECT balance_mmk FROM users WHERE tg_id = 42")?.balance_mmk).toBe(15000);
+
+    // Buying from balance never pings the admins.
+    expect(api.sent).toEqual([]);
   });
 
   it("stores the extra-bot id from the verified session record, not from the client", async () => {
     seedVideo("v1");
     const token = await login();
+    setBalance(42, 50000);
     db.exec("UPDATE users SET last_bot_id = 777000111 WHERE tg_id = 42");
 
-    const res = await pay(token, { videoId: "v1", txnId: "XYZ999", botId: 123456 });
+    const res = await pay(token, { videoId: "v1", botId: 123456 });
     expect(res.status).toBe(201);
     expect(db.row<{ bot_id: number }>("SELECT bot_id FROM entitlements")?.bot_id).toBe(777000111);
   });
 
-  it("still succeeds when admin notification fails", async () => {
+  it("402s with balance and price when the balance cannot cover the video, writing nothing", async () => {
     seedVideo("v1");
-    api.blockedUsers.add(ADMIN_A);
-    api.blockedUsers.add(ADMIN_B);
     const token = await login();
+    setBalance(42, 4999);
 
-    const res = await pay(token, { videoId: "v1", txnId: "ABC123" });
+    const res = await pay(token, { videoId: "v1" });
+    expect(res.status).toBe(402);
+    expect(await res.json()).toEqual({ error: "insufficient_balance", balanceMmk: 4999, priceMmk: 5000 });
+    expect(db.row("SELECT COUNT(*) AS n FROM entitlements")?.n).toBe(0);
+    expect(db.row("SELECT COUNT(*) AS n FROM wallet_entries")?.n).toBe(0);
+    expect(db.row<{ balance_mmk: number }>("SELECT balance_mmk FROM users WHERE tg_id = 42")?.balance_mmk).toBe(4999);
+  });
+
+  it("allows an exact-balance buy down to zero", async () => {
+    seedVideo("v1");
+    const token = await login();
+    setBalance(42, 5000);
+
+    const res = await pay(token, { videoId: "v1" });
     expect(res.status).toBe(201);
-    expect(db.row<{ status: string }>("SELECT status FROM entitlements")?.status).toBe("pending");
+    expect(((await res.json()) as { balanceMmk: number }).balanceMmk).toBe(0);
   });
 
-  it("rejects a replayed txn id globally, even for another user and video", async () => {
-    seedVideo("v1");
-    seedVideo("v2");
-    const tokenA = await login(42);
-    expect((await pay(tokenA, { videoId: "v1", txnId: "dup-1" })).status).toBe(201);
-
-    const res = await pay(tokenA, { videoId: "v2", txnId: " DUP-1 " });
-    expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({ error: "duplicate_txn" });
-
-    const tokenB = await login(43);
-    const other = await pay(tokenB, { videoId: "v2", txnId: "DUP-1" });
-    expect(other.status).toBe(409);
-    expect(await other.json()).toEqual({ error: "duplicate_txn" });
-    expect(db.row("SELECT COUNT(*) AS n FROM entitlements")?.n).toBe(1);
-  });
-
-  it("rejects a second pay while pending or active for the same video", async () => {
+  it("409s while a legacy pending or active row is open, without debiting; legacy pending still decides", async () => {
     seedVideo("v1");
     seedVideo("v2");
     const token = await login();
-    expect((await pay(token, { videoId: "v1", txnId: "ABC123" })).status).toBe(201);
+    setBalance(42, 50000);
+    seedEntitlement(42, "v1", "pending", { txn: "LEGACY-1" });
 
-    const pending = await pay(token, { videoId: "v1", txnId: "ABC456" }, NOW + 600);
+    const pending = await pay(token, { videoId: "v1" }, NOW + 600);
     expect(pending.status).toBe(409);
     expect(await pending.json()).toEqual({ error: "already_open", state: "pending" });
 
+    // The legacy confirm path (cf:/rj: buttons) still activates the row.
     await decideEntitlement(env.DB, 1, "active", ADMIN_A, NOW + 700);
-    const active = await pay(token, { videoId: "v1", txnId: "ABC789" }, NOW + 1200);
+    const active = await pay(token, { videoId: "v1" }, NOW + 1200);
     expect(active.status).toBe(409);
     expect(await active.json()).toEqual({ error: "already_open", state: "active" });
-    expect(db.row("SELECT COUNT(*) AS n FROM entitlements")?.n).toBe(1);
+
+    // A different video buys instantly — no per-minute rate limit on buys.
+    expect((await pay(token, { videoId: "v2" }, NOW + 1200)).status).toBe(201);
+    expect(db.row("SELECT COUNT(*) AS n FROM wallet_entries")?.n).toBe(1);
+    expect(db.row<{ balance_mmk: number }>("SELECT balance_mmk FROM users WHERE tg_id = 42")?.balance_mmk).toBe(45000);
   });
 
-  it("rate-limits a second successful pay within 60 seconds for a different video", async () => {
-    seedVideo("v1");
-    seedVideo("v2");
-    const token = await login();
-    expect((await pay(token, { videoId: "v1", txnId: "ABC123" })).status).toBe(201);
-
-    const limited = await pay(token, { videoId: "v2", txnId: "ABC456" }, NOW + 30);
-    expect(limited.status).toBe(429);
-    expect(await limited.json()).toEqual({ error: "rate_limited" });
-
-    // After the minute passes the same pay succeeds.
-    expect((await pay(token, { videoId: "v2", txnId: "ABC456" }, NOW + 61)).status).toBe(201);
-  });
-
-  it("allows paying again after rejection", async () => {
+  it("allows buying again after rejection", async () => {
     seedVideo("v1");
     const token = await login();
-    expect((await pay(token, { videoId: "v1", txnId: "ABC123" })).status).toBe(201);
-    await decideEntitlement(env.DB, 1, "rejected", ADMIN_A, NOW + 10);
+    setBalance(42, 50000);
+    seedEntitlement(42, "v1", "rejected", { txn: "LEGACY-2" });
 
-    const res = await pay(token, { videoId: "v1", txnId: "ABC456" }, NOW + 600);
+    const res = await pay(token, { videoId: "v1" }, NOW + 600);
     expect(res.status).toBe(201);
-    expect((await stateOf(token, "v1", NOW + 600)).state).toBe("pending");
-  });
-
-  it("rejects replaying a txn id after its entitlement was confirmed", async () => {
-    seedVideo("v1");
-    seedVideo("v2");
-    const token = await login();
-    expect((await pay(token, { videoId: "v1", txnId: "REPLAY-1" })).status).toBe(201);
-    await decideEntitlement(env.DB, 1, "active", ADMIN_A, NOW + 10);
-    expect((await stateOf(token, "v1", NOW + 20)).state).toBe("active");
-
-    // Same user, same video, normalized variant of the confirmed txn.
-    const same = await pay(token, { videoId: "v1", txnId: " replay-1 " }, NOW + 600);
-    expect(same.status).toBe(409);
-    expect(await same.json()).toEqual({ error: "duplicate_txn" });
-
-    // Different user, different video, much later: the confirmed txn stays burned.
-    const tokenB = await login(43, NOW + 3600);
-    const other = await pay(tokenB, { videoId: "v2", txnId: "REPLAY-1" }, NOW + 3601);
-    expect(other.status).toBe(409);
-    expect(await other.json()).toEqual({ error: "duplicate_txn" });
-    expect(db.row("SELECT COUNT(*) AS n FROM entitlements")?.n).toBe(1);
-  });
-
-  it("keeps a rejected txn id burned (replay after reject is still a duplicate)", async () => {
-    seedVideo("v1");
-    const token = await login();
-    expect((await pay(token, { videoId: "v1", txnId: "BURNED-1" })).status).toBe(201);
-    await decideEntitlement(env.DB, 1, "rejected", ADMIN_A, NOW + 10);
-
-    // Documented current semantics: UNIQUE txn_id has no expiry, so even a
-    // rejected txn cannot be resubmitted. The runbook tells admins to say so.
-    const res = await pay(token, { videoId: "v1", txnId: " burned-1 " }, NOW + 600);
-    expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({ error: "duplicate_txn" });
-    expect(db.row("SELECT COUNT(*) AS n FROM entitlements")?.n).toBe(1);
-    expect((await stateOf(token, "v1", NOW + 600)).state).toBe("rejected");
+    expect((await stateOf(token, "v1", NOW + 600)).state).toBe("active");
   });
 });
 
@@ -288,7 +255,7 @@ describe("GET /api/videos/:id/state", () => {
     expect((await getState(token, "Bad%20Id")).status).toBe(404);
   });
 
-  it("tracks locked -> pending -> active -> expired with lazy expiry", async () => {
+    it("tracks locked -> active (buy) -> expired with lazy expiry", async () => {
     seedVideo("v1");
     const token = await login();
 
@@ -301,13 +268,13 @@ describe("GET /api/videos/:id/state", () => {
       confirmedAt: null,
     });
 
-    expect((await pay(token, { videoId: "v1", txnId: "ABC123" })).status).toBe(201);
-    expect((await stateOf(token, "v1")).state).toBe("pending");
-
-    await decideEntitlement(env.DB, 1, "active", ADMIN_A, NOW + 10);
-    const active = await stateOf(token, "v1", NOW + 20);
-    expect(active.state).toBe("active");
-    expect(active.confirmedAt).toBe(NOW + 10);
+    setBalance(42, 5000);
+    expect((await pay(token, { videoId: "v1" })).status).toBe(201);
+    const bought = await stateOf(token, "v1");
+    expect(bought.state).toBe("active");
+    expect(bought.confirmedAt).toBe(NOW);
+    expect(bought.startedAt).toBeNull();
+    expect(bought.expiresAt).toBeNull();
 
     // Simulate the window having started at first play, then time passing it.
     const started = NOW + 30;
@@ -320,17 +287,18 @@ describe("GET /api/videos/:id/state", () => {
     expect(db.row<{ status: string }>("SELECT status FROM entitlements WHERE id = 1")?.status).toBe("expired");
   });
 
-  it("reports rejected, then a newer pending wins over the rejected row", async () => {
+  it("reports rejected, then a new purchase wins over the rejected row", async () => {
     seedVideo("v1");
     const token = await login();
     seedEntitlement(42, "v1", "rejected");
     expect((await stateOf(token, "v1")).state).toBe("rejected");
 
-    expect((await pay(token, { videoId: "v1", txnId: "NEW123" })).status).toBe(201);
-    expect((await stateOf(token, "v1")).state).toBe("pending");
+    setBalance(42, 5000);
+    expect((await pay(token, { videoId: "v1" })).status).toBe(201);
+    expect((await stateOf(token, "v1")).state).toBe("active");
   });
 
-  it("does not leak another user's state", async () => {
+it("does not leak another user's state", async () => {
     seedVideo("v1");
     const tokenA = await login(42);
     seedEntitlement(42, "v1", "pending");
@@ -373,10 +341,18 @@ describe("GET /api/videos catalog", () => {
     const res = await catalog(token);
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
-      paymentInfo: string;
+      balanceMmk: number;
+      paymentInfo: { kbzLabel: string; kbzNumber: string; waveLabel: string; waveNumber: string; instructions: string };
       videos: Array<Record<string, unknown>>;
     };
-    expect(body.paymentInfo).toBe("KBZPay 09-12345");
+    expect(body.balanceMmk).toBe(0);
+    expect(body.paymentInfo).toEqual({
+      kbzLabel: "KBZPay",
+      kbzNumber: "09-12345",
+      waveLabel: "",
+      waveNumber: "",
+      instructions: "",
+    });
     expect(body.videos.map((v) => v.id)).toEqual(["v3", "v2", "v1"]);
 
     const byId = Object.fromEntries(body.videos.map((v) => [v.id as string, v]));

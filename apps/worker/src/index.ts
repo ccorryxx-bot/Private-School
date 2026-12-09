@@ -3,6 +3,7 @@ import { corsHeaders, HttpError, json } from "./lib/http";
 import { handleAgeConfirm, handleAuth, handleMe, handleRefresh } from "./routes/auth";
 import { handleAdmin } from "./routes/admin";
 import { handlePay, handleState, STATE_ROUTE_RE } from "./routes/payments";
+import { handleCreateTopup, handleTopupState, handleWallet, TOPUP_STATE_ROUTE_RE } from "./routes/wallet";
 import { handleCatalog, handlePoster, handleProgress, POSTER_ROUTE_RE } from "./routes/videos";
 import {
   handlePlay,
@@ -29,6 +30,8 @@ const routes: Record<string, Handler> = {
   "GET /api/me": handleMe,
   "POST /api/age-confirm": handleAgeConfirm,
   "POST /api/pay": handlePay,
+  "POST /api/topups": handleCreateTopup,
+  "GET /api/wallet": handleWallet,
   "POST /api/progress": handleProgress,
   "GET /api/videos": handleCatalog,
   "GET /tg/setup": handleSetup,
@@ -88,6 +91,8 @@ export async function handle(
       );
     } else if (req.method === "GET" && STATE_ROUTE_RE.test(pathname)) {
       res = await handleState(req, env, now);
+    } else if (req.method === "GET" && TOPUP_STATE_ROUTE_RE.test(pathname)) {
+      res = await handleTopupState(req, env, now);
     } else if (req.method === "GET" && POSTER_ROUTE_RE.test(pathname)) {
       res = await handlePoster(req, env, POSTER_ROUTE_RE.exec(pathname)?.[1] ?? "");
     } else {

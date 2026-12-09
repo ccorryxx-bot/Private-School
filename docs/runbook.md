@@ -5,7 +5,10 @@ Admin လုပ်ငန်းအားလုံး **main bot** တွင်သ
 Deploy အဆင့်များ: `apps/worker` တွင် `npm run deploy` (Worker) နှင့်
 `apps/miniapp` တွင် `npm run build` ပြီးနောက်
 `npx wrangler deploy --name private-school-app --assets dist --compatibility-date 2025-09-01`
-(mini app — config file မရှိသော assets-only worker)။ Migration အသစ်ရှိလျှင်
+(mini app — config file မရှိသော assets-only worker); `apps/admin` တွင်
+`npm run build` ပြီးနောက် (`.env` ရှိ `VITE_API_BASE` ကို စစ်ပါ)
+`npx wrangler deploy --name private-school-admin --assets dist --compatibility-date 2025-09-01`
+(admin dashboard — assets-only worker)။ Migration အသစ်ရှိလျှင်
 worker deploy မတိုင်မီ `npx wrangler d1 migrations apply private-school --remote`
 ကို အရင် မောင်းပါ။
 
@@ -14,20 +17,32 @@ worker deploy မတိုင်မီ `npx wrangler d1 migrations apply private
 
 ---
 
-## 1. Payment confirm / reject (နေ့တိုင်း)
+## 1. Top-up confirm / reject (နေ့တိုင်း)
 
-1. Bot တွင် `/pending` — စောင့်နေသော payments စာရင်းနှင့် Confirm/Reject buttons ပေါ်လာမည်။
-2. **Wallet app တွင် txn id ကို အရင် တိုက်စစ်ပါ** (ငွေဝင်ရောက်မှု၊ ပမာဏ၊ အချိန်)။
-3. မှန်လျှင် **Confirm** ခလုတ် သို့မဟုတ် `/confirm <entitlement id>`။
-   မှားလျှင် **Reject** ခလုတ် သို့မဟုတ် `/reject <entitlement id>`။
-4. တစ်ခါ ဆုံးဖြတ်ပြီးသော payment ကို ထပ်နှိပ်လျှင် "already decided" ဟုသာ ပြပြီး
-   status/author မပြောင်းဘူး (နှစ်ယောက် ပြိုင်တူ နှိပ်လည်း တစ်ကြိမ်သာ အကျုံးဝင်သည်)။
-5. User ကို bot message ပို့သည် — သို့သော် မပို့မိလျှင်လည်း mini app က `/state`
-   poll လုပ်ပြီး unlock လုပ်ပေးသည်။
+မှတ်ချက် (wallet model, 2026-12-09): **ဗီဒီယို ဝယ်ခြင်းကို admin က confirm လုပ်ရန် မလိုတော့ပါ။**
+User က balance ရှိလျှင် ချက်ချင်း ဝယ်နိုင်ပြီး စျေးကို balance မှ ဖြတ်သည်။
+Admin က confirm/reject လုပ်ရသည်မှာ **Top Up** (balance ထည့်ခြင်း) နှင့် wallet မတိုင်မီက
+legacy pending payment များသာ ဖြစ်သည်။
 
-မှတ်ချက်: Reject လုပ်လိုက်သော txn id ကို **ပြန် submit လုပ်၍မရပါ** (txn id သည်
-database တွင် UNIQUE ဖြစ်ပြီး rejected ဖြစ်ပြီးနောက်လည်း burned ဖြစ်နေသည်)။
-User ကို အသစ် txn id ဖြင့် ပြန် pay လုပ်ခိုင်းပါ။
+1. Bot တွင် `/pending` — စောင့်နေသော top-ups (`Pending top-ups:`) နှင့် legacy pending
+   payments စာရင်းနှင့် Confirm/Reject buttons ပေါ်လာမည်။
+2. **Wallet app (KBZPay/WavePay) တွင် txn id ကို အရင် တိုက်စစ်ပါ** (ငွေဝင်ရောက်မှု၊ ပမာဏ၊ အချိန်)။
+3. Top Up မှန်လျှင် **Confirm** ခလုတ် (`tc:<id>`) သို့မဟုတ် `/tconfirm <topup id>` —
+   balance ကို တစ်ကြိမ်တည်း ထည့်ပြီး user ကို "Top-up confirmed. Balance: N MMK." ပို့သည်။
+   မှားလျှင် **Reject** ခလုတ် (`tr:<id>`) သို့မဟုတ် `/treject <topup id>` — balance မထည့်ပါ။
+4. Legacy per-video pending payment (wallet မတိုင်မီက တင်ထားသော row) ရှိသေးလျှင်
+   **Confirm/Reject** (`cf:<id>` / `rj:<id>`) သို့မဟုတ် `/confirm` `/reject` ကို သုံးပါ။
+5. တစ်ခါ ဆုံးဖြတ်ပြီးသော top-up/payment ကို ထပ်နှိပ်လျှင် "already decided" ဟုသာ ပြပြီး
+   balance/status/author မပြောင်းဘူး (နှစ်ယောက် ပြိုင်တူ နှိပ်လည်း တစ်ကြိမ်သာ အကျုံးဝင်သည် —
+   top-up credit သည် တစ်ကြိမ်တည်း ဖြစ်သည်)။
+6. User ကို bot message ပို့သည် — သို့သော် မပို့မိလျှင်လည်း mini app က state poll လုပ်ပြီး
+   balance/entitlement ကို မှန်ကန်စွာ ပြပေးသည်။
+7. Top Up ကို player ထဲမှ စတင်ခဲ့လျှင် admin confirm ပြီးသည်နှင့် mini app က ကျန်ငွေဖြင့်
+   auto-buy လုပ်ပေးသည် (user ထပ်နှိပ်စရာ မလိုပါ)။
+
+မှတ်ချက်: Reject လုပ်လိုက်သော txn id/ref ကို **ပြန် submit လုပ်၍မရပါ** (database တွင်
+UNIQUE ဖြစ်ပြီး rejected ဖြစ်ပြီးနောက်လည်း burned ဖြစ်သည် — topup နှင့် legacy
+entitlement txn နှစ်ခုစလုံး)။ User ကို အသစ် txn id ဖြင့် ပြန် top up လုပ်ခိုင်းပါ။
 
 ## 2. Ban / unban
 
@@ -37,7 +52,8 @@ User ကို အသစ် txn id ဖြင့် ပြန် pay လုပ်
 ```
 
 Ban လုပ်လိုက်သည်နှင့် နောက် request တိုင်းတွင် 403 banned ရသည်: catalog, state,
-progress, `/play`, `/pay`, heartbeat နှင့် stream-session release အပါအဝင်။
+progress, `/play`, `/pay`, `/topups`, `/wallet`, heartbeat နှင့် stream-session release
+အပါအဝင်။
 **ရှိပြီးသား stream token** သည် token TTL (≤ 180 စက္ကန့်) ကုန်သည်အထိ ဆက်အလုပ်လုပ်နိုင်သည်
 — stream endpoint ကို ban check မလုပ်ပါ (token signed ဖြစ်ပြီး သက်တမ်းတိုသောကြောင့်)။
 ချက်ချင်း ရပ်ချင်ပါက TTL ကုန်သည်အထိ စောင့်ပါ (မိနစ်အနည်းငယ်သာ)။
@@ -45,8 +61,8 @@ progress, `/play`, `/pay`, heartbeat နှင့် stream-session release အ�
 ## 3. User / stats စစ်ရန်
 
 ```
-/user <tg_id>     — user အချက်အလက်၊ totals
-/stats            — Users / Pending / Active / Videos အရေအတွက်
+/user <tg_id>     — user အချက်အလက်၊ totals, Balance: N MMK
+/stats            — Users / Pending / Pending top-ups / Active / Videos အရေအတွက်
 ```
 
 ## 4. Extra bots (id only — token မတောင်းပါ)
@@ -65,9 +81,10 @@ extra bot များကို Telegram API call လုံးဝ မခေါ�
 
 ## 5. Refund (manual — wallet ပြန်လွှဲပြီး D1 တွင် status ပြောင်းရန်)
 
-အလိုအလျောက် refund မရှိပါ (ဆုံးဖြတ်ချက် A4)။ အဆင့်များ:
+အလိုအလျောက် refund မရှိပါ (ဆုံးဖြတ်ချက် A4)။ Wallet model တွင် refund = **balance
+ပြန် credit လုပ်ခြင်း + ledger entry** ဖြစ်သည်။ အဆင့်များ:
 
-1. **Wallet မှ ငွေကို အရင် ပြန်လွှဲပါ။** D1 ကို နောက်မှ ပြင်ပါ။
+1. **Wallet app မှ ငွေကို အရင် ပြန်လွှဲပါ။** D1 ကို နောက်မှ ပြင်ပါ။
 2. Refund လုပ်မည့် row ကို အရင် စစ်ပါ:
 
    ```sql
@@ -75,7 +92,7 @@ extra bot များကို Telegram API call လုံးဝ မခေါ�
    FROM entitlements WHERE id = <entitlement id>;
    ```
 
-3. Window မစတင်သေးသော active (သို့မဟုတ် pending) ကို ပယ်ချရန်:
+3. Window မစတင်သေးသော active (သို့မဟုတ် legacy pending) ကို ပယ်ချရန်:
 
    ```sql
    UPDATE entitlements SET status = 'rejected' WHERE id = <id> AND status IN ('pending','active');
@@ -92,9 +109,41 @@ extra bot များကို Telegram API call လုံးဝ မခေါ�
 
    `<now_epoch>` = လက်ရှိ unix seconds (PowerShell:
    `[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()`)။
-5. အထက်ပါ `SELECT` ကို ထပ်မေးကြည့်ပါ။ User က mini app တွင် နောက် poll တွင်
+5. **Balance ပြန် credit + ledger entry** — balance မှ တကယ် ဖြတ်ထားသော ဝယ်ယူမှုကိုသာ
+   ပြန်ပေးပါ (`amount` = entitlement amount; legacy pending ကို refund လုပ်လျှင် ဤအဆင့်ကို
+   **မလုပ်ပါနှင့်** — ငွေ မပေးချေရသေးပါ):
+
+   ```sql
+   UPDATE users SET balance_mmk = balance_mmk + <amount> WHERE tg_id = <tg_id>;
+   INSERT INTO wallet_entries (tg_id, kind, amount_mmk, balance_after_mmk, ref_type, ref_id, created_at)
+   VALUES (<tg_id>, 'refund', <amount>,
+           (SELECT balance_mmk FROM users WHERE tg_id = <tg_id>),
+           'manual', <entitlement id>, <now_epoch>);
+   ```
+
+   Reject မှားသော top-up ကို ပြန်ပေးချင်လျှင် `topups` status ကို `'confirmed'` ပြောင်းပြီး
+   အထက်ပါ credit + ledger ကို လုပ်ပါ (kind `'topup'`, ref_type `'topup'`,
+   ref_id = topup id, amount = topup amount)။
+6. Reconciliation — user တိုင်း၏ `users.balance_mmk` နှင့် ledger အနှစ်ချုပ် တူရမည်:
+
+   ```sql
+   SELECT u.tg_id, u.balance_mmk, COALESCE(SUM(w.amount_mmk), 0) AS ledger_sum
+     FROM users u
+     LEFT JOIN wallet_entries w ON w.tg_id = u.tg_id
+    GROUP BY u.tg_id
+   HAVING u.balance_mmk != COALESCE(SUM(w.amount_mmk), 0);
+   -- row မရှိလျှင် အားလုံး ကိုက်ညီသည်
+   ```
+
+7. အထက်ပါ `SELECT` ကို ထပ်မေးကြည့်ပါ။ User က mini app တွင် နောက် poll တွင်
    အပြောင်းအလဲကို ချက်ချင်း မြင်ရမည်။
-6. Refunded txn id ကို ပြန်၍ မသုံးနိုင်ပါ (burned)။
+8. Refunded txn id ကို ပြန်၍ မသုံးနိုင်ပါ (burned)။
+
+မှတ်ချက် (crash window): top-up confirm သည် guarded status flip ကို အရင် လုပ်ပြီး
+နောက်မှ balance credit + ledger ကို လုပ်သည်။ Flip ပြီးမှ credit မရောက်မီ worker crash
+ဖြစ်လျှင် top-up က 'confirmed' ဖြစ်နေသော်လည်း balance မရောက်နိုင်သည် — step 6
+reconciliation တွင် ပေါ်လာလျှင် step 5 ပုံစံဖြင့် manual credit + ledger
+(kind `'topup'`, ref_type `'topup'`, ref_id = topup id) ဖြည့်ပေးပါ။
 
 Remote D1 run နည်း:
 
@@ -217,9 +266,10 @@ Notification / alert policy (dashboard တွင် ကိုယ်တိုင�
 
 ## 11. Soft-launch checklist (owner လုပ်ဆောင်ရန်)
 
-- [ ] `PAYMENT_INFO` ကို `apps/worker/wrangler.toml` တွင် ဖြည့်ထားသည် (wallet label
-      နှင့် နံပါတ်) နှင့် `npm run deploy` လုပ်ပြီးဖြစ်သည် — **လက်ရှိ PAYMENT_INFO
-      သည် ဗလာဖြစ်သည်**; မဖြည့်မချင်း payment page တွင် wallet အချက်အလက် မပေါ်ပါ။
+- [ ] Admin dashboard ၏ Payment Settings တွင် KBZPay/WavePay label + နံပါတ် +
+      instructions ကို ဖြည့်ထားသည် (ယခင် `PAYMENT_INFO` wrangler var ကို retire
+      လုပ်ပြီးဖြစ်သည် — အချက်အလက်ကို D1 `settings` table တွင်သာ သိမ်းသည်);
+      မဖြည့်မချင်း Top Up screen တွင် wallet အချက်အလက် မပေါ်ပါ။
 - [ ] Test video တစ်ခု publish လုပ်ထားသည်။
 - [ ] Main bot ၏ menu / Open button မှ mini app ဖွင့်နိုင်သည် (`/start` → Open)။
 - [ ] Extra bot (ရှိလျှင်) မှ `?b=<bot_id>` link ဖြင့် login ဝင်နိုင်သည်။
@@ -235,7 +285,8 @@ Notification / alert policy (dashboard တွင် ကိုယ်တိုင�
 Soft launch အဆင့်များ:
 
 1. အဖွဲ့ငယ် (၅–၁၀ ယောက်) ကို ဖိတ်ပါ။
-2. Payment flow ကို တကယ့် txn ဖြင့် စမ်းပါ (confirm/reject/notify စစ်ပါ)။
+2. Payment flow ကို တကယ့် txn ဖြင့် စမ်းပါ (top-up submit → admin confirm → balance
+   credit → ဝယ်ရန် → balance deduct စစ်ပါ)။
 3. ပြဿနာများ (§9 logs) ကို ၂၄–၄၈ နာရီ စောင့်ကြည့်ပါ။
 4. အဆင်ပြေလျှင် လူအရေအတွက်ကို တဖြည်းဖြည်း တိုးပါ။
 

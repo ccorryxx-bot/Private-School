@@ -133,6 +133,7 @@ export async function listPending(db: D1Database, limit = 10): Promise<PendingRo
 export interface Stats {
   users: number;
   pending: number;
+  pendingTopups: number;
   active: number;
   videos: number;
 }
@@ -142,11 +143,12 @@ export async function getStats(db: D1Database): Promise<Stats> {
     .prepare(
       `SELECT (SELECT COUNT(*) FROM users) AS users,
               (SELECT COUNT(*) FROM entitlements WHERE status = 'pending') AS pending,
+              (SELECT COUNT(*) FROM topups WHERE status = 'pending') AS pendingTopups,
               (SELECT COUNT(*) FROM entitlements WHERE status = 'active') AS active,
               (SELECT COUNT(*) FROM videos WHERE is_published = 1) AS videos`,
     )
     .first<Stats>();
-  return row ?? { users: 0, pending: 0, active: 0, videos: 0 };
+  return row ?? { users: 0, pending: 0, pendingTopups: 0, active: 0, videos: 0 };
 }
 
 export async function setBanned(db: D1Database, tgId: number, banned: boolean): Promise<boolean> {
@@ -164,6 +166,7 @@ export interface UserSummary {
   age_confirmed_at: number | null;
   is_banned: number;
   last_bot_id: number | null;
+  balance_mmk: number;
   active: number;
   pending: number;
 }
@@ -407,7 +410,7 @@ export async function saveProgress(
 export async function getUserSummary(db: D1Database, tgId: number): Promise<UserSummary | null> {
   return db
     .prepare(
-      `SELECT u.tg_id, u.username, u.first_seen_at, u.age_confirmed_at, u.is_banned, u.last_bot_id,
+      `SELECT u.tg_id, u.username, u.first_seen_at, u.age_confirmed_at, u.is_banned, u.last_bot_id, u.balance_mmk,
               (SELECT COUNT(*) FROM entitlements e WHERE e.tg_id = u.tg_id AND e.status = 'active') AS active,
               (SELECT COUNT(*) FROM entitlements e WHERE e.tg_id = u.tg_id AND e.status = 'pending') AS pending
          FROM users u WHERE u.tg_id = ?1`,

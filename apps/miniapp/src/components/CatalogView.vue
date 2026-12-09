@@ -2,8 +2,8 @@
 import Icon from "./Icon.vue";
 import { absUrl, type CatalogVideo } from "../api";
 
-const props = defineProps<{ videos: CatalogVideo[] }>();
-const emit = defineEmits<{ open: [video: CatalogVideo] }>();
+const props = defineProps<{ videos: CatalogVideo[]; balanceMmk: number }>();
+const emit = defineEmits<{ open: [video: CatalogVideo]; topup: [] }>();
 
 function fmtDuration(sec: number): string {
   const s = Math.max(0, Math.round(sec));
@@ -54,7 +54,13 @@ function onKeydown(event: KeyboardEvent, v: CatalogVideo): void {
 
 <template>
   <div class="screen">
-    <h1 class="screen-title">ဗီဒီယိုများ</h1>
+    <div class="catalog-header">
+      <h1 class="screen-title">ဗီဒီယိုများ</h1>
+      <button type="button" class="chip balance-chip" @click="emit('topup')">
+        <Icon name="wallet" :size="16" />
+        <span>လက်ကျန် {{ props.balanceMmk.toLocaleString("en-US") }} MMK</span>
+      </button>
+    </div>
 
     <p v-if="props.videos.length === 0" class="state-text">ဗီဒီယို မရှိသေးဘူး</p>
 
@@ -103,6 +109,34 @@ function onKeydown(event: KeyboardEvent, v: CatalogVideo): void {
 </template>
 
 <style scoped>
+.catalog-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.catalog-header .screen-title {
+  margin-bottom: 18px;
+}
+
+.balance-chip {
+  min-height: 44px;
+  padding: 8px 16px;
+  font-size: 15px;
+  font-weight: 700;
+  border: 2px solid transparent;
+  cursor: pointer;
+  font-family: inherit;
+  color: var(--text);
+  flex: none;
+  margin-top: 2px;
+}
+
+.balance-chip:active {
+  transform: scale(0.97);
+}
+
 .catalog-list {
   display: flex;
   flex-direction: column;

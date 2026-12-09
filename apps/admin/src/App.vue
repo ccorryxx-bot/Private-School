@@ -4,14 +4,17 @@ import {
   ApiError,
   createVideo,
   getMe,
+  getPaymentSettings,
   listVideos,
   login as apiLogin,
   logout as clearSession,
   retryJob,
   setPublished,
+  updatePaymentSettings,
   uploadFileMultipart,
   type AdminMe,
   type AdminVideo,
+  type PaymentInfo,
 } from "./api";
 
 const PRESETS = [15, 30, 60, 90];
@@ -43,6 +46,18 @@ const formErr = ref("");
 const statusMsg = ref("");
 const pendingDraftId = ref<string | null>(null);
 const busyIds = ref<string[]>([]);
+
+const payInfo = ref<PaymentInfo>({
+  kbzLabel: "",
+  kbzNumber: "",
+  waveLabel: "",
+  waveNumber: "",
+  instructions: "",
+});
+const payLoading = ref(false);
+const paySaving = ref(false);
+const payError = ref("");
+const payMsg = ref("");
 
 let pollTimer: number | undefined;
 
@@ -88,6 +103,8 @@ function humanError(err: unknown): string {
         return "Preview စက္ကန့် မှန်မှန်ထည့်ပါ (0–86400)";
       case "bad_currency":
         return "Currency ကို 3–5 letters ထည့်ပါ";
+      case "bad_settings":
+        return "ငွေလွှဲ အချက်အလက် မမှန်ဘူး (label/number က 64 characters, instructions က 1000 characters ထက် မကျော်ရဘူး)";
       default:
         return err.message;
     }
@@ -139,6 +156,7 @@ async function loadMe() {
     me.value = await getMe();
     meState.value = "ok";
     await loadVideos();
+    await loadPaymentSettings();
   } catch (err) {
     if (handle401(err)) return;
     meState.value = "error";
@@ -183,6 +201,32 @@ async function loadVideos(silent = false) {
     if (!silent) listError.value = humanError(err);
   } finally {
     videosLoading.value = false;
+  }
+}
+
+async function loadPaymentSettings() {
+  payLoading.value = true;
+  try {
+    payInfo.value = (await getPaymentSettings()).paymentInfo;
+  } catch (err) {
+    if (!handle401(err)) payError.value = humanError(err);
+  } finally {
+    payLoading.value = false;
+  }
+}
+
+async function savePaymentSettings() {
+  if (paySaving.value) return;
+  payError.value = "";
+  payMsg.value = "";
+  paySaving.value = true;
+  try {
+    payInfo.value = (await updatePaymentSettings({ ...payInfo.value })).paymentInfo;
+    payMsg.value = "သိမ်းပြီးပြီ";
+  } catch (err) {
+    if (!handle401(err)) payError.value = humanError(err);
+  } finally {
+    paySaving.value = false;
   }
 }
 
@@ -486,6 +530,91 @@ onUnmounted(() => {
 
         <p class="hint" style="margin-top: 14px">
           Paid window: 24 နာရီ (locked) — price ပဲ video တိုင်းမှာ ပြောင်းလို့ရတယ်။
+        </p>
+      </form>
+
+      <!-- payment settings -->
+      <h2 class="section-title">ငွေလွှဲ Top Up အချက်အလက်</h2>
+      <form class="card" @submit.prevent="savePaymentSettings">
+        <div class="field">
+          <label for="kbz-label">KBZPay အမည်</label>
+          <input
+            id="kbz-label"
+            v-model="payInfo.kbzLabel"
+            class="input"
+            type="text"
+            maxlength="64"
+            placeholder="KBZPay"
+            autocomplete="off"
+            :disabled="paySaving"
+          />
+        </div>
+
+        <div class="field">
+          <label for="kbz-number">KBZPay နံပါတ်</label>
+          <input
+            id="kbz-number"
+            v-model="payInfo.kbzNumber"
+            class="input"
+            type="text"
+            maxlength="64"
+            placeholder="09-xxxxxxxxx"
+            autocomplete="off"
+            :disabled="paySaving"
+          />
+        </div>
+
+        <div class="field">
+          <label for="wave-label">WavePay အမည်</label>
+          <input
+            id="wave-label"
+            v-model="payInfo.waveLabel"
+            class="input"
+            type="text"
+            maxlength="64"
+            placeholder="WavePay"
+            autocomplete="off"
+            :disabled="paySaving"
+          />
+        </div>
+
+        <div class="field">
+          <label for="wave-number">WavePay နံပါတ်</label>
+          <input
+            id="wave-number"
+            v-model="payInfo.waveNumber"
+            class="input"
+            type="text"
+            maxlength="64"
+            placeholder="09-xxxxxxxxx"
+            autocomplete="off"
+            :disabled="paySaving"
+          />
+        </div>
+
+        <div class="field">
+          <label for="pay-instructions">ညွှန်ကြားချက် (Instructions)</label>
+          <textarea
+            id="pay-instructions"
+            v-model="payInfo.instructions"
+            class="input"
+            rows="3"
+            maxlength="1000"
+            placeholder="ဥပမာ ငွေလွှဲပြီးရင် txn id ထည့်ပါ"
+            :disabled="paySaving"
+          />
+        </div>
+
+        <p v-if="payError" class="error-text">{{ payError }}</p>
+        <p v-if="payMsg" class="success-text">{{ payMsg }}</p>
+
+        <button class="btn btn-primary btn-block" type="submit" :disabled="paySaving || payLoading">
+          <span v-if="paySaving" class="spinner" aria-hidden="true"></span>
+          <span>{{ paySaving ? "သိမ်းနေသည်…" : "သိမ်းမည်" }}</span>
+        </button>
+
+        <p class="hint" style="margin-top: 14px">
+          ဒီအချက်အလက်တွေကို mini app Top Up screen မှာ ပြပေးမယ်။
         </p>
       </form>
 

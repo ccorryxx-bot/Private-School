@@ -2,6 +2,7 @@ import type { Env } from "../env";
 import { listUserEntitlementStates, saveProgress } from "../lib/entitlements";
 import { requireUser } from "../lib/guard";
 import { HttpError, json, readJson } from "../lib/http";
+import { getPaymentInfo } from "../lib/settings";
 import { VIDEO_ID_RE } from "./stream";
 
 export const POSTER_ROUTE_RE = /^\/poster\/([^/]+)$/;
@@ -21,8 +22,9 @@ interface CatalogRow {
  * GET /api/videos
  * Published catalog with the caller's own payment state per video and their
  * resume position. Never exposes storage keys, preview byte limits, or anyone
- * else's entitlement data. paymentInfo is the owner-supplied destination text
- * env var (empty until the owner fills it in wrangler.toml).
+ * else's entitlement data. paymentInfo is the dashboard-managed settings
+ * object (empty strings until the owner fills it in), and balanceMmk is the
+ * caller's wallet balance for the catalog header.
  */
 export async function handleCatalog(req: Request, env: Env, now: number): Promise<Response> {
   const { user } = await requireUser(req, env, now);
@@ -38,7 +40,10 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
     .bind(user.tg_id)
     .all<CatalogRow>();
 
-  const states = await listUserEntitlementStates(env.DB, user.tg_id, now);
+  const [states, paymentInfo] = await Promise.all([
+    listUserEntitlementStates(env.DB, user.tg_id, now),
+    getPaymentInfo(env.DB),
+  ]);
 
   return json({
     videos: videos.results.map((v) => {
@@ -57,7 +62,8 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
         positionSec: v.position_sec ?? 0,
       };
     }),
-    paymentInfo: env.PAYMENT_INFO ?? "",
+    balanceMmk: user.balance_mmk,
+    paymentInfo,
   });
 }
 

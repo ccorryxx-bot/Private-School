@@ -8,6 +8,7 @@ import {
   setBanned,
   type PendingRow,
 } from "../lib/entitlements";
+import { decideTopup, listPendingTopups, type PendingTopupRow } from "../lib/wallet";
 import { addBots, listBotsText, removeBot, type BotDeps } from "./multi";
 import { syncMenus } from "./sync";
 import type { TgApi } from "./tg-api";
@@ -33,6 +34,8 @@ const ADMIN_HELP = [
   "/pending",
   "/confirm <id>",
   "/reject <id>",
+  "/tconfirm <id>",
+  "/treject <id>",
   "/user <tg_id>",
   "/ban <tg_id>",
   "/unban <tg_id>",
@@ -86,6 +89,38 @@ export async function notifyAdminsPending(api: TgApi, p: PendingRow): Promise<vo
   }
 }
 
+export function formatPendingTopup(t: PendingTopupRow): string {
+  return [
+    `Top-up #${t.id}  ${who(t.username, t.tg_id)}`,
+    `Amount: ${t.amount_mmk} MMK`,
+    `Txn: ${t.txn_ref}`,
+  ].join("\n");
+}
+
+export function topupButtons(id: number) {
+  return [
+    [
+      { text: "✅ Confirm", callback_data: `tc:${id}` },
+      { text: "❌ Reject", callback_data: `tr:${id}` },
+    ],
+  ];
+}
+
+/** Used by the top-up flow to alert every admin about a new pending top-up. */
+export async function notifyAdminsPendingTopup(api: TgApi, t: PendingTopupRow): Promise<void> {
+  for (const adminId of ADMIN_IDS) {
+    try {
+      await api.sendMessage(adminId, formatPendingTopup(t), { buttons: topupButtons(t.id) });
+    } catch (err) {
+      // one unreachable admin must not block the others
+      console.warn(
+        "notify_admin_topup_failed",
+        JSON.stringify({ topupId: t.id, name: err instanceof Error ? err.name : "unknown" }),
+      );
+    }
+  }
+}
+
 /** Best effort. The mini app also polls the payment state, so a missed message never blocks the unlock. */
 async function notifyUser(deps: BotDeps, tgId: number, text: string): Promise<void> {
   try {
@@ -115,6 +150,28 @@ async function decide(
     decision === "active" ? "Payment confirmed. Video unlocked." : "Payment rejected.",
   );
   return decision === "active" ? `Confirmed #${id}.` : `Rejected #${id}.`;
+}
+
+async function applyTopupDecision(
+  env: Env,
+  deps: BotDeps,
+  id: number,
+  decision: "confirmed" | "rejected",
+  adminId: number,
+  now: number,
+): Promise<string> {
+  const res = await decideTopup(env.DB, id, decision, adminId, now);
+  if (!res.ok) {
+    return res.reason === "not_found" ? `Top-up #${id} not found.` : `Top-up #${id} already decided.`;
+  }
+  await notifyUser(
+    deps,
+    res.row.tg_id,
+    decision === "confirmed"
+      ? `Top-up confirmed. Balance: ${res.balanceAfterMmk} MMK.`
+      : "Top-up rejected.",
+  );
+  return decision === "confirmed" ? `Top-up #${id} confirmed.` : `Top-up #${id} rejected.`;
 }
 
 export async function handleUpdate(
@@ -159,9 +216,16 @@ export async function handleUpdate(
 
     case "/pending": {
       const rows = await listPending(env.DB);
-      if (rows.length === 0) return reply("No pending payments.");
+      const topups = await listPendingTopups(env.DB);
+      if (rows.length === 0 && topups.length === 0) return reply("No pending payments.");
       for (const p of rows) {
         await api.sendMessage(chatId, formatPending(p), { buttons: pendingButtons(p.id) });
+      }
+      if (topups.length > 0) {
+        await api.sendMessage(chatId, "Pending top-ups:");
+        for (const t of topups) {
+          await api.sendMessage(chatId, formatPendingTopup(t), { buttons: topupButtons(t.id) });
+        }
       }
       return;
     }
@@ -171,6 +235,15 @@ export async function handleUpdate(
       const id = parseId(args[0]);
       if (!id) return reply(`Usage: ${cmd} <id>`);
       return reply(await decide(env, deps, id, cmd === "/confirm" ? "active" : "rejected", fromId, now));
+    }
+
+    case "/tconfirm":
+    case "/treject": {
+      const id = parseId(args[0]);
+      if (!id) return reply(`Usage: ${cmd} <id>`);
+      return reply(
+        await applyTopupDecision(env, deps, id, cmd === "/tconfirm" ? "confirmed" : "rejected", fromId, now),
+      );
     }
 
     case "/ban":
@@ -193,6 +266,7 @@ export async function handleUpdate(
           `Age confirmed: ${u.age_confirmed_at ? "yes" : "no"}`,
           `Banned: ${u.is_banned ? "yes" : "no"}`,
           `Via bot: ${u.last_bot_id ?? "-"}`,
+          `Balance: ${u.balance_mmk} MMK`,
           `Active: ${u.active}  Pending: ${u.pending}`,
         ].join("\n"),
       );
@@ -200,7 +274,9 @@ export async function handleUpdate(
 
     case "/stats": {
       const s = await getStats(env.DB);
-      return reply(`Users ${s.users}\nPending ${s.pending}\nActive ${s.active}\nVideos ${s.videos}`);
+      return reply(
+        `Users ${s.users}\nPending ${s.pending}\nPending top-ups ${s.pendingTopups}\nActive ${s.active}\nVideos ${s.videos}`,
+      );
     }
 
     case "/add_bots": {
@@ -248,14 +324,17 @@ async function handleCallback(
     return;
   }
 
-  const match = /^(cf|rj):(\d{1,12})$/.exec(cb.data ?? "");
+  const match = /^(cf|rj|tc|tr):(\d{1,12})$/.exec(cb.data ?? "");
   if (!match) {
     await api.answerCallbackQuery(cb.id);
     return;
   }
+  const prefix = match[1] ?? "";
   const id = Number(match[2]);
-  const decision = match[1] === "cf" ? "active" : "rejected";
-  const result = await decide(env, deps, id, decision, cb.from.id, now);
+  const result =
+    prefix === "cf" || prefix === "rj"
+      ? await decide(env, deps, id, prefix === "cf" ? "active" : "rejected", cb.from.id, now)
+      : await applyTopupDecision(env, deps, id, prefix === "tc" ? "confirmed" : "rejected", cb.from.id, now);
 
   await api.answerCallbackQuery(cb.id, result);
   if (cb.message) {

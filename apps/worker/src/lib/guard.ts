@@ -9,16 +9,23 @@ export interface UserRow {
   age_confirmed_at: number | null;
   is_banned: number;
   last_bot_id: number | null;
+  balance_mmk: number;
 }
 
 export interface PublicUser {
   id: number;
   username: string | null;
   ageConfirmed: boolean;
+  balanceMmk: number;
 }
 
 export function toPublicUser(row: UserRow): PublicUser {
-  return { id: row.tg_id, username: row.username, ageConfirmed: row.age_confirmed_at !== null };
+  return {
+    id: row.tg_id,
+    username: row.username,
+    ageConfirmed: row.age_confirmed_at !== null,
+    balanceMmk: row.balance_mmk,
+  };
 }
 
 /** Resolves the caller from the Bearer session token. Every protected route starts here. */
@@ -34,7 +41,7 @@ export async function requireUser(
   if (!claims) throw new HttpError(401, "unauthorized");
 
   const user = await env.DB.prepare(
-    "SELECT tg_id, username, age_confirmed_at, is_banned, last_bot_id FROM users WHERE tg_id = ?1",
+    "SELECT tg_id, username, age_confirmed_at, is_banned, last_bot_id, balance_mmk FROM users WHERE tg_id = ?1",
   )
     .bind(claims.u)
     .first<UserRow>();

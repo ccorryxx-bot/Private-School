@@ -341,7 +341,8 @@ export async function uploadFileMultipart(
     Array.from({ length: Math.min(PART_CONCURRENCY, queue.length) }, () => worker()),
   );
 
-  if (failure) {
+  const uploadFailure = failure as PartUploadError | null;
+  if (uploadFailure) {
     clearStoredUpload(videoId);
     try {
       await apiJson(`/admin/videos/${encodeURIComponent(videoId)}/uploads/abort`, {
@@ -352,11 +353,11 @@ export async function uploadFileMultipart(
       // best effort: the parted upload also expires unused in R2
     }
     throw new ApiError(
-      failure.status || 0,
+      uploadFailure.status || 0,
       "part_upload_failed",
-      failure.status
-        ? `Part ${failure.partNumber} upload မအောင်မြင်ဘူး (HTTP ${failure.status})`
-        : `Part ${failure.partNumber} upload မအောင်မြင်ဘူး (network error)`,
+      uploadFailure.status
+        ? `Part ${uploadFailure.partNumber} upload မအောင်မြင်ဘူး (HTTP ${uploadFailure.status})`
+        : `Part ${uploadFailure.partNumber} upload မအောင်မြင်ဘူး (network error)`,
     );
   }
 
@@ -391,5 +392,24 @@ export function setPublished(videoId: string, isPublished: boolean): Promise<{ v
   return apiJson<{ video: AdminVideo }>(`/admin/videos/${encodeURIComponent(videoId)}/publish`, {
     method: "PATCH",
     body: JSON.stringify({ is_published: isPublished }),
+  });
+}
+
+export interface PaymentInfo {
+  kbzLabel: string;
+  kbzNumber: string;
+  waveLabel: string;
+  waveNumber: string;
+  instructions: string;
+}
+
+export function getPaymentSettings(): Promise<{ paymentInfo: PaymentInfo }> {
+  return apiJson<{ paymentInfo: PaymentInfo }>("/admin/settings/payment");
+}
+
+export function updatePaymentSettings(info: PaymentInfo): Promise<{ paymentInfo: PaymentInfo }> {
+  return apiJson<{ paymentInfo: PaymentInfo }>("/admin/settings/payment", {
+    method: "PUT",
+    body: JSON.stringify(info),
   });
 }

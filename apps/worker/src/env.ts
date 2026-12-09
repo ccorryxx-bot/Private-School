@@ -14,8 +14,6 @@ export interface Env {
   SETUP_ENABLED?: string;
   /** HTTPS url of the mini app. Adds an Open button to /start when set. */
   MINI_APP_URL?: string;
-  /** Owner-supplied payment destination text shown on the payment page. Empty until set. */
-  PAYMENT_INFO?: string;
   /** Bearer token the local processor script presents to /admin/jobs/* (secret). */
   PROCESSOR_TOKEN?: string;
   /** Raw upload size cap in bytes for the multipart flow. Defaults to 2 GiB. */

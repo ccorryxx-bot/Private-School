@@ -52,7 +52,7 @@ npm run deploy
 7. Validate every input (txn id, ids, ranges). Normalize txn ids before the unique check.
 8. Admin actions require the admin allowlist and are idempotent (double tap must not double-apply).
 9. Stream responses use `Cache-Control: private, no-store`.
-10. Every state change on `entitlements` goes through one module with explicit transitions.
+10. Every state change on `entitlements` goes through one module with explicit transitions. Wallet balance changes go through `lib/wallet.ts` only, and every change writes a `wallet_entries` ledger row — balance must always equal the ledger sum.
 11. Prefer boring and testable over clever. Add tests for token logic, Range clamping, and the state machine.
 12. Keep migrations forward-only and numbered in `db/`.
 13. Admin ids are hardcoded in `apps/worker/src/config.ts`. Admin commands give non-admins no reply.
@@ -137,7 +137,7 @@ Rules derived from it:
 
 ### Screens
 
-Catalog, Player, Payment sheet, Payment page (txn id), Waiting for admin, Unlock/resume,
+Catalog, Player, Payment sheet, Top Up (amount + txn id), Waiting for admin, Unlock/resume,
 Expired, Rejected, Age gate. Each state is designed, none left to a default.
 
 ## Player rules

@@ -25,6 +25,16 @@ export interface PublicUser {
   id: number;
   username: string | null;
   ageConfirmed: boolean;
+  balanceMmk: number;
+}
+
+/** Payment method info from DB settings (owner edits via admin dashboard). */
+export interface PaymentInfo {
+  kbzLabel: string;
+  kbzNumber: string;
+  waveLabel: string;
+  waveNumber: string;
+  instructions: string;
 }
 
 export interface CatalogVideo {
@@ -43,7 +53,8 @@ export interface CatalogVideo {
 
 export interface CatalogResult {
   videos: CatalogVideo[];
-  paymentInfo: string;
+  paymentInfo: PaymentInfo;
+  balanceMmk: number;
 }
 
 export interface VideoStateInfo {
@@ -70,12 +81,24 @@ export class ApiError extends Error {
   code: string;
   /** Server state echoed on 409 already_open (plan: surface to UI copy). */
   state?: string;
+  /** Balance snapshot echoed on 402 insufficient_balance. */
+  balanceMmk?: number;
+  priceMmk?: number;
 
-  constructor(status: number, code: string, message: string, state?: string) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    state?: string,
+    balanceMmk?: number,
+    priceMmk?: number,
+  ) {
     super(message);
     this.status = status;
     this.code = code;
     this.state = state;
+    this.balanceMmk = balanceMmk;
+    this.priceMmk = priceMmk;
   }
 }
 
@@ -115,15 +138,25 @@ async function toApiError(res: Response): Promise<ApiError> {
   let code = "unknown_error";
   let message = `HTTP ${res.status}`;
   let state: string | undefined;
+  let balanceMmk: number | undefined;
+  let priceMmk: number | undefined;
   try {
-    const data = (await res.json()) as { error?: string; message?: string; state?: string };
+    const data = (await res.json()) as {
+      error?: string;
+      message?: string;
+      state?: string;
+      balanceMmk?: number;
+      priceMmk?: number;
+    };
     if (typeof data?.error === "string") code = data.error;
     if (typeof data?.message === "string" && data.message) message = data.message;
     if (typeof data?.state === "string") state = data.state;
+    if (typeof data?.balanceMmk === "number") balanceMmk = data.balanceMmk;
+    if (typeof data?.priceMmk === "number") priceMmk = data.priceMmk;
   } catch {
     // non-JSON error body — keep the HTTP status message
   }
-  return new ApiError(res.status, code, message, state);
+  return new ApiError(res.status, code, message, state, balanceMmk, priceMmk);
 }
 
 /** Single raw request: attaches the in-memory token, never retries. */
@@ -213,14 +246,45 @@ export function fetchState(videoId: string): Promise<VideoStateInfo> {
   return apiJson(`/api/videos/${encodeURIComponent(videoId)}/state`);
 }
 
-export function submitPay(
+/** Buy with account balance: deducts price server-side, activates instantly. */
+export function submitBuy(
   videoId: string,
-  txnId: string,
-): Promise<{ entitlementId: number; videoId: string; state: string }> {
+): Promise<{ entitlementId: number; videoId: string; state: string; balanceMmk: number }> {
   return apiJson("/api/pay", {
     method: "POST",
-    body: JSON.stringify({ videoId, txnId }),
+    body: JSON.stringify({ videoId }),
   });
+}
+
+export interface TopupStateInfo {
+  topupId: number;
+  status: "pending" | "confirmed" | "rejected";
+  amountMmk: number;
+  balanceMmk: number;
+}
+
+export interface WalletInfo {
+  balanceMmk: number;
+  paymentInfo: PaymentInfo;
+  latestTopup: { id: number; status: string; amountMmk: number; createdAt: number } | null;
+}
+
+export function createTopup(
+  amountMmk: number,
+  txnId: string,
+): Promise<{ topupId: number; status: string; amountMmk: number; balanceMmk: number }> {
+  return apiJson("/api/topups", {
+    method: "POST",
+    body: JSON.stringify({ amountMmk, txnId }),
+  });
+}
+
+export function fetchTopupState(topupId: number): Promise<TopupStateInfo> {
+  return apiJson(`/api/topups/${topupId}/state`);
+}
+
+export function fetchWallet(): Promise<WalletInfo> {
+  return apiJson("/api/wallet");
 }
 
 export function fetchPlay(videoId: string, sessionId?: string): Promise<PlayInfo> {

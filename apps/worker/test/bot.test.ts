@@ -53,6 +53,19 @@ function press(fromId: number, data: string, text = "#1 original") {
 
 const status = () => db.row<{ status: string; confirmed_by: number | null }>("SELECT status, confirmed_by FROM entitlements WHERE id = 1");
 
+function seedTopup(amount = 20000, txn = "TOP1", tgId = USER): number {
+  db.exec(
+    `INSERT INTO topups (tg_id, bot_id, amount_mmk, txn_ref, status, created_at)
+     VALUES (${tgId}, 123456, ${amount}, '${txn}', 'pending', ${NOW - 10})`,
+  );
+  return db.row<{ id: number }>("SELECT id FROM topups WHERE txn_ref = ?1", txn)?.id ?? 0;
+}
+
+const topupStatus = () =>
+  db.row<{ status: string; decided_by: number | null }>("SELECT status, decided_by FROM topups WHERE id = 1");
+const balanceOf = (tgId = USER) =>
+  db.row<{ balance_mmk: number }>("SELECT balance_mmk FROM users WHERE tg_id = ?1", tgId)?.balance_mmk;
+
 describe("webhook security", () => {
   it("hides the route when the path secret or the header secret is wrong", async () => {
     expect((await send(msg(USER, "/start"), { path: "x".repeat(40) })).status).toBe(404);
@@ -172,7 +185,8 @@ describe("admin commands", () => {
     await send(msg(ADMIN_A, "/stats"));
     expect(api.sent[0]?.text).toContain("@alice");
     expect(api.sent[0]?.text).toContain("Pending: 1");
-    expect(api.sent[1]?.text).toBe("Users 1\nPending 1\nActive 0\nVideos 1");
+    expect(api.sent[0]?.text).toContain("Balance: 0 MMK");
+    expect(api.sent[1]?.text).toBe("Users 1\nPending 1\nPending top-ups 0\nActive 0\nVideos 1");
   });
 });
 
@@ -239,6 +253,76 @@ describe("inline buttons", () => {
     await send(press(ADMIN_A, "cf:1; DROP TABLE users"));
     await send(press(ADMIN_A, "zz:1"));
     expect(status()?.status).toBe("pending");
+  });
+});
+
+describe("top-up buttons and commands", () => {
+  it("tc: credits the balance exactly once and tells the user the new balance", async () => {
+    seedTopup(20000);
+    await send(press(ADMIN_A, "tc:1"));
+    expect(topupStatus()).toMatchObject({ status: "confirmed", decided_by: ADMIN_A });
+    expect(balanceOf()).toBe(20000);
+    expect(api.answers[0]?.text).toBe("Top-up #1 confirmed.");
+    expect(api.edits[0]?.text).toContain("Top-up #1 confirmed.");
+
+    const notices = api.sent.filter((s) => s.chatId === USER);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.text).toBe("Top-up confirmed. Balance: 20000 MMK.");
+
+    // A second confirm tap (or a reject tap) changes nothing.
+    await send(press(ADMIN_B, "tc:1"));
+    await send(press(ADMIN_B, "tr:1"));
+    expect(balanceOf()).toBe(20000);
+    expect(api.answers.at(-1)?.text).toBe("Top-up #1 already decided.");
+    expect(api.sent.filter((s) => s.chatId === USER)).toHaveLength(1);
+    expect(db.row("SELECT COUNT(*) AS n FROM wallet_entries WHERE kind = 'topup'")?.n).toBe(1);
+  });
+
+  it("tr: rejects without crediting and tells the user", async () => {
+    seedTopup(15000);
+    await send(press(ADMIN_B, "tr:1"));
+    expect(topupStatus()).toMatchObject({ status: "rejected", decided_by: ADMIN_B });
+    expect(balanceOf()).toBe(0);
+    expect(api.answers[0]?.text).toBe("Top-up #1 rejected.");
+    expect(api.sent.filter((s) => s.chatId === USER).map((s) => s.text)).toEqual(["Top-up rejected."]);
+    expect(db.row("SELECT COUNT(*) AS n FROM wallet_entries")?.n).toBe(0);
+  });
+
+  it("/tconfirm and /treject commands decide top-ups exactly once", async () => {
+    seedTopup(12000);
+    await send(msg(ADMIN_A, "/tconfirm 1"));
+    expect(topupStatus()?.status).toBe("confirmed");
+    expect(balanceOf()).toBe(12000);
+    expect(api.sent.at(-1)?.text).toBe("Top-up #1 confirmed.");
+
+    // Stale button tap after the command changes nothing.
+    await send(press(ADMIN_B, "tc:1"));
+    expect(balanceOf()).toBe(12000);
+    expect(api.answers.at(-1)?.text).toBe("Top-up #1 already decided.");
+
+    seedTopup(9000, "TOP2");
+    await send(msg(ADMIN_A, "/treject 2"));
+    expect(db.row<{ status: string }>("SELECT status FROM topups WHERE id = 2")?.status).toBe("rejected");
+    expect(balanceOf()).toBe(12000);
+    expect(api.sent.at(-1)?.text).toBe("Top-up #2 rejected.");
+  });
+
+  it("/pending lists pending top-ups with tc/tr buttons", async () => {
+    seedTopup(20000);
+    await send(msg(ADMIN_A, "/pending"));
+    expect(api.sent.map((s) => s.text)).toContain("Pending top-ups:");
+    const topupMsg = api.sent.find((s) => s.opts?.buttons?.[0]?.[0]?.callback_data === "tc:1");
+    expect(topupMsg?.text).toContain("Top-up #1");
+    expect(topupMsg?.text).toContain("Amount: 20000 MMK");
+    expect(topupMsg?.opts?.buttons?.[0]?.map((b) => b.callback_data)).toEqual(["tc:1", "tr:1"]);
+  });
+
+  it("non-admin top-up taps are ignored", async () => {
+    seedTopup(20000);
+    await send(press(USER, "tc:1"));
+    expect(topupStatus()?.status).toBe("pending");
+    expect(balanceOf()).toBe(0);
+    expect(api.edits).toHaveLength(0);
   });
 });
 

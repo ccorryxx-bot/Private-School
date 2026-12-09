@@ -20,6 +20,7 @@ import {
   type CompletedPart,
 } from "../lib/s3";
 import { adminSessionSecret } from "../lib/secrets";
+import { getPaymentInfo, parsePaymentInfoInput, updatePaymentInfo } from "../lib/settings";
 
 /**
  * Phase 2 admin dashboard API (/admin/*).
@@ -709,6 +710,22 @@ async function handlePublish(
   return json({ video: updated ? toVideoDto(updated, job) : null });
 }
 
+/** GET /admin/settings/payment — dashboard-managed KBZPay/WavePay info (migration 0007 settings table). */
+async function handleGetPaymentSettings(req: Request, env: Env, now: number): Promise<Response> {
+  await requireAdmin(req, env, now);
+  return json({ paymentInfo: await getPaymentInfo(env.DB) });
+}
+
+/** PUT /admin/settings/payment — upserts the five payment-info values; caps live in lib/settings.ts. */
+async function handlePutPaymentSettings(req: Request, env: Env, now: number): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const body = await readJson(req);
+  const info = parsePaymentInfoInput(body);
+  if (!info) throw new HttpError(400, "bad_settings");
+  await updatePaymentInfo(env.DB, info, now);
+  return json({ paymentInfo: await getPaymentInfo(env.DB) });
+}
+
 /** Routes every /admin/* request. Unknown shapes fall through to 404. */
 export async function handleAdmin(
   req: Request,
@@ -742,6 +759,10 @@ export async function handleAdmin(
     method === "PATCH"
   ) {
     return handlePublish(req, env, now, seg[2] ?? "");
+  }
+  if (seg[0] === "admin" && seg.length === 3 && seg[1] === "settings" && seg[2] === "payment") {
+    if (method === "GET") return handleGetPaymentSettings(req, env, now);
+    if (method === "PUT") return handlePutPaymentSettings(req, env, now);
   }
   if (seg[0] === "admin" && seg.length === 3 && seg[1] === "jobs" && seg[2] === "next" && method === "GET") {
     return handleClaimNext(req, env, now);

@@ -19,6 +19,8 @@ export const ADMIN_COMMANDS: readonly BotCommand[] = [
   { command: "pending", description: "Pending payments" },
   { command: "confirm", description: "Confirm payment: /confirm <id>" },
   { command: "reject", description: "Reject payment: /reject <id>" },
+  { command: "tconfirm", description: "Confirm top-up: /tconfirm <id>" },
+  { command: "treject", description: "Reject top-up: /treject <id>" },
   { command: "user", description: "User info: /user <tg_id>" },
   { command: "ban", description: "Ban user: /ban <tg_id>" },
   { command: "unban", description: "Unban user: /unban <tg_id>" },

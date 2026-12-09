@@ -31,10 +31,8 @@ INIT_DATA_MAX_AGE_SEC = "3600"
 SETUP_ENABLED = "false"
 # HTTPS url of the mini app (adds the Open button to /start).
 MINI_APP_URL = "https://private-school-app.ccorryxx.workers.dev"
-# Owner-supplied payment destination text shown on the mini app payment page.
-# Fill this in (wallet label/number) and redeploy; dashboard-only edits are
-# overwritten on the next wrangler deploy from this file.
-PAYMENT_INFO = ""
+# Payment-method info (KBZPay/WavePay) lives in the DB `settings` table,
+# edited from the admin dashboard — retiring the old PAYMENT_INFO var.
 # R2 S3 endpoint for presigned multipart uploads (browser -> R2 direct).
 # Keys live in secrets (R2_S3_ACCESS_KEY_ID / R2_S3_SECRET_ACCESS_KEY); until
 # the owner provisions the dedicated R2 API token, the upload endpoints
