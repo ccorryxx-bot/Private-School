@@ -8,12 +8,23 @@ import {
 } from "../lib/admin-auth";
 import { bytesToHex } from "../lib/encoding";
 import { HttpError, json, readJson } from "../lib/http";
+import {
+  abortMultipartUpload,
+  completeMultipartUpload,
+  createMultipartUpload,
+  normalizeEtag,
+  PART_SIZE_BYTES,
+  presignUploadPart,
+  S3Error,
+  s3ConfigFromEnv,
+  type CompletedPart,
+} from "../lib/s3";
 import { adminSessionSecret } from "../lib/secrets";
 
 /**
  * Phase 2 admin dashboard API (/admin/*).
  * Two trust boundaries share this router:
- *  - Browser dashboard (login/me/videos/raw/publish/retry): password login
+ *  - Browser dashboard (login/me/videos/uploads/publish/retry): password login
  *    session token (see lib/admin-auth.ts).
  *  - Local processor calls (jobs/next, complete, fail): PROCESSOR_TOKEN bearer.
  * The Worker is the control plane; ffmpeg runs only on the owner's PC.
@@ -289,8 +300,111 @@ function maxUploadBytes(env: Env): number {
   return Number.isSafeInteger(n) && n > 0 ? n : DEFAULT_MAX_UPLOAD_BYTES;
 }
 
-/** PUT /admin/videos/:id/raw — streams the raw MP4 to R2 and queues a job. */
-async function handleUploadRaw(
+function rawKeyFor(videoId: string): string {
+  return `raw/${videoId}/source.mp4`;
+}
+
+async function activeJob(env: Env, videoId: string): Promise<JobRow | null> {
+  return env.DB.prepare(
+    `SELECT ${JOB_COLS} FROM upload_jobs
+     WHERE video_id = ?1 AND status IN ('queued', 'processing')
+     ORDER BY created_at DESC, id DESC LIMIT 1`,
+  )
+    .bind(videoId)
+    .first<JobRow>();
+}
+
+/** Optional declared size: null when absent, throws on invalid/oversized values. */
+function declaredSize(body: Record<string, unknown>, env: Env): number | null {
+  const raw = body.size;
+  if (raw === undefined || raw === null) return null;
+  const size = Number(raw);
+  if (!Number.isSafeInteger(size) || size <= 0) throw new HttpError(400, "empty_upload");
+  if (size > maxUploadBytes(env)) throw new HttpError(413, "payload_too_large");
+  return size;
+}
+
+function uploadIdValue(body: Record<string, unknown>): string | null {
+  const value = stringValue(body, "uploadId", "upload_id");
+  if (value === null) return null;
+  const trimmed = value.trim();
+  return trimmed.length >= 1 && trimmed.length <= 1024 ? trimmed : null;
+}
+
+/**
+ * POST /admin/videos/:id/uploads/init {size?, contentType?, uploadId?}
+ * Starts (or, when uploadId is given, re-presigns) a browser -> R2 multipart
+ * upload for raw/{id}/source.mp4 and returns one presigned PUT URL per part.
+ * Bytes never pass through this Worker: workers.dev caps request bodies at
+ * 100 MB, which is exactly what broke the old PUT /raw proxy.
+ */
+async function handleInitUpload(
+  req: Request,
+  env: Env,
+  now: number,
+  videoIdRaw: string,
+): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const videoId = paramId(videoIdRaw);
+  if (!VIDEO_ID_RE.test(videoId)) throw new HttpError(400, "bad_id");
+
+  const video = await getVideo(env, videoId);
+  if (!video) throw new HttpError(404, "not_found");
+
+  const body = await readJson(req).catch(() => ({}) as Record<string, unknown>);
+  const size = declaredSize(body, env);
+  const partCount = size === null ? 1 : Math.ceil(size / PART_SIZE_BYTES);
+  if (partCount > 10000) throw new HttpError(413, "payload_too_large");
+
+  if (await activeJob(env, videoId)) throw new HttpError(409, "upload_in_progress");
+
+  const config = s3ConfigFromEnv(env);
+  if (!config) throw new HttpError(500, "upload_not_configured");
+
+  const key = rawKeyFor(videoId);
+  const at = new Date(now * 1000);
+  const resumeId = uploadIdValue(body);
+  let uploadId: string;
+  try {
+    uploadId = resumeId ?? (await createMultipartUpload(config, key, at));
+  } catch (err) {
+    if (err instanceof S3Error) console.error("s3_create_failed", err.status, err.code);
+    throw new HttpError(502, "storage_create_failed");
+  }
+
+  const parts: { partNumber: number; url: string }[] = [];
+  for (let partNumber = 1; partNumber <= partCount; partNumber++) {
+    parts.push({ partNumber, url: await presignUploadPart(config, key, uploadId, partNumber, at) });
+  }
+  return json({ uploadId, key, partSize: PART_SIZE_BYTES, parts });
+}
+
+function parseCompletedParts(raw: unknown): CompletedPart[] | null {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 10000) return null;
+  const seen = new Set<number>();
+  const parts: CompletedPart[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+    const rec = item as Record<string, unknown>;
+    const partNumber = Number(rec.partNumber ?? rec.part_number);
+    const etag = typeof rec.etag === "string" ? rec.etag.trim() : "";
+    if (!Number.isSafeInteger(partNumber) || partNumber < 1 || partNumber > 10000) return null;
+    if (etag.length < 1 || etag.length > 256 || seen.has(partNumber)) return null;
+    seen.add(partNumber);
+    parts.push({ partNumber, etag: normalizeEtag(etag) });
+  }
+  return parts.sort((a, b) => a.partNumber - b.partNumber);
+}
+
+/**
+ * POST /admin/videos/:id/uploads/complete {uploadId, parts:[{partNumber, etag}], size?}
+ * Completes the R2 multipart upload, verifies the object exists with the
+ * expected size via the MEDIA binding, then queues exactly one job.
+ * Idempotent: an already-active job is returned instead of duplicated, and a
+ * retry after a partial failure recovers through the HEAD check when R2 has
+ * already consumed the upload id.
+ */
+async function handleCompleteUpload(
   req: Request,
   env: Env,
   now: number,
@@ -302,70 +416,108 @@ async function handleUploadRaw(
 
   const video = await getVideo(env, videoId);
   if (!video) throw new HttpError(404, "not_found");
+
+  const body = await readJson(req, 1024 * 1024);
+  const uploadId = uploadIdValue(body);
+  if (!uploadId) throw new HttpError(400, "bad_upload_id");
+  const parts = parseCompletedParts(body.parts);
+  if (!parts) throw new HttpError(400, "bad_parts");
+  const size = declaredSize(body, env);
+  const key = rawKeyFor(videoId);
+
+  const existing = await activeJob(env, videoId);
+  if (existing) {
+    return json({ job: toJobDto(existing), videoId, rawKey: existing.raw_key });
+  }
+
   if (!env.MEDIA) throw new HttpError(500, "storage_not_configured");
-  if (!req.body) throw new HttpError(400, "empty_upload");
+  const config = s3ConfigFromEnv(env);
+  if (!config) throw new HttpError(500, "upload_not_configured");
 
-  const active = await env.DB.prepare(
-    "SELECT id FROM upload_jobs WHERE video_id = ?1 AND status IN ('queued', 'processing') LIMIT 1",
-  )
-    .bind(videoId)
-    .first<{ id: string }>();
-  if (active) throw new HttpError(409, "upload_in_progress");
+  const verifyHead = async (): Promise<void> => {
+    const head = await env.MEDIA!.head(key);
+    if (!head || !(head.size > 0)) throw new HttpError(422, "upload_incomplete");
+    if (size !== null && head.size !== size) throw new HttpError(422, "upload_size_mismatch");
+  };
 
-  const max = maxUploadBytes(env);
-  const declared = Number(req.headers.get("Content-Length") ?? "0");
-  if (Number.isSafeInteger(declared) && declared > max) {
-    throw new HttpError(413, "payload_too_large");
-  }
-
-  let total = 0;
-  let tooLarge = false;
-  const counter = new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, controller) {
-      total += chunk.byteLength;
-      if (total > max) {
-        tooLarge = true;
-        controller.error(new Error("payload_too_large"));
-        return;
-      }
-      controller.enqueue(chunk);
-    },
-  });
-
-  const rawKey = `raw/${videoId}/source.mp4`;
   try {
-    await env.MEDIA.put(rawKey, req.body.pipeThrough(counter), {
-      httpMetadata: { contentType: req.headers.get("Content-Type") || "video/mp4" },
-    });
+    await completeMultipartUpload(config, key, uploadId, parts, new Date(now * 1000));
   } catch (err) {
-    if (tooLarge) throw new HttpError(413, "payload_too_large");
-    console.error("raw_put_failed", err instanceof Error ? err.name : "unknown");
-    throw new HttpError(502, "storage_put_failed");
-  }
-  if (total === 0) {
-    try {
-      await env.MEDIA.delete(rawKey);
-    } catch {
-      // best effort: an empty object under the unpublished prefix is inert
+    if (err instanceof S3Error) {
+      console.error("s3_complete_failed", err.status, err.code);
+      // The upload may already be complete (retry after a lost response):
+      // the HEAD check below is the recovery path. Anything else is a 502.
+      if (err.status !== 404) throw new HttpError(502, "storage_complete_failed");
+      await verifyHead();
+      return queueCompletedUpload(env, admin.createdBy, now, videoId, key);
     }
-    throw new HttpError(400, "empty_upload");
+    throw new HttpError(502, "storage_complete_failed");
   }
 
+  await verifyHead();
+  return queueCompletedUpload(env, admin.createdBy, now, videoId, key);
+}
+
+/** Inserts the queued job unless an active one appeared meanwhile (race guard). */
+async function queueCompletedUpload(
+  env: Env,
+  createdBy: string,
+  now: number,
+  videoId: string,
+  key: string,
+): Promise<Response> {
   const jobId = crypto.randomUUID();
   const job = await env.DB.prepare(
     `INSERT INTO upload_jobs (id, video_id, raw_key, status, error_text, created_by,
                               created_at, updated_at, started_at, finished_at)
-     VALUES (?1, ?2, ?3, 'queued', NULL, ?4, ?5, ?5, NULL, NULL)
+     SELECT ?1, ?2, ?3, 'queued', NULL, ?4, ?5, ?5, NULL, NULL
+     WHERE NOT EXISTS (
+       SELECT 1 FROM upload_jobs WHERE video_id = ?2 AND status IN ('queued', 'processing')
+     )
      RETURNING ${JOB_COLS}`,
   )
-    .bind(jobId, videoId, rawKey, admin.createdBy, now)
+    .bind(jobId, videoId, key, createdBy, now)
     .first<JobRow>();
-  if (!job) throw new HttpError(500, "job_create_failed");
+  if (!job) {
+    const active = await activeJob(env, videoId);
+    if (active) return json({ job: toJobDto(active), videoId, rawKey: active.raw_key });
+    throw new HttpError(500, "job_create_failed");
+  }
 
   // A fresh upload must never inherit a previous publish decision.
   await env.DB.prepare("UPDATE videos SET is_published = 0 WHERE id = ?1").bind(videoId).run();
+  return json({ job: toJobDto(job), videoId, rawKey: key }, 201);
+}
 
-  return json({ job: toJobDto(job), videoId, rawKey }, 201);
+/** POST /admin/videos/:id/uploads/abort {uploadId} — discards partial parts. */
+async function handleAbortUpload(
+  req: Request,
+  env: Env,
+  now: number,
+  videoIdRaw: string,
+): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const videoId = paramId(videoIdRaw);
+  if (!VIDEO_ID_RE.test(videoId)) throw new HttpError(400, "bad_id");
+
+  const video = await getVideo(env, videoId);
+  if (!video) throw new HttpError(404, "not_found");
+
+  const body = await readJson(req).catch(() => ({}) as Record<string, unknown>);
+  const uploadId = uploadIdValue(body);
+  if (!uploadId) throw new HttpError(400, "bad_upload_id");
+
+  const config = s3ConfigFromEnv(env);
+  if (!config) throw new HttpError(500, "upload_not_configured");
+
+  try {
+    await abortMultipartUpload(config, rawKeyFor(videoId), uploadId, new Date(now * 1000));
+  } catch (err) {
+    if (err instanceof S3Error && err.status === 404) return json({ aborted: true });
+    if (err instanceof S3Error) console.error("s3_abort_failed", err.status, err.code);
+    throw new HttpError(502, "storage_abort_failed");
+  }
+  return json({ aborted: true });
 }
 
 /** GET /admin/jobs/next — processor claims the oldest queued job atomically. */
@@ -578,10 +730,12 @@ export async function handleAdmin(
     if (method === "POST") return handleCreateVideo(req, env, now);
   }
   if (
-    seg[0] === "admin" && seg.length === 4 && seg[1] === "videos" && seg[3] === "raw" &&
-    method === "PUT"
+    seg[0] === "admin" && seg.length === 5 && seg[1] === "videos" && seg[3] === "uploads" &&
+    method === "POST"
   ) {
-    return handleUploadRaw(req, env, now, seg[2] ?? "");
+    if (seg[4] === "init") return handleInitUpload(req, env, now, seg[2] ?? "");
+    if (seg[4] === "complete") return handleCompleteUpload(req, env, now, seg[2] ?? "");
+    if (seg[4] === "abort") return handleAbortUpload(req, env, now, seg[2] ?? "");
   }
   if (
     seg[0] === "admin" && seg.length === 4 && seg[1] === "videos" && seg[3] === "publish" &&

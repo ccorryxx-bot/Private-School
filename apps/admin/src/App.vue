@@ -9,7 +9,7 @@ import {
   logout as clearSession,
   retryJob,
   setPublished,
-  uploadRaw,
+  uploadFileMultipart,
   type AdminMe,
   type AdminVideo,
 } from "./api";
@@ -63,6 +63,14 @@ function humanError(err: unknown): string {
         return "ဖိုင်ကြီးလွန်းပါတယ် (server size limit)";
       case "storage_not_configured":
         return "R2 storage မချိတ်ရသေးဘူး (MEDIA binding စစ်ပါ)";
+      case "upload_not_configured":
+        return "Server မှာ R2 multipart upload မချိတ်ရသေးဘူး (R2_S3_* secrets စစ်ပါ)";
+      case "upload_incomplete":
+        return "R2 မှာ ဖိုင်မတွေ့ဘူး — upload ပြန်လုပ်ပါ";
+      case "upload_size_mismatch":
+        return "Upload ဖိုင်အရွယ် မကိုက်ဘူး — upload ပြန်လုပ်ပါ";
+      case "part_upload_failed":
+        return err.message;
       case "dashboard_not_configured":
         return "Dashboard password (ADMIN_DASHBOARD_PASSWORD) server မှာ မရှိသေးဘူး";
       case "processor_not_configured":
@@ -218,7 +226,7 @@ async function submit() {
       pendingDraftId.value = videoId;
       statusMsg.value = "Draft ဖန်တီးပြီး — upload စတင်နေသည်…";
     }
-    await uploadRaw(videoId, file.value as File, (pct) => {
+    await uploadFileMultipart(videoId, file.value as File, (pct) => {
       progress.value = pct;
     });
     statusMsg.value = "Upload ပြီးပြီ — processor ကို စောင့်ပါ (queued)";

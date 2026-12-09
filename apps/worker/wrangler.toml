@@ -2,6 +2,12 @@ name = "private-school-api"
 main = "src/index.ts"
 compatibility_date = "2025-09-01"
 
+# Workers Logs (tail in dashboard / `wrangler tail`). Was unset: this worker
+# had zero telemetry, which hid the 413 on the old PUT /raw upload path.
+[observability]
+enabled = true
+head_sampling_rate = 1.0
+
 [[d1_databases]]
 binding = "DB"
 database_name = "private-school"
@@ -15,26 +21,32 @@ binding = "MEDIA"
 bucket_name = "private-school-media"
 
 [vars]
-# Exact origin allowed by CORS. Phase 2: the admin dashboard's workers.dev
-# origin (https://private-school-admin.<subdomain>.workers.dev).
-ALLOWED_ORIGIN = ""
+# Exact origin allowed by CORS: the admin dashboard's workers.dev origin.
+ADMIN_DEV_MODE = "false"
+ALLOWED_ORIGIN = "https://private-school-admin.ccorryxx.workers.dev"
+ENVIRONMENT = "production"
 # Max age of Telegram initData accepted at /api/auth
 INIT_DATA_MAX_AGE_SEC = "3600"
 # "true" enables GET /tg/setup (webhook + command menus). Set to "false" after setup.
 SETUP_ENABLED = "false"
 # HTTPS url of the mini app (adds the Open button to /start). Empty until Phase 5.
 MINI_APP_URL = ""
+# R2 S3 endpoint for presigned multipart uploads (browser -> R2 direct).
+# Keys live in secrets (R2_S3_ACCESS_KEY_ID / R2_S3_SECRET_ACCESS_KEY); until
+# the owner provisions the dedicated R2 API token, the upload endpoints
+# answer 500 upload_not_configured.
+R2_S3_ENDPOINT = "https://ac7c5ee1bbfb2b5f18d214c4e3834325.r2.cloudflarestorage.com"
 
 # Secrets (never in this file): BOT_TOKEN (SESSION_SECRET is optional, derived from BOT_TOKEN when absent)
 #   wrangler secret put BOT_TOKEN
 #   wrangler secret put SESSION_SECRET
 #   wrangler secret put PROCESSOR_TOKEN
 #   wrangler secret put ADMIN_DASHBOARD_PASSWORD
+#   wrangler secret put R2_S3_ACCESS_KEY_ID      # dedicated R2 API token (Object Read & Write, private-school-media)
+#   wrangler secret put R2_S3_SECRET_ACCESS_KEY  # same token's secret — never commit, never log
 #   wrangler secret put ADMIN_SESSION_SECRET   (optional signing-key override)
 # Local dev: put them in apps/worker/.dev.vars (git-ignored)
 #
 # Phase 2 admin dashboard (non-secret vars; uncomment + fill per account):
 # MAX_UPLOAD_BYTES = "2147483648"
-# ADMIN_DEV_MODE = "false"
-# ENVIRONMENT = "production"
 # Dashboard auth is password-only (POST /admin/login). No email/Access vars.

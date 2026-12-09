@@ -16,8 +16,14 @@ export interface Env {
   MINI_APP_URL?: string;
   /** Bearer token the local processor script presents to /admin/jobs/* (secret). */
   PROCESSOR_TOKEN?: string;
-  /** Raw upload size cap in bytes for PUT /admin/videos/:id/raw. Defaults to 2 GiB. */
+  /** Raw upload size cap in bytes for the multipart flow. Defaults to 2 GiB. */
   MAX_UPLOAD_BYTES?: string;
+  /** R2 S3 endpoint (var), e.g. https://<account>.r2.cloudflarestorage.com. */
+  R2_S3_ENDPOINT?: string;
+  /** R2 API token access key id (secret). Absent until the owner provisions it. */
+  R2_S3_ACCESS_KEY_ID?: string;
+  /** R2 API token secret access key (secret). Never logged or returned. */
+  R2_S3_SECRET_ACCESS_KEY?: string;
   /** Dashboard password checked by POST /admin/login (secret, wrangler secret). */
   ADMIN_DASHBOARD_PASSWORD?: string;
   /** Optional override for the dashboard session signing key (secret). When

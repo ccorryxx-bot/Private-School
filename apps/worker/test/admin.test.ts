@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handle } from "../src";
 import type { Env } from "../src/env";
 import { FakeR2, makeEnv, SqliteD1 } from "./helpers";
@@ -12,10 +12,61 @@ let db: SqliteD1;
 let r2: FakeR2;
 let adminToken: string;
 
+interface S3Call {
+  url: string;
+  method: string;
+}
+
+let s3Calls: S3Call[] = [];
+let s3CompleteStatus = 200;
+
+/** Stands in for the R2 S3 API: Create returns a fixed upload id, Complete
+ *  answers 200 (or s3CompleteStatus), Abort answers 204. */
+function installS3Mock(): void {
+  vi.stubGlobal(
+    "fetch",
+    async (input: unknown, init?: RequestInit): Promise<Response> => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      s3Calls.push({ url, method });
+      if (method === "POST" && /[?&]uploads=(&|$)/.test(url)) {
+        return new Response(
+          "<InitiateMultipartUploadResult><Bucket>private-school-media</Bucket>" +
+            "<UploadId>test-upload-id</UploadId></InitiateMultipartUploadResult>",
+          { status: 200, headers: { "Content-Type": "application/xml" } },
+        );
+      }
+      if (method === "POST" && url.includes("uploadId=")) {
+        if (s3CompleteStatus !== 200) {
+          return new Response("<Error><Code>NoSuchUpload</Code></Error>", {
+            status: s3CompleteStatus,
+          });
+        }
+        return new Response("<CompleteMultipartUploadResult></CompleteMultipartUploadResult>", {
+          status: 200,
+        });
+      }
+      if (method === "DELETE") return new Response(null, { status: 204 });
+      return new Response("<Error><Code>Unexpected</Code></Error>", { status: 500 });
+    },
+  );
+}
+
+const s3CreateCalls = () => s3Calls.filter((c) => c.method === "POST" && /[?&]uploads=/.test(c.url));
+const s3CompleteCalls = () =>
+  s3Calls.filter((c) => c.method === "POST" && c.url.includes("uploadId="));
+
 beforeEach(async () => {
   db = new SqliteD1();
   r2 = new FakeR2();
+  s3Calls = [];
+  s3CompleteStatus = 200;
+  installS3Mock();
   adminToken = await loginToken();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 function adminEnv(overrides: Partial<Env> = {}): Env {
@@ -23,6 +74,9 @@ function adminEnv(overrides: Partial<Env> = {}): Env {
     MEDIA: r2 as unknown as R2Bucket,
     ADMIN_DASHBOARD_PASSWORD: DASHBOARD_PASSWORD,
     PROCESSOR_TOKEN: PROCESSOR,
+    R2_S3_ENDPOINT: "https://acct.r2.cloudflarestorage.com",
+    R2_S3_ACCESS_KEY_ID: "test-access-key-id",
+    R2_S3_SECRET_ACCESS_KEY: "test-secret-access-key",
     ...overrides,
   });
 }
@@ -81,8 +135,64 @@ async function createVideo(overrides: Record<string, unknown> = {}, now = NOW): 
   return body.video.id;
 }
 
-async function uploadRaw(videoId: string, bytes = new TextEncoder().encode("fake-mp4-bytes"), now = NOW): Promise<string> {
-  const res = await call("PUT", `/admin/videos/${videoId}/raw`, { ...admin(), bytes, now });
+interface InitUploadResult {
+  uploadId: string;
+  key: string;
+  partSize: number;
+  parts: { partNumber: number; url: string }[];
+}
+
+async function initUpload(
+  videoId: string,
+  json: Record<string, unknown>,
+  opts: { env?: Env; now?: number; token?: string; processor?: string } = {},
+): Promise<Response> {
+  return call("POST", `/admin/videos/${videoId}/uploads/init`, {
+    env: opts.env,
+    now: opts.now ?? NOW,
+    token: opts.token,
+    processor: opts.processor,
+    json,
+  });
+}
+
+async function completeUpload(
+  videoId: string,
+  json: Record<string, unknown>,
+  opts: { env?: Env; now?: number; token?: string } = {},
+): Promise<Response> {
+  return call("POST", `/admin/videos/${videoId}/uploads/complete`, {
+    env: opts.env,
+    now: opts.now ?? NOW,
+    token: opts.token ?? adminToken,
+    json,
+  });
+}
+
+/**
+ * Simulates the browser flow: init -> parts PUT straight to R2 (seeded into
+ * the fake bucket) -> complete. Returns the queued job id.
+ */
+async function uploadViaMultipart(
+  videoId: string,
+  bytes = new TextEncoder().encode("fake-mp4-bytes"),
+  now = NOW,
+  env?: Env,
+): Promise<string> {
+  const useEnv = env ?? adminEnv();
+  const initRes = await initUpload(videoId, { size: bytes.byteLength }, { env: useEnv, now, token: adminToken });
+  expect(initRes.status).toBe(200);
+  const init = (await initRes.json()) as InitUploadResult;
+  r2.objects.set(init.key, new Uint8Array(bytes));
+  const res = await completeUpload(
+    videoId,
+    {
+      uploadId: init.uploadId,
+      parts: init.parts.map((part) => ({ partNumber: part.partNumber, etag: '"test-etag"' })),
+      size: bytes.byteLength,
+    },
+    { env: useEnv, now },
+  );
   expect(res.status).toBe(201);
   const body = (await res.json()) as { job: { id: string } };
   return body.job.id;
@@ -282,11 +392,11 @@ describe("video creation", () => {
   });
 });
 
-describe("raw upload", () => {
-  it("streams the file to raw/{id}/source.mp4 and queues a job", async () => {
+describe("multipart raw upload", () => {
+  it("queues a job after init + complete with the object at raw/{id}/source.mp4", async () => {
     const videoId = await createVideo();
     const bytes = new TextEncoder().encode("fake-mp4-bytes");
-    const jobId = await uploadRaw(videoId, bytes);
+    const jobId = await uploadViaMultipart(videoId, bytes);
 
     const stored = r2.objects.get(`raw/${videoId}/source.mp4`);
     expect(stored).toBeDefined();
@@ -304,39 +414,221 @@ describe("raw upload", () => {
       .toBe(`raw/${videoId}/source.mp4`);
   });
 
-  it("404s unknown videos, rejects empty bodies and double uploads", async () => {
-    const missing = await call("PUT", "/admin/videos/nope/raw", {
-      ...admin(),
-      bytes: new TextEncoder().encode("x"),
-    });
+  it("404s unknown videos, rejects empty sizes and blocks a parallel init", async () => {
+    const missing = await initUpload("nope", { size: 5 }, { token: adminToken });
     expect(missing.status).toBe(404);
 
     const videoId = await createVideo();
-    const empty = await call("PUT", `/admin/videos/${videoId}/raw`, {
-      ...admin(),
-      bytes: new Uint8Array(0),
-    });
+    const empty = await initUpload(videoId, { size: 0 }, { token: adminToken });
     expect(empty.status).toBe(400);
+    await expect(empty.json()).resolves.toEqual({ error: "empty_upload" });
 
-    await uploadRaw(videoId);
-    const second = await call("PUT", `/admin/videos/${videoId}/raw`, {
-      ...admin(),
-      bytes: new TextEncoder().encode("again"),
-    });
+    await uploadViaMultipart(videoId);
+    const second = await initUpload(videoId, { size: 5 }, { token: adminToken });
     expect(second.status).toBe(409);
     await expect(second.json()).resolves.toEqual({ error: "upload_in_progress" });
   });
 
-  it("enforces MAX_UPLOAD_BYTES while streaming", async () => {
+  it("enforces MAX_UPLOAD_BYTES at init before any part is created", async () => {
     const env = adminEnv({ MAX_UPLOAD_BYTES: "4" });
     const videoId = await createVideo({}, NOW);
     // createVideo used the default env; the row exists either way (shared db).
-    const res = await call("PUT", `/admin/videos/${videoId}/raw`, {
+    const res = await initUpload(videoId, { size: 10 }, { env, token: adminToken });
+    expect(res.status).toBe(413);
+    await expect(res.json()).resolves.toEqual({ error: "payload_too_large" });
+    expect(db.row<{ n: number }>("SELECT COUNT(*) AS n FROM upload_jobs")?.n).toBe(0);
+    expect(s3CreateCalls()).toHaveLength(0);
+  });
+});
+
+describe("multipart upload endpoints", () => {
+  const noS3Env = () =>
+    adminEnv({ R2_S3_ACCESS_KEY_ID: undefined, R2_S3_SECRET_ACCESS_KEY: undefined });
+
+  it("init requires the browser admin session (no token / processor token -> 401)", async () => {
+    const videoId = await createVideo();
+    expect((await initUpload(videoId, { size: 5 })).status).toBe(401);
+    expect((await initUpload(videoId, { size: 5 }, { processor: PROCESSOR })).status).toBe(401);
+    expect(s3CreateCalls()).toHaveLength(0);
+  });
+
+  it("returns 500 upload_not_configured on init/complete/abort when R2 S3 keys are missing", async () => {
+    const videoId = await createVideo();
+    const env = noS3Env();
+
+    const initRes = await initUpload(videoId, { size: 5 }, { env, token: adminToken });
+    expect(initRes.status).toBe(500);
+    await expect(initRes.json()).resolves.toEqual({ error: "upload_not_configured" });
+
+    const completeRes = await completeUpload(
+      videoId,
+      { uploadId: "up-1", parts: [{ partNumber: 1, etag: "e1" }] },
+      { env },
+    );
+    expect(completeRes.status).toBe(500);
+    await expect(completeRes.json()).resolves.toEqual({ error: "upload_not_configured" });
+
+    const abortRes = await call("POST", `/admin/videos/${videoId}/uploads/abort`, {
       env,
       token: adminToken,
-      bytes: new TextEncoder().encode("0123456789"),
+      json: { uploadId: "up-1" },
     });
-    expect(res.status).toBe(413);
+    expect(abortRes.status).toBe(500);
+    await expect(abortRes.json()).resolves.toEqual({ error: "upload_not_configured" });
+  });
+
+  it("init returns one presigned URL per 10 MiB part", async () => {
+    const videoId = await createVideo();
+    const res = await initUpload(videoId, { size: 25 * 1024 * 1024 }, { token: adminToken });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as InitUploadResult;
+    expect(body.uploadId).toBe("test-upload-id");
+    expect(body.key).toBe(`raw/${videoId}/source.mp4`);
+    expect(body.partSize).toBe(10485760);
+    expect(body.parts).toHaveLength(3);
+    body.parts.forEach((part, i) => {
+      expect(part.partNumber).toBe(i + 1);
+      expect(part.url).toContain(`partNumber=${i + 1}`);
+      expect(part.url).toContain("uploadId=test-upload-id");
+      expect(part.url).toContain("X-Amz-Signature=");
+      expect(part.url).toContain(`/raw/${videoId}/source.mp4`);
+    });
+    expect(s3CreateCalls()).toHaveLength(1);
+  });
+
+  it("init with an existing uploadId re-presigns without creating a new upload (resume)", async () => {
+    const videoId = await createVideo();
+    const res = await initUpload(
+      videoId,
+      { size: 5, uploadId: "resume-me" },
+      { token: adminToken },
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as InitUploadResult;
+    expect(body.uploadId).toBe("resume-me");
+    expect(body.parts[0]?.url).toContain("uploadId=resume-me");
+    expect(s3CreateCalls()).toHaveLength(0);
+  });
+
+  it("complete 422s when the R2 object is missing and creates no job", async () => {
+    const videoId = await createVideo();
+    const res = await completeUpload(videoId, {
+      uploadId: "up-1",
+      parts: [{ partNumber: 1, etag: "e1" }],
+      size: 5,
+    });
+    expect(res.status).toBe(422);
+    await expect(res.json()).resolves.toEqual({ error: "upload_incomplete" });
+    expect(db.row<{ n: number }>("SELECT COUNT(*) AS n FROM upload_jobs")?.n).toBe(0);
+  });
+
+  it("complete 422s on size mismatch and creates no job", async () => {
+    const videoId = await createVideo();
+    r2.objects.set(`raw/${videoId}/source.mp4`, new TextEncoder().encode("four"));
+    const res = await completeUpload(videoId, {
+      uploadId: "up-1",
+      parts: [{ partNumber: 1, etag: "e1" }],
+      size: 999,
+    });
+    expect(res.status).toBe(422);
+    await expect(res.json()).resolves.toEqual({ error: "upload_size_mismatch" });
+    expect(db.row<{ n: number }>("SELECT COUNT(*) AS n FROM upload_jobs")?.n).toBe(0);
+  });
+
+  it("complete creates exactly one queued job and is idempotent on retry", async () => {
+    const videoId = await createVideo();
+    r2.objects.set(`raw/${videoId}/source.mp4`, new TextEncoder().encode("hello!!"));
+    const payload = {
+      uploadId: "up-1",
+      parts: [{ partNumber: 1, etag: '"e1"' }],
+      size: 7,
+    };
+
+    const first = await completeUpload(videoId, payload);
+    expect(first.status).toBe(201);
+    const firstBody = (await first.json()) as {
+      job: { id: string; status: string };
+      videoId: string;
+      rawKey: string;
+    };
+    expect(firstBody.job).toMatchObject({ status: "queued" });
+    expect(firstBody.videoId).toBe(videoId);
+    expect(firstBody.rawKey).toBe(`raw/${videoId}/source.mp4`);
+
+    const second = await completeUpload(videoId, payload);
+    expect(second.status).toBe(200);
+    const secondBody = (await second.json()) as { job: { id: string } };
+    expect(secondBody.job.id).toBe(firstBody.job.id);
+
+    expect(db.row<{ n: number }>("SELECT COUNT(*) AS n FROM upload_jobs")?.n).toBe(1);
+    expect(s3CompleteCalls()).toHaveLength(1);
+  });
+
+  it("complete recovers via HEAD when R2 already consumed the upload id (404)", async () => {
+    const videoId = await createVideo();
+    r2.objects.set(`raw/${videoId}/source.mp4`, new TextEncoder().encode("hello!!"));
+    s3CompleteStatus = 404;
+    const res = await completeUpload(videoId, {
+      uploadId: "up-gone",
+      parts: [{ partNumber: 1, etag: "e1" }],
+      size: 7,
+    });
+    expect(res.status).toBe(201);
+    expect(db.row<{ n: number }>("SELECT COUNT(*) AS n FROM upload_jobs")?.n).toBe(1);
+  });
+
+  it("complete validates uploadId and parts shape", async () => {
+    const videoId = await createVideo();
+    expect(
+      (await completeUpload(videoId, { parts: [{ partNumber: 1, etag: "e" }] })).status,
+    ).toBe(400);
+    expect((await completeUpload(videoId, { uploadId: "up", parts: [] })).status).toBe(400);
+    expect(
+      (
+        await completeUpload(videoId, {
+          uploadId: "up",
+          parts: [
+            { partNumber: 1, etag: "a" },
+            { partNumber: 1, etag: "b" },
+          ],
+        })
+      ).status,
+    ).toBe(400);
+    expect(db.row<{ n: number }>("SELECT COUNT(*) AS n FROM upload_jobs")?.n).toBe(0);
+  });
+
+  it("abort calls the signed DELETE, requires auth + uploadId, and tolerates a gone upload", async () => {
+    const videoId = await createVideo();
+    const noAuth = await call("POST", `/admin/videos/${videoId}/uploads/abort`, {
+      json: { uploadId: "up-1" },
+    });
+    expect(noAuth.status).toBe(401);
+
+    const missingId = await call("POST", `/admin/videos/${videoId}/uploads/abort`, {
+      ...admin(),
+      json: {},
+    });
+    expect(missingId.status).toBe(400);
+
+    const res = await call("POST", `/admin/videos/${videoId}/uploads/abort`, {
+      ...admin(),
+      json: { uploadId: "up-1" },
+    });
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({ aborted: true });
+    const deletes = s3Calls.filter((c) => c.method === "DELETE");
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0]?.url).toContain("uploadId=up-1");
+  });
+
+  it("the old PUT /raw route is gone (404)", async () => {
+    const videoId = await createVideo();
+    const res = await call("PUT", `/admin/videos/${videoId}/raw`, {
+      ...admin(),
+      bytes: new TextEncoder().encode("fake-mp4-bytes"),
+    });
+    expect(res.status).toBe(404);
+    await expect(res.json()).resolves.toEqual({ error: "not_found" });
     expect(db.row<{ n: number }>("SELECT COUNT(*) AS n FROM upload_jobs")?.n).toBe(0);
   });
 });
@@ -345,8 +637,8 @@ describe("upload -> claim -> complete happy path", () => {
   it("claims oldest first, completes with exact keys, fills the video row", async () => {
     const first = await createVideo({ title: "First clip" }, NOW);
     const second = await createVideo({ title: "Second clip" }, NOW);
-    const firstJob = await uploadRaw(first, undefined, NOW);
-    const secondJob = await uploadRaw(second, undefined, NOW + 10);
+    const firstJob = await uploadViaMultipart(first, undefined, NOW);
+    const secondJob = await uploadViaMultipart(second, undefined, NOW + 10);
 
     const claim1 = await call("GET", "/admin/jobs/next", { ...processor(), now: NOW + 20 });
     expect(claim1.status).toBe(200);
@@ -394,7 +686,7 @@ describe("upload -> claim -> complete happy path", () => {
 describe("complete validation", () => {
   async function setupProcessing(): Promise<{ videoId: string; jobId: string }> {
     const videoId = await createVideo({ preview_sec: 30 });
-    const jobId = await uploadRaw(videoId);
+    const jobId = await uploadViaMultipart(videoId);
     await call("GET", "/admin/jobs/next", processor());
     return { videoId, jobId };
   }
@@ -437,7 +729,7 @@ describe("complete validation", () => {
 
   it("rejects completing a job that was never claimed", async () => {
     const videoId = await createVideo({ preview_sec: 30 });
-    const jobId = await uploadRaw(videoId);
+    const jobId = await uploadViaMultipart(videoId);
     const res = await attempt(jobId, {
       duration_sec: 300,
       preview_bytes: 999,
@@ -451,7 +743,7 @@ describe("complete validation", () => {
 describe("fail and retry", () => {
   it("records a truncated error tail, then admin retry re-queues the job", async () => {
     const videoId = await createVideo();
-    const jobId = await uploadRaw(videoId);
+    const jobId = await uploadViaMultipart(videoId);
     await call("GET", "/admin/jobs/next", processor());
 
     const longError = "ffmpeg died\n" + "x".repeat(3000);
@@ -503,7 +795,7 @@ describe("publish gate", () => {
     // draft, no job at all
     expect((await publish(true)).status).toBe(409);
 
-    const jobId = await uploadRaw(videoId);
+    const jobId = await uploadViaMultipart(videoId);
     await call("GET", "/admin/jobs/next", processor());
     // claimed but not complete
     expect((await publish(true)).status).toBe(409);
@@ -547,7 +839,7 @@ describe("publish gate", () => {
 describe("videos list", () => {
   it("shows each video with its latest job status", async () => {
     const videoId = await createVideo({ title: "Listed clip", price: 7000 });
-    await uploadRaw(videoId);
+    await uploadViaMultipart(videoId);
 
     const res = await call("GET", "/admin/videos", admin());
     expect(res.status).toBe(200);

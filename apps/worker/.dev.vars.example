@@ -9,3 +9,8 @@ ADMIN_DASHBOARD_PASSWORD=replace-with-a-strong-dashboard-password
 ADMIN_DEV_MODE=true
 ENVIRONMENT=development
 # MAX_UPLOAD_BYTES=2147483648
+# Presigned multipart upload to R2 (browser -> R2 direct). Leave unset locally
+# unless testing uploads; endpoints then answer 500 upload_not_configured.
+# R2_S3_ENDPOINT=https://<account>.r2.cloudflarestorage.com
+# R2_S3_ACCESS_KEY_ID=replace-with-dedicated-r2-token-access-key
+# R2_S3_SECRET_ACCESS_KEY=replace-with-dedicated-r2-token-secret

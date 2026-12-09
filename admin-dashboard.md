@@ -20,7 +20,7 @@ browser, then run the processor once per batch on your PC.
 
 ```mermaid
 flowchart LR
-  A["Upload<br/>PUT raw to Worker → R2 raw/"] --> B["queued"]
+  A["Upload<br/>presigned multipart browser → R2 raw/"] --> B["queued"]
   B -->|"GET /admin/jobs/next<br/>(processor claims atomically)"| C["processing"]
   C -->|"local ffmpeg + rclone"| D["ready"]
   D -->|"PATCH publish (admin)"| E["published"]
@@ -90,8 +90,17 @@ this: the Vite proxy forwards `/admin` to `wrangler dev`.)
 npx wrangler secret put PROCESSOR_TOKEN        # long random token, shared with the local script
 npx wrangler secret put ADMIN_DASHBOARD_PASSWORD  # strong dashboard password (only browser credential)
 npx wrangler secret put BOT_TOKEN              # existing Phase 1 secret
+# Presigned multipart upload (browser -> R2 direct). Owner creates a NEW dedicated
+# R2 API token (Object Read & Write, scoped to bucket private-school-media) in
+# Cloudflare dashboard -> R2 -> Manage API tokens, then:
+npx wrangler secret put R2_S3_ACCESS_KEY_ID     # that token's access key id
+npx wrangler secret put R2_S3_SECRET_ACCESS_KEY # that token's secret (never commit/log)
 # optional: wrangler secret put ADMIN_SESSION_SECRET  # overrides the derived session signing key
 ```
+
+Until the two `R2_S3_*` secrets exist, the upload endpoints answer
+`500 upload_not_configured` and everything else (login, list, processor)
+keeps working — safe to deploy code first, token second.
 
 Vars (in `wrangler.toml` `[vars]` or the dashboard → Settings → Variables):
 
@@ -100,6 +109,7 @@ Vars (in `wrangler.toml` `[vars]` or the dashboard → Settings → Variables):
 | `ALLOWED_ORIGIN` | dashboard origin, e.g. `https://private-school-admin.<subdomain>.workers.dev` |
 | `MAX_UPLOAD_BYTES` | optional upload cap (default 2 GiB) |
 | `ENVIRONMENT` | `production` |
+| `R2_S3_ENDPOINT` | `https://<account>.r2.cloudflarestorage.com` (already set in `wrangler.toml`) |
 
 **Password rotation:** the session signing key derives from `BOT_TOKEN` plus
 the SHA-256 digest of the stored password, so changing
@@ -109,6 +119,27 @@ it overrides the derived key — rotation then does **not** invalidate
 sessions; unset it to restore rotation-invalidation. Never set
 `ADMIN_DEV_MODE=true` in production — the Worker refuses the dev bypass when
 `ENVIRONMENT=production` anyway. (There are no email/Access vars anymore.)
+
+### 5. R2 bucket CORS for presigned uploads (one time)
+
+The browser PUTs parts straight to R2, so the bucket must allow the dashboard
+origin and expose `ETag` (the browser needs each part's ETag). Run once with
+the dedicated token's env (same values as the `R2_S3_*` secrets):
+
+```powershell
+$env:R2_S3_ENDPOINT = "https://<account>.r2.cloudflarestorage.com"
+$env:R2_S3_ACCESS_KEY_ID = "…"        # dedicated token access key
+$env:R2_S3_SECRET_ACCESS_KEY = "…"    # dedicated token secret
+$env:ALLOWED_ORIGIN = "https://private-school-admin.<subdomain>.workers.dev"  # optional; this is the default
+node scripts\configure-r2-cors.mjs
+```
+
+### Observability
+
+`wrangler.toml` now enables Workers Logs (`[observability] enabled = true`,
+`head_sampling_rate = 1.0`) — before this the worker had zero telemetry, which
+is why the upload 413s were invisible. Tail with `npx wrangler tail` from
+`apps/worker` or the dashboard → Workers → Logs.
 
 ## Local development (blur test)
 
@@ -160,13 +191,42 @@ blur, then re-run. Without `--once` the script polls every 10s forever.
 ffmpeg/ffprobe (`winget install Gyan.FFmpeg`) and rclone must be on PATH —
 the script fails loudly listing anything missing.
 
-## v2 hardening (not built)
+## Presigned multipart upload (built)
 
-Browser PUTs through the Worker today (Worker CPU/bandwidth limits apply;
-default cap 2 GiB). v2: **presigned direct-to-R2 multipart upload** — the
-Worker issues short-lived presigned URLs, the browser uploads straight to R2
-with CORS, and a completion callback creates the `queued` job. Build it when
-clip sizes or upload counts outgrow the proxy.
+The old `PUT /admin/videos/:id/raw` proxy is **removed**. It could never work
+for large files: workers.dev caps Worker request bodies at 100 MB, Cloudflare
+answered the 413.5 MB upload with 413 and closed the connection, and the
+browser surfaced it as a misleading "Network error". The first real video
+(`hello-baby-bd2c8285`) was unblocked by uploading its raw file to R2 with
+rclone directly and queueing the job manually — the processor contract
+(`raw/{id}/source.mp4` + queued `upload_jobs` row) is unchanged.
+
+Current flow — bytes never pass through the Worker:
+
+```mermaid
+flowchart LR
+  D["Dashboard (browser)"] -->|"POST uploads/init {size}"| W["Worker<br/>CreateMultipartUpload (signed)"]
+  W -->|"presigned PUT URL per 10 MiB part (2h)"| D
+  D -->|"PUT part bytes + ETag"| R["R2 private-school-media<br/>raw/{id}/source.mp4"]
+  D -->|"POST uploads/complete {uploadId, parts, size}"| W
+  W -->|"HEAD object size check"| R
+  W -->|"insert queued job (idempotent)"| DB[("D1 upload_jobs")]
+```
+
+- `Worker` — `apps/worker/src/lib/s3.ts` is a minimal SigV4 signer (WebCrypto
+  HMAC, no new dependency): presigned UploadPart PUTs + signed
+  Create/Complete/Abort/ListParts against `R2_S3_ENDPOINT` with the
+  `R2_S3_ACCESS_KEY_ID` / `R2_S3_SECRET_ACCESS_KEY` secrets.
+- `Dashboard` — slices the file into 10 MiB parts, PUTs them with concurrency
+  3 and up to 3 attempts per part, aggregates progress, and persists
+  `{uploadId, etags}` in `sessionStorage` keyed by draft video id so a refresh
+  resumes the same R2 upload. A part that still fails aborts the upload and
+  the error names the part + HTTP status.
+- `Complete` — verifies the object exists with the expected size via the
+  `MEDIA` binding (422 otherwise), then inserts exactly one queued job;
+  retrying complete returns the existing active job instead of duplicating.
+- Local dev: `.dev.vars` needs the `R2_S3_*` values for dashboard uploads to
+  work; without them init/complete/abort answer `500 upload_not_configured`.
 
 ## NOT done (explicitly out of scope)
 
@@ -175,6 +235,5 @@ clip sizes or upload counts outgrow the proxy.
 - Telegram mini app (Phase 5).
 - Any actual provisioning/deployment: R2 bucket, worker/static deployments,
   secrets, domains, remote migration (steps above are yours to run).
-- Presigned multipart upload (see v2 note).
 - Per-video paid window (locked 24h by design).
 - Automated payment verification (manual admin confirm stays).

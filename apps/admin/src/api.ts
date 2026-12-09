@@ -145,47 +145,239 @@ export function createVideo(input: {
   });
 }
 
+export interface InitUploadResult {
+  uploadId: string;
+  key: string;
+  partSize: number;
+  parts: { partNumber: number; url: string }[];
+}
+
+interface StoredUpload {
+  fileName: string;
+  fileSize: number;
+  uploadId: string;
+  partSize: number;
+  etags: Record<number, string>;
+}
+
+const PART_CONCURRENCY = 3;
+const MAX_PART_ATTEMPTS = 3;
+
+function storedUploadKey(videoId: string): string {
+  return `ps_upload_${videoId}`;
+}
+
+function loadStoredUpload(videoId: string): StoredUpload | null {
+  try {
+    const raw = sessionStorage.getItem(storedUploadKey(videoId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredUpload;
+    return parsed && typeof parsed.uploadId === "string" && parsed.etags ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredUpload(videoId: string, stored: StoredUpload): void {
+  try {
+    sessionStorage.setItem(storedUploadKey(videoId), JSON.stringify(stored));
+  } catch {
+    // storage unavailable — resume simply will not work, upload still can
+  }
+}
+
+function clearStoredUpload(videoId: string): void {
+  try {
+    sessionStorage.removeItem(storedUploadKey(videoId));
+  } catch {
+    // ignore
+  }
+}
+
+class PartUploadError extends Error {
+  constructor(
+    readonly partNumber: number,
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** PUTs one part to its presigned R2 URL; resolves with the ETag header. */
+function putPart(
+  partNumber: number,
+  url: string,
+  blob: Blob,
+  onLoaded: (loaded: number) => void,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onLoaded(event.loaded);
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        const etag = xhr.getResponseHeader("ETag");
+        if (etag) resolve(etag);
+        else reject(new PartUploadError(partNumber, xhr.status, "missing ETag response header"));
+      } else {
+        reject(new PartUploadError(partNumber, xhr.status, `HTTP ${xhr.status}`));
+      }
+    };
+    xhr.onerror = () => reject(new PartUploadError(partNumber, 0, "network error"));
+    xhr.onabort = () => reject(new PartUploadError(partNumber, 0, "aborted"));
+    xhr.send(blob);
+  });
+}
+
 /**
- * Raw upload via XHR so progress is real. `onProgress` receives 0..100
- * (or -1 while the browser cannot estimate).
+ * Multipart upload straight to R2: init (presigned per-part URLs) -> PUT each
+ * slice with limited concurrency and per-part retries -> complete (queues the
+ * job). Completed part ETags persist in sessionStorage keyed by draft video
+ * id, so a refresh mid-upload resumes the same R2 multipart upload instead of
+ * restarting. Bytes never pass through the Worker (100 MB body cap there).
  */
-export function uploadRaw(
+export async function uploadFileMultipart(
   videoId: string,
   file: File,
   onProgress: (pct: number) => void,
 ): Promise<{ job: AdminJob; videoId: string; rawKey: string }> {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("PUT", `${API_BASE}/admin/videos/${encodeURIComponent(videoId)}/raw`);
-    xhr.setRequestHeader("Accept", "application/json");
-    const token = getToken();
-    if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
-    xhr.upload.onprogress = (event) => {
-      onProgress(event.lengthComputable ? Math.round((event.loaded / event.total) * 100) : -1);
-    };
-    xhr.onload = () => {
-      let data: { job?: AdminJob; videoId?: string; rawKey?: string; error?: string; message?: string } = {};
-      try {
-        data = JSON.parse(xhr.responseText || "{}");
-      } catch {
-        // handled below via status
+  if (file.size <= 0) throw new ApiError(400, "empty_upload", "ဖိုင်ဗလာဖြစ်နေတယ်");
+
+  const stored = loadStoredUpload(videoId);
+  const resumable =
+    stored !== null && stored.fileName === file.name && stored.fileSize === file.size;
+
+  const init = await apiJson<InitUploadResult>(
+    `/admin/videos/${encodeURIComponent(videoId)}/uploads/init`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        size: file.size,
+        contentType: file.type || "video/mp4",
+        ...(resumable ? { uploadId: stored.uploadId } : {}),
+      }),
+    },
+  );
+
+  const partSize = init.partSize > 0 ? init.partSize : 10485760;
+  const totalParts = Math.max(1, Math.ceil(file.size / partSize));
+  const etags: Record<number, string> = resumable ? { ...stored.etags } : {};
+  for (const key of Object.keys(etags)) {
+    const n = Number(key);
+    if (!Number.isSafeInteger(n) || n < 1 || n > totalParts) delete etags[n];
+  }
+
+  const urlByPart = new Map(init.parts.map((p) => [p.partNumber, p.url]));
+  const partLength = (partNumber: number) =>
+    Math.min(partSize, file.size - (partNumber - 1) * partSize);
+  let completedBytes = 0;
+  for (const key of Object.keys(etags)) completedBytes += partLength(Number(key));
+  const inFlight = new Map<number, number>();
+  const report = () => {
+    let loaded = completedBytes;
+    for (const value of inFlight.values()) loaded += value;
+    onProgress(Math.min(100, Math.round((loaded / file.size) * 100)));
+  };
+  const persist = () =>
+    saveStoredUpload(videoId, {
+      fileName: file.name,
+      fileSize: file.size,
+      uploadId: init.uploadId,
+      partSize,
+      etags,
+    });
+  persist();
+  report();
+
+  const queue: number[] = [];
+  for (let n = 1; n <= totalParts; n++) if (!etags[n]) queue.push(n);
+
+  let cursor = 0;
+  let failure: PartUploadError | null = null;
+  const worker = async (): Promise<void> => {
+    while (!failure) {
+      const partNumber = queue[cursor];
+      cursor += 1;
+      if (partNumber === undefined) return;
+      const start = (partNumber - 1) * partSize;
+      const blob = file.slice(start, start + partLength(partNumber));
+      const url = urlByPart.get(partNumber);
+      let lastError: PartUploadError | null = null;
+      for (let attempt = 1; attempt <= MAX_PART_ATTEMPTS && !failure; attempt++) {
+        try {
+          if (!url) throw new PartUploadError(partNumber, 0, "missing presigned URL");
+          inFlight.set(partNumber, 0);
+          const etag = await putPart(partNumber, url, blob, (loaded) => {
+            inFlight.set(partNumber, loaded);
+            report();
+          });
+          etags[partNumber] = etag;
+          inFlight.delete(partNumber);
+          completedBytes += partLength(partNumber);
+          persist();
+          report();
+          lastError = null;
+          break;
+        } catch (err) {
+          inFlight.delete(partNumber);
+          lastError =
+            err instanceof PartUploadError
+              ? err
+              : new PartUploadError(partNumber, 0, "network error");
+          if (attempt < MAX_PART_ATTEMPTS) await sleep(300 * attempt);
+        }
       }
-      if (xhr.status >= 200 && xhr.status < 300 && data.job) {
-        resolve({ job: data.job, videoId: data.videoId ?? videoId, rawKey: data.rawKey ?? "" });
-      } else {
-        reject(
-          new ApiError(
-            xhr.status || 0,
-            data.error ?? "upload_failed",
-            data.message || `Upload failed (HTTP ${xhr.status})`,
-          ),
-        );
-      }
-    };
-    xhr.onerror = () => reject(new ApiError(0, "network_error", "Network error — upload မပြီးဘူး"));
-    xhr.onabort = () => reject(new ApiError(0, "upload_aborted", "Upload cancelled"));
-    xhr.send(file);
-  });
+      if (lastError && !failure) failure = lastError;
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(PART_CONCURRENCY, queue.length) }, () => worker()),
+  );
+
+  if (failure) {
+    clearStoredUpload(videoId);
+    try {
+      await apiJson(`/admin/videos/${encodeURIComponent(videoId)}/uploads/abort`, {
+        method: "POST",
+        body: JSON.stringify({ uploadId: init.uploadId }),
+      });
+    } catch {
+      // best effort: the parted upload also expires unused in R2
+    }
+    throw new ApiError(
+      failure.status || 0,
+      "part_upload_failed",
+      failure.status
+        ? `Part ${failure.partNumber} upload မအောင်မြင်ဘူး (HTTP ${failure.status})`
+        : `Part ${failure.partNumber} upload မအောင်မြင်ဘူး (network error)`,
+    );
+  }
+
+  const parts: { partNumber: number; etag: string }[] = [];
+  for (let n = 1; n <= totalParts; n++) {
+    const etag = etags[n];
+    if (etag) parts.push({ partNumber: n, etag });
+  }
+  if (parts.length !== totalParts) {
+    throw new ApiError(0, "part_upload_failed", "Upload မပြီးသေးဘူး — ပြန် restart လုပ်ပါ");
+  }
+
+  const result = await apiJson<{ job: AdminJob; videoId: string; rawKey: string }>(
+    `/admin/videos/${encodeURIComponent(videoId)}/uploads/complete`,
+    {
+      method: "POST",
+      body: JSON.stringify({ uploadId: init.uploadId, parts, size: file.size }),
+    },
+  );
+  clearStoredUpload(videoId);
+  return result;
 }
 
 export function retryJob(jobId: string): Promise<{ job: AdminJob }> {
