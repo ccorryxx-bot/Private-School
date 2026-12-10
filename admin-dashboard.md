@@ -107,7 +107,7 @@ Vars (in `wrangler.toml` `[vars]` or the dashboard → Settings → Variables):
 | Name | Value |
 |---|---|
 | `ALLOWED_ORIGIN` | dashboard origin, e.g. `https://private-school-admin.<subdomain>.workers.dev` |
-| `MAX_UPLOAD_BYTES` | optional upload cap (default 2 GiB) |
+| `MAX_UPLOAD_BYTES` | upload cap: 10 GiB via this var in `wrangler.toml` (`10737418240`, owner decision 2026-12-10; roadmap D17). Code fallback stays 2 GiB when unset/invalid |
 | `ENVIRONMENT` | `production` |
 | `R2_S3_ENDPOINT` | `https://<account>.r2.cloudflarestorage.com` (already set in `wrangler.toml`) |
 

@@ -226,6 +226,9 @@ async function processJob(job, ctx) {
     // 1) faststart remux (roadmap section 8, no re-encode)
     console.log(`[job ${job.id}] ffmpeg faststart remux`);
     await runCommand("ffmpeg", ["-y", "-i", source, "-c", "copy", "-movflags", "+faststart", full]);
+    // Blur/poster encode from `full`, never `source` — deleting the raw copy
+    // now halves peak disk use (source + full no longer coexist for the job).
+    await rm(source, { force: true });
 
     // exact metadata from the file that will actually be uploaded.
     // ffprobe packets JSON is megabytes on a real video — stream it to a file,
@@ -245,6 +248,7 @@ async function processJob(job, ctx) {
       throw new Error(`no packet/keyframe at or after preview_sec=${previewSec} (duration=${durationSec}s)`);
     }
     console.log(`[job ${job.id}] duration_sec=${durationSec} preview_bytes=${previewBytes}`);
+    await rm(probePath, { force: true });
 
     // 2) blurred proxy: 160p, boxblur, no audio (roadmap section 8)
     console.log(`[job ${job.id}] ffmpeg blur proxy`);

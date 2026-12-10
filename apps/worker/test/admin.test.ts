@@ -439,6 +439,28 @@ describe("multipart raw upload", () => {
     expect(db.row<{ n: number }>("SELECT COUNT(*) AS n FROM upload_jobs")?.n).toBe(0);
     expect(s3CreateCalls()).toHaveLength(0);
   });
+
+  it("accepts a >2 GiB declared size under the 10 GiB MAX_UPLOAD_BYTES env value", async () => {
+    const size = 2 * 1024 * 1024 * 1024 + 1;
+    const videoId = await createVideo({}, NOW);
+
+    // Code fallback (var unset) still rejects anything over 2 GiB.
+    const rejected = await initUpload(videoId, { size }, { token: adminToken });
+    expect(rejected.status).toBe(413);
+    await expect(rejected.json()).resolves.toEqual({ error: "payload_too_large" });
+    expect(s3CreateCalls()).toHaveLength(0);
+
+    const env = adminEnv({ MAX_UPLOAD_BYTES: "10737418240" });
+    const res = await initUpload(videoId, { size }, { env, token: adminToken });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as InitUploadResult;
+    expect(body.key).toBe(`raw/${videoId}/source.mp4`);
+    expect(body.partSize).toBe(10485760);
+    expect(body.parts).toHaveLength(Math.ceil(size / 10485760));
+    expect(body.parts[0]?.partNumber).toBe(1);
+    expect(body.parts[body.parts.length - 1]?.partNumber).toBe(Math.ceil(size / 10485760));
+    expect(s3CreateCalls()).toHaveLength(1);
+  });
 });
 
 describe("multipart upload endpoints", () => {

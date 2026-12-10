@@ -49,6 +49,8 @@ R2_S3_ENDPOINT = "https://ac7c5ee1bbfb2b5f18d214c4e3834325.r2.cloudflarestorage.
 #   wrangler secret put ADMIN_SESSION_SECRET   (optional signing-key override)
 # Local dev: put them in apps/worker/.dev.vars (git-ignored)
 #
-# Phase 2 admin dashboard (non-secret vars; uncomment + fill per account):
-# MAX_UPLOAD_BYTES = "2147483648"
+# Admin upload size cap: 10 GiB (owner decision, 2026-12-10). R2 multipart
+# allows 10000 parts of 10 MiB (~100 GiB), so 10 GiB = 1024 parts is fine.
+# Code fallback stays 2 GiB when this var is absent or invalid.
+MAX_UPLOAD_BYTES = "10737418240"
 # Dashboard auth is password-only (POST /admin/login). No email/Access vars.
