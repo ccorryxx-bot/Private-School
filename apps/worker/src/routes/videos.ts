@@ -6,6 +6,11 @@ import { getPaymentInfo } from "../lib/settings";
 import { VIDEO_ID_RE } from "./stream";
 
 export const POSTER_ROUTE_RE = /^\/poster\/([^/]+)$/;
+export const PROFILE_PIC_ROUTE_RE = /^\/profile-pic\/([^/]+)$/;
+export const PROFILE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+/** Synthetic catalog group id for published videos without a profile (D15). */
+export const ALL_VIDEOS_PROFILE_ID = "__all__";
+export const ALL_VIDEOS_PROFILE_NAME = "ဗီဒီယိုအားလုံး";
 
 interface CatalogRow {
   id: string;
@@ -15,7 +20,23 @@ interface CatalogRow {
   duration_sec: number;
   preview_sec: number;
   poster_key: string | null;
+  profile_id: string | null;
   position_sec: number | null;
+}
+
+interface CatalogVideo {
+  id: string;
+  title: string;
+  price: number;
+  currency: string;
+  durationSec: number;
+  previewSec: number;
+  posterUrl: string | null;
+  profileId: string | null;
+  state: string;
+  startedAt: number | null;
+  expiresAt: number | null;
+  positionSec: number;
 }
 
 /**
@@ -31,7 +52,7 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
 
   const videos = await env.DB.prepare(
     `SELECT v.id, v.title, v.price, v.currency, v.duration_sec, v.preview_sec, v.poster_key,
-            p.position_sec
+            v.profile_id, p.position_sec
        FROM videos v
        LEFT JOIN progress p ON p.video_id = v.id AND p.tg_id = ?1
       WHERE v.is_published = 1
@@ -40,28 +61,66 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
     .bind(user.tg_id)
     .all<CatalogRow>();
 
-  const [states, paymentInfo] = await Promise.all([
+  const [{ results: profileRows }, states, paymentInfo] = await Promise.all([
+    env.DB.prepare(
+      "SELECT id, name, pic_key FROM profiles ORDER BY sort_order ASC, created_at ASC, id ASC",
+    ).all<{ id: string; name: string; pic_key: string | null }>(),
     listUserEntitlementStates(env.DB, user.tg_id, now),
     getPaymentInfo(env.DB),
   ]);
 
+  const catalogVideos: CatalogVideo[] = videos.results.map((v) => {
+    const st = states.get(v.id);
+    return {
+      id: v.id,
+      title: v.title,
+      price: v.price,
+      currency: v.currency,
+      durationSec: v.duration_sec,
+      previewSec: v.preview_sec,
+      posterUrl: v.poster_key ? `/poster/${v.id}` : null,
+      profileId: v.profile_id ?? null,
+      state: st?.state ?? "locked",
+      startedAt: st?.startedAt ?? null,
+      expiresAt: st?.expiresAt ?? null,
+      positionSec: v.position_sec ?? 0,
+    };
+  });
+
+  // D15 grouping: profiles with at least one published video, plus a synthetic
+  // "All Videos" group holding every published video without a (matched)
+  // profile — published videos must never be silently hidden.
+  const groups = new Map<string, { id: string; name: string; picUrl: string | null; videos: CatalogVideo[] }>();
+  for (const p of profileRows) {
+    groups.set(p.id, {
+      id: p.id,
+      name: p.name,
+      picUrl: p.pic_key ? `/profile-pic/${p.id}` : null,
+      videos: [],
+    });
+  }
+  const unassigned: CatalogVideo[] = [];
+  for (const video of catalogVideos) {
+    const group = video.profileId ? groups.get(video.profileId) : undefined;
+    if (group) group.videos.push(video);
+    else unassigned.push(video);
+  }
+  const profiles = [...groups.values()]
+    .filter((g) => g.videos.length > 0)
+    .map((g) => ({ id: g.id, name: g.name, picUrl: g.picUrl, videoCount: g.videos.length, videos: g.videos }));
+  if (unassigned.length > 0) {
+    profiles.push({
+      id: ALL_VIDEOS_PROFILE_ID,
+      name: ALL_VIDEOS_PROFILE_NAME,
+      picUrl: null,
+      videoCount: unassigned.length,
+      videos: unassigned,
+    });
+  }
+
   return json({
-    videos: videos.results.map((v) => {
-      const st = states.get(v.id);
-      return {
-        id: v.id,
-        title: v.title,
-        price: v.price,
-        currency: v.currency,
-        durationSec: v.duration_sec,
-        previewSec: v.preview_sec,
-        posterUrl: v.poster_key ? `/poster/${v.id}` : null,
-        state: st?.state ?? "locked",
-        startedAt: st?.startedAt ?? null,
-        expiresAt: st?.expiresAt ?? null,
-        positionSec: v.position_sec ?? 0,
-      };
-    }),
+    videos: catalogVideos,
+    profiles,
     balanceMmk: user.balance_mmk,
     paymentInfo,
   });
@@ -119,6 +178,46 @@ export async function handlePoster(req: Request, env: Env, videoId: string): Pro
     status: 200,
     headers: {
       "Content-Type": "image/jpeg",
+      "Content-Length": String(obj.size),
+      "Cache-Control": "public, max-age=3600",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+const PIC_CONTENT_TYPE_BY_EXT: Record<string, string> = {
+  ".jpg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+};
+
+/**
+ * GET /profile-pic/:id
+ * Public profile picture, same rationale as /poster/:id: a picture is not
+ * paid bytes and an <img> tag cannot send the Bearer session header. Ids are
+ * unguessable slugs; unknown profiles and profiles without a pic 404. The
+ * content type comes from the stored key's extension (chosen server-side at
+ * upload from the validated upload type), never from the client.
+ */
+export async function handleProfilePic(req: Request, env: Env, profileId: string): Promise<Response> {
+  if (!PROFILE_ID_RE.test(profileId)) throw new HttpError(404, "not_found");
+  if (!env.MEDIA) throw new HttpError(500, "storage_not_configured");
+
+  const profile = await env.DB.prepare("SELECT pic_key FROM profiles WHERE id = ?1")
+    .bind(profileId)
+    .first<{ pic_key: string | null }>();
+  if (!profile?.pic_key) throw new HttpError(404, "not_found");
+
+  const obj = await env.MEDIA.get(profile.pic_key);
+  if (!obj) throw new HttpError(404, "not_found");
+
+  const dot = profile.pic_key.lastIndexOf(".");
+  const ext = dot >= 0 ? profile.pic_key.slice(dot).toLowerCase() : "";
+  return new Response(obj.body, {
+    status: 200,
+    headers: {
+      "Content-Type": PIC_CONTENT_TYPE_BY_EXT[ext] ?? "application/octet-stream",
       "Content-Length": String(obj.size),
       "Cache-Control": "public, max-age=3600",
       "X-Content-Type-Options": "nosniff",

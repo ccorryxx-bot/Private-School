@@ -18,6 +18,8 @@ const PATHS: Record<string, string> = {
   refresh: `<path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 3v4.5h-4.5"/>`,
   muted: `<path d="M4 9.5v5h3.5L13 19V5L7.5 9.5H4z"/><path d="M16 9.8l4.5 4.5M20.5 9.8l-4.5 4.5"/>${NOTCH}`,
   wallet: `<rect x="3.5" y="6" width="17" height="12.5" rx="2.5"/><path d="M3.5 9.5h17"/><path d="M16.5 14.2h.01"/>${NOTCH}`,
+  expand: `<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>`,
+  compress: `<path d="M9.5 4v5.5H4M14.5 4v5.5H20M9.5 20v-5.5H4M14.5 20v-5.5H20"/>`,
 };
 
 defineProps<{

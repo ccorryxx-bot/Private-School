@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import CatalogView from "./components/CatalogView.vue";
 import PlayerView from "./components/PlayerView.vue";
+import ProfilesHome from "./components/ProfilesHome.vue";
 import AppButton from "./components/AppButton.vue";
 import Icon from "./components/Icon.vue";
 import {
@@ -16,6 +17,7 @@ import {
   submitBuy,
   ApiError,
   type CatalogVideo,
+  type ProfileGroup,
   type PaymentInfo,
   type PublicUser,
 } from "./api";
@@ -29,10 +31,11 @@ import {
 /**
  * Screen state machine (no router):
  * boot -> age gate (UI-only, locked decision: the server deliberately does
- * not block catalog/play for unconfirmed users) -> catalog <-> player,
- * with the payment sheet, payment page, and waiting-for-admin polling as
- * layers over the player. The player stays mounted under payment/waiting
- * so the unlock moment can blur-clear in place.
+ * not block catalog/play for unconfirmed users) -> profiles -> that
+ * profile's catalog <-> player, with the payment sheet, payment page, and
+ * waiting-for-admin polling as layers over the player. The player stays
+ * mounted under payment/waiting so the unlock moment can blur-clear in
+ * place.
  */
 type Screen =
   | "boot"
@@ -41,6 +44,7 @@ type Screen =
   | "banned"
   | "reopen"
   | "age"
+  | "profiles"
   | "catalog"
   | "player"
   | "topup"
@@ -54,6 +58,8 @@ type Screen =
 const screen = ref<Screen>("boot");
 const user = ref<PublicUser | null>(null);
 const videos = ref<CatalogVideo[]>([]);
+const profiles = ref<ProfileGroup[]>([]);
+const selectedProfile = ref<ProfileGroup | null>(null);
 const paymentInfo = ref<PaymentInfo>({
   kbzLabel: "",
   kbzNumber: "",
@@ -79,7 +85,7 @@ const topupTxn = ref("");
 const topupLoading = ref(false);
 const topupError = ref<string | null>(null);
 const pendingTopupId = ref<number | null>(null);
-let topupReturn: "player" | "catalog" = "catalog";
+let topupReturn: "player" | "catalog" | "profiles" = "catalog";
 let topupTimer: number | null = null;
 
 const playerRef = ref<{ unlock: () => Promise<void> } | null>(null);
@@ -103,9 +109,31 @@ function fmtPrice(v: CatalogVideo): string {
 async function loadCatalog(): Promise<void> {
   const res = await fetchCatalog();
   videos.value = res.videos;
+  profiles.value = res.profiles ?? [];
   paymentInfo.value = res.paymentInfo;
   balanceMmk.value = res.balanceMmk;
   catalogError.value = null;
+}
+
+/** Videos of the open profile; the synthetic "__all__" group takes every
+ * video without a (real) profile so nothing published is ever hidden. */
+const profileVideos = computed<CatalogVideo[]>(() => {
+  const sel = selectedProfile.value;
+  if (!sel) return videos.value;
+  if (sel.id === "__all__") {
+    const realIds = new Set(
+      profiles.value.filter((p) => p.id !== "__all__").map((p) => p.id),
+    );
+    return videos.value.filter(
+      (v) => v.profileId === null || !realIds.has(v.profileId),
+    );
+  }
+  return videos.value.filter((v) => v.profileId === sel.id);
+});
+
+/** Where "back to videos" lands: the open profile's list, else profiles home. */
+function videosScreen(): Screen {
+  return selectedProfile.value ? "catalog" : "profiles";
 }
 
 async function refreshCatalogQuiet(): Promise<void> {
@@ -144,7 +172,7 @@ async function boot(): Promise<void> {
       return;
     }
     await loadCatalog();
-    screen.value = "catalog";
+    screen.value = "profiles";
   } catch (err) {
     if (err instanceof ApiError && err.code === "banned") {
       screen.value = "banned";
@@ -165,7 +193,7 @@ async function onAgeConfirm(): Promise<void> {
     await confirmAge();
     if (user.value) user.value = { ...user.value, ageConfirmed: true };
     await loadCatalog();
-    screen.value = "catalog";
+    screen.value = "profiles";
   } catch (err) {
     if (err instanceof ApiError && err.code === "auth_expired") {
       goReopen();
@@ -202,7 +230,18 @@ function openVideo(video: CatalogVideo): void {
 function onPlayerBack(): void {
   stopPolling();
   sheetOpen.value = false;
+  screen.value = videosScreen();
+  void refreshCatalogQuiet();
+}
+
+function openProfile(profile: ProfileGroup): void {
+  selectedProfile.value = profile;
   screen.value = "catalog";
+}
+
+function backToProfiles(): void {
+  selectedProfile.value = null;
+  screen.value = "profiles";
   void refreshCatalogQuiet();
 }
 
@@ -364,12 +403,12 @@ function exitTopup(): void {
   if (topupReturn === "player" && selected.value) {
     screen.value = "player";
   } else {
-    screen.value = "catalog";
+    screen.value = videosScreen();
     void refreshCatalogQuiet();
   }
 }
 
-async function openTopup(from: "player" | "catalog"): Promise<void> {
+async function openTopup(from: "player" | "catalog" | "profiles"): Promise<void> {
   topupReturn = from;
   topupError.value = null;
   sheetOpen.value = false;
@@ -458,7 +497,7 @@ async function pollTopupOnce(): Promise<void> {
         await nextTick();
         await onSubmitBuy();
       } else {
-        screen.value = "catalog";
+        screen.value = videosScreen();
       }
     } else if (st.status === "rejected") {
       stopTopupPolling();
@@ -484,7 +523,7 @@ function backToCatalog(): void {
   stopPolling();
   stopTopupPolling();
   sheetOpen.value = false;
-  screen.value = "catalog";
+  screen.value = videosScreen();
   void refreshCatalogQuiet();
 }
 
@@ -564,13 +603,25 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     </div>
   </div>
 
-  <!-- catalog -->
+  <!-- profiles home -->
+  <ProfilesHome
+    v-else-if="screen === 'profiles'"
+    :profiles="profiles"
+    :balance-mmk="balanceMmk"
+    @open="openProfile"
+    @topup="openTopup('profiles')"
+  />
+
+  <!-- catalog (videos of the open profile) -->
   <CatalogView
     v-else-if="screen === 'catalog'"
-    :videos="videos"
+    :videos="profileVideos"
     :balance-mmk="balanceMmk"
+    :title="selectedProfile?.name ?? 'ဗီဒီယိုအားလုံး'"
+    show-back
     @open="openVideo"
     @topup="openTopup('catalog')"
+    @back="backToProfiles"
   />
   <div v-if="screen === 'catalog' && catalogError" class="catalog-error">
     <p class="error-text">{{ catalogError }}</p>
@@ -585,7 +636,6 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       ref="playerRef"
       :key="`${selected.id}:${playerKey}`"
       :video="selected"
-      :user-id="user?.id"
       @back="onPlayerBack"
       @need-payment="onNeedPayment"
       @expired="onPlayerExpired"

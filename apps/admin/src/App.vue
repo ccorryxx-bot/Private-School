@@ -2,17 +2,22 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import {
   ApiError,
+  createProfile,
   createVideo,
   getMe,
   getPaymentSettings,
+  listProfiles,
   listVideos,
   login as apiLogin,
   logout as clearSession,
+  profilePicAbsUrl,
   retryJob,
   setPublished,
   updatePaymentSettings,
   uploadFileMultipart,
+  uploadProfilePic,
   type AdminMe,
+  type AdminProfile,
   type AdminVideo,
   type PaymentInfo,
 } from "./api";
@@ -20,6 +25,8 @@ import {
 const PRESETS = [15, 30, 60, 90];
 const CURRENCIES = ["MMK", "USD", "THB", "SGD"];
 const PREVIEW_MAX = 86400;
+/** Slider tops out here; the number input stays the authority beyond it. */
+const PREVIEW_SLIDER_MAX = 600;
 
 type MeState = "loading" | "login" | "ok" | "error";
 const meState = ref<MeState>("loading");
@@ -46,6 +53,18 @@ const formErr = ref("");
 const statusMsg = ref("");
 const pendingDraftId = ref<string | null>(null);
 const busyIds = ref<string[]>([]);
+
+// ----- profiles (STEP 1) -----
+const profiles = ref<AdminProfile[]>([]);
+/** Selected profile for the next video upload; "" = Unassigned (All Videos). */
+const selectedProfileId = ref<string>("");
+const newProfileName = ref("");
+const newProfilePic = ref<File | null>(null);
+const newProfilePicInput = ref<HTMLInputElement | null>(null);
+const replacePicInput = ref<HTMLInputElement | null>(null);
+const profileBusy = ref(false);
+const profileErr = ref("");
+const profileMsg = ref("");
 
 const payInfo = ref<PaymentInfo>({
   kbzLabel: "",
@@ -103,6 +122,16 @@ function humanError(err: unknown): string {
         return "Preview စက္ကန့် မှန်မှန်ထည့်ပါ (0–86400)";
       case "bad_currency":
         return "Currency ကို 3–5 letters ထည့်ပါ";
+      case "bad_profile_id":
+        return "Profile မမှန်ဘူး — profile ပြန်ရွေးပါ";
+      case "bad_name":
+        return "Profile အမည် ထည့်ပါ (1–100)";
+      case "bad_file":
+        return "ပုံဖိုင် ရွေးပါ";
+      case "bad_file_type":
+        return "ပုံဖိုင်က JPG / PNG / WebP / GIF ပဲ ရွေးပါ";
+      case "profile_exists":
+        return "Profile မဖန်တီးနိုင်ဘူး — ထပ်ကြိုးစားပါ";
       case "bad_settings":
         return "ငွေလွှဲ အချက်အလက် မမှန်ဘူး (label/number က 64 characters, instructions က 1000 characters ထက် မကျော်ရဘူး)";
       default:
@@ -124,6 +153,27 @@ function validateForm(): string {
 }
 
 const canSubmit = computed(() => validateForm() === "");
+
+/** Preview seconds, clamped to the slider range. The number input stays
+ *  the authority — values above PREVIEW_SLIDER_MAX pin the slider at max. */
+const previewSlider = computed<number>({
+  get() {
+    const v = toInt(previewSec.value);
+    return v === null ? 0 : Math.min(Math.max(v, 0), PREVIEW_SLIDER_MAX);
+  },
+  set(v: number) {
+    previewSec.value = v;
+  },
+});
+
+const previewOverSlider = computed(() => {
+  const v = toInt(previewSec.value);
+  return v !== null && v > PREVIEW_SLIDER_MAX;
+});
+
+const selectedProfile = computed<AdminProfile | null>(
+  () => profiles.value.find((p) => p.id === selectedProfileId.value) ?? null,
+);
 
 const priceLabel = computed(() => {
   const p = toInt(price.value);
@@ -156,6 +206,7 @@ async function loadMe() {
     me.value = await getMe();
     meState.value = "ok";
     await loadVideos();
+    await loadProfiles();
     await loadPaymentSettings();
   } catch (err) {
     if (handle401(err)) return;
@@ -201,6 +252,79 @@ async function loadVideos(silent = false) {
     if (!silent) listError.value = humanError(err);
   } finally {
     videosLoading.value = false;
+  }
+}
+
+async function loadProfiles() {
+  try {
+    profiles.value = (await listProfiles()).profiles;
+  } catch (err) {
+    if (!handle401(err)) profileErr.value = humanError(err);
+  }
+}
+
+function mergeProfile(profile: AdminProfile) {
+  const i = profiles.value.findIndex((p) => p.id === profile.id);
+  if (i >= 0) profiles.value[i] = profile;
+  else profiles.value = [profile, ...profiles.value];
+}
+
+function profileNameOf(video: AdminVideo): string {
+  if (!video.profileId) return "Unassigned";
+  return profiles.value.find((p) => p.id === video.profileId)?.name ?? "Unassigned";
+}
+
+function onNewProfilePicChange(event: Event) {
+  const input = event.target as HTMLInputElement;
+  newProfilePic.value = input.files?.[0] ?? null;
+}
+
+async function submitNewProfile() {
+  if (profileBusy.value) return;
+  profileErr.value = "";
+  profileMsg.value = "";
+  const name = newProfileName.value.trim();
+  if (!name) {
+    profileErr.value = "Profile အမည် ထည့်ပါ";
+    return;
+  }
+  profileBusy.value = true;
+  try {
+    let profile = (await createProfile(name)).profile;
+    mergeProfile(profile);
+    if (newProfilePic.value) {
+      profile = (await uploadProfilePic(profile.id, newProfilePic.value)).profile;
+      mergeProfile(profile);
+    }
+    selectedProfileId.value = profile.id;
+    newProfileName.value = "";
+    newProfilePic.value = null;
+    if (newProfilePicInput.value) newProfilePicInput.value.value = "";
+    profileMsg.value = `Profile "${profile.name}" ဖန်တီးပြီးပြီ`;
+    await loadProfiles();
+  } catch (err) {
+    if (!handle401(err)) profileErr.value = humanError(err);
+  } finally {
+    profileBusy.value = false;
+  }
+}
+
+async function onReplacePic(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0] ?? null;
+  input.value = "";
+  if (!file || !selectedProfileId.value || profileBusy.value) return;
+  profileErr.value = "";
+  profileMsg.value = "";
+  profileBusy.value = true;
+  try {
+    const profile = (await uploadProfilePic(selectedProfileId.value, file)).profile;
+    mergeProfile(profile);
+    profileMsg.value = "Profile ပုံ ပြောင်းပြီးပြီ";
+  } catch (err) {
+    if (!handle401(err)) profileErr.value = humanError(err);
+  } finally {
+    profileBusy.value = false;
   }
 }
 
@@ -265,6 +389,7 @@ async function submit() {
         price: toInt(price.value) as number,
         currency: currency.value,
         previewSec: toInt(previewSec.value) as number,
+        profileId: selectedProfileId.value || null,
       });
       videoId = created.video.id;
       pendingDraftId.value = videoId;
@@ -409,8 +534,103 @@ onUnmounted(() => {
     <template v-else>
       <div v-if="me?.dev" class="chip chip-lime" style="margin-bottom: 8px">Dev mode — login bypass</div>
 
-      <!-- upload form -->
-      <h2 class="section-title">Video အသစ် Upload</h2>
+      <!-- STEP 1: profile -->
+      <h2 class="section-title">၁ · Profile</h2>
+      <div class="card">
+        <div class="field">
+          <label for="profile-select">Profile ရွေးပါ</label>
+          <select
+            id="profile-select"
+            v-model="selectedProfileId"
+            class="input"
+            :disabled="profileBusy || uploading"
+          >
+            <option value="">Unassigned (All Videos အောက်မှာ ပေါ်မယ်)</option>
+            <option v-for="p in profiles" :key="p.id" :value="p.id">{{ p.name }}</option>
+          </select>
+        </div>
+
+        <div v-if="selectedProfile" class="profile-selected">
+          <img
+            v-if="profilePicAbsUrl(selectedProfile)"
+            :src="profilePicAbsUrl(selectedProfile) as string"
+            :alt="selectedProfile.name"
+            class="profile-thumb"
+          />
+          <span v-else class="profile-thumb profile-thumb-empty" aria-hidden="true">
+            {{ [...selectedProfile.name][0] ?? "?" }}
+          </span>
+          <div class="profile-selected-info">
+            <strong>{{ selectedProfile.name }}</strong>
+            <span class="hint">ဒီ profile အောက်မှာ video upload လုပ်မယ်</span>
+          </div>
+          <button
+            type="button"
+            class="btn btn-secondary btn-small"
+            :disabled="profileBusy || uploading"
+            @click="replacePicInput?.click()"
+          >
+            ပုံပြောင်း
+          </button>
+          <input ref="replacePicInput" type="file" accept="image/*" hidden @change="onReplacePic" />
+        </div>
+
+        <div class="field" style="margin-top: 16px">
+          <label for="new-profile-name">Profile အသစ် အမည်</label>
+          <input
+            id="new-profile-name"
+            v-model="newProfileName"
+            class="input"
+            type="text"
+            maxlength="100"
+            placeholder="ဥပမာ Kate"
+            autocomplete="off"
+            :disabled="profileBusy"
+            @keyup.enter.prevent="submitNewProfile"
+          />
+        </div>
+
+        <div class="field">
+          <button
+            type="button"
+            class="filepick"
+            :disabled="profileBusy"
+            @click="newProfilePicInput?.click()"
+          >
+            <span class="filepick-name">
+              {{ newProfilePic ? `${newProfilePic.name} · ${formatSize(newProfilePic.size)}` : "Profile ပုံ ရွေးပါ (optional)" }}
+            </span>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 16V4" />
+              <path d="m6 10 6-6 6 6" />
+              <path d="M4 20h16" />
+            </svg>
+          </button>
+          <input
+            id="new-profile-pic"
+            ref="newProfilePicInput"
+            type="file"
+            accept="image/*"
+            hidden
+            @change="onNewProfilePicChange"
+          />
+        </div>
+
+        <p v-if="profileErr" class="error-text">{{ profileErr }}</p>
+        <p v-if="profileMsg" class="success-text">{{ profileMsg }}</p>
+        <button
+          type="button"
+          class="btn btn-secondary btn-block"
+          :disabled="profileBusy || !newProfileName.trim()"
+          @click="submitNewProfile"
+        >
+          <span v-if="profileBusy" class="spinner" aria-hidden="true"></span>
+          <span>Profile ဖန်တီး</span>
+        </button>
+      </div>
+
+      <!-- STEP 2: video -->
+      <h2 class="section-title">၂ · Video အသစ် Upload</h2>
       <form class="card" @submit.prevent="submit">
         <div class="field">
           <label for="title">Title</label>
@@ -447,7 +667,17 @@ onUnmounted(() => {
         </div>
 
         <div class="field">
-          <label for="preview">Free preview (စက္ကန့်)</label>
+          <label for="preview">၃ · Free preview (စက္ကန့်)</label>
+          <input
+            v-model.number="previewSlider"
+            class="range-input"
+            type="range"
+            min="0"
+            :max="PREVIEW_SLIDER_MAX"
+            step="5"
+            aria-label="Free preview seconds slider"
+            :disabled="uploading"
+          />
           <input
             id="preview"
             v-model="previewSec"
@@ -459,6 +689,9 @@ onUnmounted(() => {
             inputmode="numeric"
             :disabled="uploading"
           />
+          <p v-if="previewOverSlider" class="hint">
+            Slider က {{ PREVIEW_SLIDER_MAX }}s ထိပဲ — number ကို သုံးမယ်
+          </p>
           <div class="presets">
             <button
               v-for="p in PRESETS"
@@ -646,7 +879,7 @@ onUnmounted(() => {
             <div class="video-title">{{ video.title }}</div>
             <div class="video-meta">
               {{ video.price.toLocaleString() }} {{ video.currency }} · preview {{ video.previewSec }}s ·
-              {{ durationLabel(video) }}
+              {{ profileNameOf(video) }} · {{ durationLabel(video) }}
             </div>
             <div class="video-meta video-id">{{ video.id }}</div>
           </div>

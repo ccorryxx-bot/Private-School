@@ -2,8 +2,11 @@
 import Icon from "./Icon.vue";
 import { absUrl, type CatalogVideo } from "../api";
 
-const props = defineProps<{ videos: CatalogVideo[]; balanceMmk: number }>();
-const emit = defineEmits<{ open: [video: CatalogVideo]; topup: [] }>();
+const props = withDefaults(
+  defineProps<{ videos: CatalogVideo[]; balanceMmk: number; title?: string; showBack?: boolean }>(),
+  { title: "ဗီဒီယိုများ", showBack: false },
+);
+const emit = defineEmits<{ open: [video: CatalogVideo]; topup: []; back: [] }>();
 
 function fmtDuration(sec: number): string {
   const s = Math.max(0, Math.round(sec));
@@ -55,7 +58,18 @@ function onKeydown(event: KeyboardEvent, v: CatalogVideo): void {
 <template>
   <div class="screen">
     <div class="catalog-header">
-      <h1 class="screen-title">ဗီဒီယိုများ</h1>
+      <div class="catalog-title-row">
+        <button
+          v-if="props.showBack"
+          type="button"
+          class="surface catalog-back"
+          @click="emit('back')"
+        >
+          <Icon name="back" :size="20" />
+          <span>နောက်သို့</span>
+        </button>
+        <h1 class="screen-title">{{ props.title }}</h1>
+      </div>
       <button type="button" class="chip balance-chip" @click="emit('topup')">
         <Icon name="wallet" :size="16" />
         <span>လက်ကျန် {{ props.balanceMmk.toLocaleString("en-US") }} MMK</span>
@@ -114,10 +128,36 @@ function onKeydown(event: KeyboardEvent, v: CatalogVideo): void {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+  margin-bottom: 18px;
 }
 
-.catalog-header .screen-title {
-  margin-bottom: 18px;
+.catalog-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.catalog-title-row .screen-title {
+  margin-bottom: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.catalog-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 0 16px 0 10px;
+  border: none;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  font-family: inherit;
+  flex: none;
 }
 
 .balance-chip {

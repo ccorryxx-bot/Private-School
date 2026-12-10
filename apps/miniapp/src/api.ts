@@ -51,10 +51,23 @@ export interface CatalogVideo {
   startedAt: number | null;
   expiresAt: number | null;
   positionSec: number;
+  /** Owning profile id, or null for unassigned videos (server-side grouping, D15). */
+  profileId: string | null;
+}
+
+/** A profile with its published videos. The "__all__" group is the synthetic
+ * fallback for unassigned videos; it only appears when such videos exist. */
+export interface ProfileGroup {
+  id: string;
+  name: string;
+  picUrl: string | null;
+  videoCount: number;
+  videos: CatalogVideo[];
 }
 
 export interface CatalogResult {
   videos: CatalogVideo[];
+  profiles: ProfileGroup[];
   paymentInfo: PaymentInfo;
   balanceMmk: number;
 }
@@ -240,8 +253,27 @@ export function confirmAge(): Promise<{ ageConfirmed: boolean }> {
   });
 }
 
-export function fetchCatalog(): Promise<CatalogResult> {
-  return apiJson("/api/videos");
+export async function fetchCatalog(): Promise<CatalogResult> {
+  const res = await apiJson<CatalogResult>("/api/videos");
+  // Defensive: an older worker without the profiles grouping still renders.
+  // Server is authoritative now; this only covers a deploy-window mismatch.
+  if (!Array.isArray(res.profiles)) {
+    const byId = new Map<string, CatalogVideo[]>();
+    for (const v of res.videos) {
+      const key = v.profileId ?? "__all__";
+      const list = byId.get(key) ?? [];
+      list.push(v);
+      byId.set(key, list);
+    }
+    res.profiles = [...byId.entries()].map(([id, groupVideos]) => ({
+      id,
+      name: id === "__all__" ? "ဗီဒီယိုအားလုံး" : id,
+      picUrl: null,
+      videoCount: groupVideos.length,
+      videos: groupVideos,
+    }));
+  }
+  return res;
 }
 
 export function fetchState(videoId: string): Promise<VideoStateInfo> {

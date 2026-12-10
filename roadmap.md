@@ -27,6 +27,7 @@ Status: Phases 1-5 built and deployed. Mini app live at private-school-app.ccorr
 | D12 | Multi-bot: one main bot plus extra bots that only open the mini app. One account per Telegram id | Max 20 live bots including main. Both admins may add or remove bots |
 | D13 | Extra bots are registered by id only. No tokens stored, no Telegram calls for them | Their webhooks belong to other systems. Login verified by Telegram's Ed25519 signature |
 | D14 | Mini app login has no time expiry (owner decision, 2026-12-10) | No `auth_date` age limit at `/api/auth` and no absolute session max age: the initData signature (HMAC / Ed25519) is verified on every login, session tokens are 1h and refreshable indefinitely. Accepted risk: a leaked initData/session string stays replayable until bot-token/session-secret rotation — owner chose "enter whenever, stay indefinitely" over a freshness window. Banned users are still blocked per request. Stream tokens, 24h entitlement window, stream-session slots, and the admin password session keep their own TTLs |
+| D15 | Profile-first mini app entry (owner decision, 2026-12-10) | Mini app opens on a profiles grid (Option 1 mockup); tap profile → its videos → player. Videos group under `profiles` (`videos.profile_id`, migration `0008`); unassigned published videos appear in a synthetic "All Videos" group — never hidden. Player has **no user seek bar** (users cannot skip; internal resume/blur-sync seeks only) and **no user-id watermark** (removed, supersedes the Phase 6 watermark item). Fullscreen toggle on the player with iOS/theatre fallbacks. Admin upload flow is profile-first: pic/profile → video → free-preview seconds (slider + presets + number). Profile pics served public like posters (`/profile-pic/:id`); pic upload capped 5MB server-side |
 
 ---
 
@@ -93,9 +94,21 @@ CREATE TABLE videos (
   full_key      TEXT NOT NULL,
   blur_key      TEXT NOT NULL,
   poster_key    TEXT,
+  profile_id    TEXT REFERENCES profiles(id),  -- migration 0008: NULL = unassigned ("All Videos")
   is_published  INTEGER NOT NULL DEFAULT 0,
   created_at    INTEGER NOT NULL
 );
+
+-- migration 0008: profile-first grouping (pic served like posters, profiles/{id}-{rand}.{ext})
+CREATE TABLE profiles (
+  id         TEXT PRIMARY KEY,          -- slug + random suffix, same scheme as videos.id
+  name       TEXT NOT NULL,
+  pic_key    TEXT,                      -- R2 key, NULL until a pic is uploaded
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX videos_profile_published
+  ON videos (profile_id, is_published, created_at DESC);
 
 CREATE TABLE entitlements (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -166,7 +179,10 @@ CREATE TABLE progress (
 | Method | Path | Purpose |
 |--------|------|---------|
 | POST | `/api/auth` | Verify Telegram `initData`, return short-lived session |
-| GET | `/api/videos` | Catalog with per-user state (locked / pending / active / expired) |
+| GET | `/api/videos` | Catalog with per-user state (locked / pending / active / expired); additive `profiles[]` groups (D15) + synthetic `__all__` group for unassigned published videos; flat `videos[]` kept for back-compat |
+| GET | `/profile-pic/:id` | Profile picture (public, poster-style; 404 when profile/pic missing) |
+| GET/POST | `/admin/profiles` | List/create profiles (admin dashboard, password session) |
+| PUT | `/admin/profiles/:id/pic` | Upload/replace profile pic (multipart, ≤5MB, image types only) |
 | POST | `/api/videos/:id/play` | Return signed full + blur stream URLs, resume position, window info |
 | GET | `/stream/:id/full?t=` | Range stream of the full file (byte-limited without entitlement) |
 | GET | `/stream/:id/blur?t=` | Range stream of the blurred proxy (no audio) |
@@ -217,6 +233,9 @@ t = HMAC-signed { u: tg_id, v: video_id, k: 'full' | 'blur', lim: bytes | null, 
 - At `preview_sec`: pause full, seek blur to `currentTime`, hide full, show blur, open the payment sheet
 - Payment confirmed: seek full to the blur's `currentTime`, hide blur, resume
 - Audio exists only in the full file, so the preview-to-blur switch is silent by design
+- No user seek bar (D15): users cannot skip forward/back; only internal seeks (resume position, preview-boundary layer sync) move the playhead. No native controls
+- No per-user watermark overlay (D15 — removed)
+- Fullscreen toggle (top-right over the stage): element requestFullscreen, iOS `webkitEnterFullscreen` fallback, theatre-mode fallback where the API is unavailable (Telegram WebViews vary — verify on device)
 
 ### 5.5 `preview_bytes`
 
@@ -374,6 +393,7 @@ Motion must stay readable while detail must not.
 - [x] Mini app reads `b` from its URL and sends `botId` to `/api/auth` (multi-bot)
 - [x] Design tokens, button system, SVG icon set (see `CLAUDE.md`)
 - [x] Catalog screen
+- [x] Profiles home: grid-first entry (D15 — tap profile → its videos → player; balance chip → top-up)
 - [x] Player with dual video switch
 - [x] Payment sheet (balance-aware buy) and Top Up page (KBZ/Wave info from API, amount + txn id)
 - [x] Loading / waiting-for-admin state (top-up poll; auto-buy on confirm when started from player)
@@ -385,7 +405,7 @@ Motion must stay readable while detail must not.
 - [ ] Verify screenshot/recording block inside the mini app WebView (research in `docs/runbook.md` §12 — device verification pending)
 - [x] Exact `preview_bytes` through `ffprobe` (implemented by the local processor since Phase 2; verified in `scripts/process-pending.mjs`)
 - [x] Concurrent stream limit (1 session per user+video; heartbeat 20s / stale 60s; `/play` 409 `stream_in_use`; mini app in-use screen + retry)
-- [x] Optional per-user watermark (mini app player DOM overlay showing viewer user id)
+- [x] Optional per-user watermark (mini app player DOM overlay showing viewer user id) — **removed by D15** (owner decision: no drifting watermark over video)
 - [x] Abuse test: tampered tokens, Range probing, txn id replay, double confirm (extended suites; worker 180 tests green)
 - [x] Load test on Range traffic (`scripts/load-range.mjs`; local wrangler-dev baseline run — production run is the owner's command in `docs/runbook.md` §11)
 

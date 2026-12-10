@@ -22,10 +22,21 @@ export interface AdminVideo {
   fullKey: string;
   blurKey: string;
   posterKey: string | null;
+  profileId: string | null;
   isPublished: boolean;
   createdAt: number;
   displayStatus: string;
   job: AdminJob | null;
+}
+
+export interface AdminProfile {
+  id: string;
+  name: string;
+  picKey: string | null;
+  /** Relative path served by the worker (`/profile-pic/:id`), or null. */
+  picUrl: string | null;
+  sortOrder: number;
+  createdAt: number;
 }
 
 export interface AdminMe {
@@ -133,6 +144,8 @@ export function createVideo(input: {
   price: number;
   currency?: string;
   previewSec: number;
+  /** Owning profile id; omitted/null = unassigned (All Videos). */
+  profileId?: string | null;
 }): Promise<{ video: AdminVideo }> {
   return apiJson<{ video: AdminVideo }>("/admin/videos", {
     method: "POST",
@@ -141,8 +154,45 @@ export function createVideo(input: {
       price: input.price,
       currency: input.currency ?? "MMK",
       preview_sec: input.previewSec,
+      ...(input.profileId ? { profile_id: input.profileId } : {}),
     }),
   });
+}
+
+/** Absolute URL for a profile pic (worker serves it publicly), or null. */
+export function profilePicAbsUrl(profile: AdminProfile): string | null {
+  return profile.picUrl ? `${API_BASE}${profile.picUrl}` : null;
+}
+
+export function listProfiles(): Promise<{ profiles: AdminProfile[] }> {
+  return apiJson<{ profiles: AdminProfile[] }>("/admin/profiles");
+}
+
+export function createProfile(name: string): Promise<{ profile: AdminProfile }> {
+  return apiJson<{ profile: AdminProfile }>("/admin/profiles", {
+    method: "POST",
+    body: JSON.stringify({ name }),
+  });
+}
+
+/** Multipart pic upload through the worker (small files only, ~5 MB cap).
+ *  No explicit Content-Type: the browser sets the multipart boundary. */
+export async function uploadProfilePic(
+  profileId: string,
+  file: File,
+): Promise<{ profile: AdminProfile }> {
+  const form = new FormData();
+  form.append("file", file);
+  const headers: Record<string, string> = { Accept: "application/json" };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${API_BASE}/admin/profiles/${encodeURIComponent(profileId)}/pic`, {
+    method: "PUT",
+    headers,
+    body: form,
+  });
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as { profile: AdminProfile };
 }
 
 export interface InitUploadResult {

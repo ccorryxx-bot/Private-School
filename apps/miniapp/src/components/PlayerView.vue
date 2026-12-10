@@ -22,7 +22,7 @@ import { hapticSuccess } from "../telegram";
  * blur-to-clear unlock transition plays. The paywall itself is server-side
  * (byte-limited tokens) — this layering is presentation only.
  */
-const props = defineProps<{ video: CatalogVideo; userId?: number }>();
+const props = defineProps<{ video: CatalogVideo }>();
 const emit = defineEmits<{
   back: [];
   "need-payment": [];
@@ -42,6 +42,8 @@ const currentTime = ref(0);
 const durationShown = ref(props.video.durationSec);
 const playing = ref(false);
 const needsTap = ref(false);
+const stageEl = ref<HTMLDivElement | null>(null);
+const fsMode = ref<"none" | "full" | "theatre">("none");
 
 let tokenTimer: number | null = null;
 let progressTimer: number | null = null;
@@ -79,12 +81,6 @@ function handOverStreamInUse(): void {
   blurEl.value?.pause();
   emit("stream-in-use");
 }
-
-const progressPct = computed(() => {
-  const d = durationSec.value;
-  if (!d) return 0;
-  return Math.min(100, Math.max(0, (currentTime.value / d) * 100));
-});
 
 const remainingPreview = computed(() =>
   Math.max(0, Math.ceil(previewSec.value - currentTime.value)),
@@ -360,33 +356,57 @@ async function togglePlay(): Promise<void> {
   }
 }
 
-function seekTo(target: number): void {
-  const t = Math.min(Math.max(0, target), durationSec.value || target);
-  currentTime.value = t;
-  if (!entitled.value && previewSec.value > 0 && t >= previewSec.value) {
-    const b = blurEl.value;
-    if (b) void seekWhenReady(b, t);
-    if (mode.value !== "blur") {
-      fullEl.value?.pause();
-      mode.value = "blur";
-      if (b) void b.play().catch(() => undefined);
-      emit("need-payment");
+type FsDocument = Document & {
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => void;
+};
+
+function syncFs(): void {
+  const d = document as FsDocument;
+  const active = d.fullscreenElement ?? d.webkitFullscreenElement ?? null;
+  if (active) {
+    fsMode.value = "full";
+  } else if (fsMode.value === "full") {
+    fsMode.value = "none";
+  }
+}
+
+/**
+ * Fullscreen: container requestFullscreen first; where the API is missing
+ * or rejects (iOS Safari, some Telegram WebViews) fall back to an in-page
+ * theatre fill. Deliberately no webkitEnterFullscreen on the video: the
+ * native player brings back scrubbing and bypasses the two-layer setup.
+ */
+async function toggleFullscreen(): Promise<void> {
+  if (fsMode.value === "theatre") {
+    fsMode.value = "none";
+    return;
+  }
+  if (fsMode.value === "full") {
+    try {
+      const d = document as FsDocument;
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (d.webkitExitFullscreen) {
+        d.webkitExitFullscreen();
+      } else {
+        fsMode.value = "none";
+      }
+    } catch {
+      fsMode.value = "none";
     }
     return;
   }
-  const el = activeEl();
-  if (el) void seekWhenReady(el, t);
-  // keep the hidden layer roughly in sync for a seamless switch
-  const hidden = mode.value === "blur" ? fullEl.value : blurEl.value;
-  if (hidden) void seekWhenReady(hidden, t);
-}
-
-function onSeekClick(event: MouseEvent): void {
-  const target = event.currentTarget as HTMLElement;
-  const rect = target.getBoundingClientRect();
-  if (rect.width <= 0 || !durationSec.value) return;
-  const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
-  seekTo(ratio * durationSec.value);
+  const stage = stageEl.value;
+  if (stage && typeof stage.requestFullscreen === "function") {
+    try {
+      await stage.requestFullscreen();
+      return; // fullscreenchange sets fsMode
+    } catch {
+      // fall through to theatre fill
+    }
+  }
+  fsMode.value = "theatre";
 }
 
 function onFullTimeUpdate(): void {
@@ -464,6 +484,8 @@ function onFullError(): void {
 
 onMounted(() => {
   void loadInitial();
+  document.addEventListener("fullscreenchange", syncFs);
+  document.addEventListener("webkitfullscreenchange", syncFs);
   progressTimer = window.setInterval(() => saveNow(), 10_000);
   heartbeatTimer = window.setInterval(() => {
     void beatSession();
@@ -481,6 +503,8 @@ onBeforeUnmount(() => {
     window.clearInterval(heartbeatTimer);
     heartbeatTimer = null;
   }
+  document.removeEventListener("fullscreenchange", syncFs);
+  document.removeEventListener("webkitfullscreenchange", syncFs);
   saveNow(true);
   releaseStreamSession(props.video.id, sessionId);
   fullEl.value?.pause();
@@ -489,7 +513,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="screen player-screen">
+  <div class="screen player-screen" :class="{ theatre: fsMode === 'theatre' }">
     <header class="player-top">
       <button type="button" class="surface player-back" @click="emit('back')">
         <Icon name="back" :size="20" />
@@ -503,7 +527,7 @@ onBeforeUnmount(() => {
       </span>
     </header>
 
-    <div class="player-stage" :class="{ unlocking }">
+    <div ref="stageEl" class="player-stage" :class="{ unlocking }">
       <video
         ref="blurEl"
         class="player-video"
@@ -530,12 +554,6 @@ onBeforeUnmount(() => {
         @click="togglePlay"
       />
 
-      <!-- Per-user watermark (Phase 6): viewer id rides over both layers so a
-           screen recording names its source. DOM overlay only, no re-encode. -->
-      <div v-if="userId" class="player-watermark" aria-hidden="true">
-        <span>ID {{ userId }}</span>
-      </div>
-
       <div v-if="mode === 'loading'" class="player-overlay">
         <div class="progress-pill player-loading-pill">
           <div class="progress-pill-fill" />
@@ -561,22 +579,19 @@ onBeforeUnmount(() => {
           <Icon name="play" :size="34" />
         </span>
       </button>
+
+      <button
+        v-if="mode !== 'loading' && mode !== 'error'"
+        type="button"
+        class="surface player-fs-btn"
+        :aria-label="fsMode === 'none' ? 'Fullscreen' : 'Exit fullscreen'"
+        @click="toggleFullscreen"
+      >
+        <Icon :name="fsMode === 'none' ? 'expand' : 'compress'" :size="22" />
+      </button>
     </div>
 
     <div class="player-bottom">
-      <div
-        class="player-progress"
-        role="slider"
-        aria-label="Seek"
-        :aria-valuenow="Math.round(progressPct)"
-        aria-valuemin="0"
-        aria-valuemax="100"
-        @click="onSeekClick"
-      >
-        <div class="player-progress-track">
-          <div class="player-progress-fill" :style="{ transform: `scaleX(${progressPct / 100})` }" />
-        </div>
-      </div>
       <div class="player-controls-row">
         <button
           type="button"
@@ -631,6 +646,32 @@ onBeforeUnmount(() => {
   background: #050506;
 }
 
+.player-stage:fullscreen,
+.player-stage:-webkit-full-screen {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  border-radius: 0;
+  background: #000;
+}
+
+.player-screen.theatre {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: #000;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.player-screen.theatre .player-stage {
+  flex: 1;
+  min-height: 0;
+  aspect-ratio: auto;
+  border-radius: 0;
+}
+
 .player-video {
   position: absolute;
   inset: 0;
@@ -649,60 +690,6 @@ onBeforeUnmount(() => {
 
 .player-full {
   z-index: 2;
-}
-
-/* Per-user watermark: drifts between corners so it cannot be cropped away,
-   stays subtle under normal watching. Sits above both video layers. */
-.player-watermark {
-  position: absolute;
-  z-index: 3;
-  left: 4%;
-  top: 8%;
-  pointer-events: none;
-  animation: watermark-drift 36s ease-in-out infinite;
-}
-
-.player-watermark span {
-  display: inline-block;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.45);
-  color: #fff;
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.4;
-  white-space: nowrap;
-}
-
-@keyframes watermark-drift {
-  0% {
-    left: 4%;
-    top: 8%;
-  }
-  25% {
-    left: 62%;
-    top: 8%;
-  }
-  50% {
-    left: 62%;
-    top: 74%;
-  }
-  75% {
-    left: 4%;
-    top: 74%;
-  }
-  100% {
-    left: 4%;
-    top: 8%;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .player-watermark {
-    animation: none;
-    left: 12px;
-    top: 12px;
-  }
 }
 
 /* The unlock moment: full layer blurs in, then clears (<=400ms). */
@@ -758,29 +745,24 @@ onBeforeUnmount(() => {
   color: var(--text);
 }
 
-.player-bottom {
-  margin-top: 14px;
-}
-
-.player-progress {
-  padding: 10px 0;
+.player-fs-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 4;
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-pill);
+  color: var(--text);
   cursor: pointer;
 }
 
-.player-progress-track {
-  height: 6px;
-  border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.16);
-  overflow: hidden;
-}
-
-.player-progress-fill {
-  height: 100%;
-  width: 100%;
-  background: var(--lime);
-  border-radius: var(--radius-pill);
-  transform-origin: left center;
-  transition: transform 200ms linear;
+.player-bottom {
+  margin-top: 14px;
 }
 
 .player-controls-row {

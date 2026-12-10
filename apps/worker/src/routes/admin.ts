@@ -21,6 +21,7 @@ import {
 } from "../lib/s3";
 import { adminSessionSecret } from "../lib/secrets";
 import { getPaymentInfo, parsePaymentInfoInput, updatePaymentInfo } from "../lib/settings";
+import { PROFILE_ID_RE } from "./videos";
 
 /**
  * Phase 2 admin dashboard API (/admin/*).
@@ -35,6 +36,14 @@ const VIDEO_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 const CURRENCY_RE = /^[A-Z]{3,5}$/;
 const DEFAULT_MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
 const ERROR_TEXT_MAX = 2000;
+/** Profile pics are tiny: worker-proxied multipart, hard 5MB cap on the file itself. */
+const MAX_PIC_BYTES = 5 * 1024 * 1024;
+const PIC_EXT_BY_TYPE: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+};
 
 interface VideoRow {
   id: string;
@@ -47,7 +56,16 @@ interface VideoRow {
   full_key: string;
   blur_key: string;
   poster_key: string | null;
+  profile_id: string | null;
   is_published: number;
+  created_at: number;
+}
+
+interface ProfileRow {
+  id: string;
+  name: string;
+  pic_key: string | null;
+  sort_order: number;
   created_at: number;
 }
 
@@ -65,7 +83,8 @@ interface JobRow {
 }
 
 const VIDEO_COLS =
-  "id, title, price, currency, duration_sec, preview_sec, preview_bytes, full_key, blur_key, poster_key, is_published, created_at";
+  "id, title, price, currency, duration_sec, preview_sec, preview_bytes, full_key, blur_key, poster_key, profile_id, is_published, created_at";
+const PROFILE_COLS = "id, name, pic_key, sort_order, created_at";
 const JOB_COLS =
   "id, video_id, raw_key, status, error_text, created_by, created_at, updated_at, started_at, finished_at";
 
@@ -97,6 +116,7 @@ function toVideoDto(video: VideoRow, job: JobRow | null): Record<string, unknown
     fullKey: video.full_key,
     blurKey: video.blur_key,
     posterKey: video.poster_key,
+    profileId: video.profile_id ?? null,
     isPublished: video.is_published === 1,
     createdAt: video.created_at,
     displayStatus,
@@ -106,6 +126,21 @@ function toVideoDto(video: VideoRow, job: JobRow | null): Record<string, unknown
 
 async function getVideo(env: Env, id: string): Promise<VideoRow | null> {
   return env.DB.prepare(`SELECT ${VIDEO_COLS} FROM videos WHERE id = ?1`).bind(id).first<VideoRow>();
+}
+
+function toProfileDto(profile: ProfileRow): Record<string, unknown> {
+  return {
+    id: profile.id,
+    name: profile.name,
+    picKey: profile.pic_key,
+    picUrl: profile.pic_key ? `/profile-pic/${profile.id}` : null,
+    sortOrder: profile.sort_order,
+    createdAt: profile.created_at,
+  };
+}
+
+async function getProfile(env: Env, id: string): Promise<ProfileRow | null> {
+  return env.DB.prepare(`SELECT ${PROFILE_COLS} FROM profiles WHERE id = ?1`).bind(id).first<ProfileRow>();
 }
 
 async function getJob(env: Env, id: string): Promise<JobRow | null> {
@@ -141,14 +176,14 @@ function stringValue(body: Record<string, unknown>, ...names: string[]): string 
   return null;
 }
 
-function slugBase(title: string): string {
+function slugBase(title: string, fallback = "video"): string {
   const slug = title
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+/, "")
     .slice(0, 40)
     .replace(/-+$/, "");
-  return slug || "video";
+  return slug || fallback;
 }
 
 function randomSuffix(): string {
@@ -211,7 +246,7 @@ async function handleListVideos(req: Request, env: Env, now: number): Promise<Re
   };
   const { results } = await env.DB.prepare(
     `SELECT v.id, v.title, v.price, v.currency, v.duration_sec, v.preview_sec,
-            v.preview_bytes, v.full_key, v.blur_key, v.poster_key, v.is_published, v.created_at,
+            v.preview_bytes, v.full_key, v.blur_key, v.poster_key, v.profile_id, v.is_published, v.created_at,
             j.id AS job_id, j.video_id AS job_video_id, j.raw_key AS job_raw_key,
             j.status AS job_status, j.error_text AS job_error_text,
             j.created_by AS job_created_by, j.created_at AS job_created_at,
@@ -245,7 +280,7 @@ async function handleListVideos(req: Request, env: Env, now: number): Promise<Re
   return json({ videos });
 }
 
-/** POST /admin/videos {title, price, currency?, preview_sec, id?} — creates the draft row. */
+/** POST /admin/videos {title, price, currency?, preview_sec, profileId?, id?} — creates the draft row. */
 async function handleCreateVideo(req: Request, env: Env, now: number): Promise<Response> {
   const admin = await requireAdmin(req, env, now);
   const body = await readJson(req);
@@ -266,6 +301,15 @@ async function handleCreateVideo(req: Request, env: Env, now: number): Promise<R
   if (!CURRENCY_RE.test(currency)) throw new HttpError(400, "bad_currency");
 
   const requestedId = stringValue(body, "id")?.trim();
+  // Optional profile link (D15). Absent/null = unassigned, shown under
+  // "All Videos" in the mini app. Provided ids must exist.
+  const profileIdRaw = stringValue(body, "profileId", "profile_id")?.trim() || null;
+  let profileId: string | null = null;
+  if (profileIdRaw !== null) {
+    if (!PROFILE_ID_RE.test(profileIdRaw)) throw new HttpError(400, "bad_profile_id");
+    if (!(await getProfile(env, profileIdRaw))) throw new HttpError(400, "bad_profile_id");
+    profileId = profileIdRaw;
+  }
   let id: string;
   if (requestedId) {
     if (!VIDEO_ID_RE.test(requestedId)) throw new HttpError(400, "bad_id");
@@ -284,11 +328,11 @@ async function handleCreateVideo(req: Request, env: Env, now: number): Promise<R
   // fills the real values. Publish is gated on a ready job, so placeholders never ship.
   const video = await env.DB.prepare(
     `INSERT INTO videos (id, title, price, currency, duration_sec, preview_sec,
-                         preview_bytes, full_key, blur_key, poster_key, is_published, created_at)
-     VALUES (?1, ?2, ?3, ?4, 1, ?5, 0, '', '', NULL, 0, ?6)
+                         preview_bytes, full_key, blur_key, poster_key, profile_id, is_published, created_at)
+     VALUES (?1, ?2, ?3, ?4, 1, ?5, 0, '', '', NULL, ?6, 0, ?7)
      RETURNING ${VIDEO_COLS}`,
   )
-    .bind(id, title, price, currency, previewSec, now)
+    .bind(id, title, price, currency, previewSec, profileId, now)
     .first<VideoRow>();
   if (!video) throw new HttpError(500, "video_create_failed");
 
@@ -726,6 +770,106 @@ async function handlePutPaymentSettings(req: Request, env: Env, now: number): Pr
   return json({ paymentInfo: await getPaymentInfo(env.DB) });
 }
 
+/** GET /admin/profiles — every profile, in mini app grid order. */
+async function handleListProfiles(req: Request, env: Env, now: number): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const { results } = await env.DB.prepare(
+    `SELECT ${PROFILE_COLS} FROM profiles ORDER BY sort_order ASC, created_at ASC, id ASC`,
+  ).all<ProfileRow>();
+  return json({ profiles: results.map(toProfileDto) });
+}
+
+/** POST /admin/profiles {name, sortOrder?} — creates a profile (pic uploaded separately). */
+async function handleCreateProfile(req: Request, env: Env, now: number): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const body = await readJson(req);
+
+  const name = stringValue(body, "name")?.trim() ?? "";
+  if (name.length < 1 || name.length > 100) throw new HttpError(400, "bad_name");
+
+  let sortOrder = 0;
+  const sortRaw = intValue(body, "sortOrder", "sort_order");
+  if (sortRaw !== null) {
+    if (sortRaw < 0) throw new HttpError(400, "bad_sort_order");
+    sortOrder = sortRaw;
+  }
+
+  let id = `${slugBase(name, "profile")}-${randomSuffix()}`;
+  for (let attempt = 0; attempt < 5 && (await getProfile(env, id)); attempt++) {
+    id = `${slugBase(name, "profile")}-${randomSuffix()}`;
+  }
+  if (await getProfile(env, id)) throw new HttpError(409, "profile_exists");
+
+  const profile = await env.DB.prepare(
+    `INSERT INTO profiles (id, name, pic_key, sort_order, created_at)
+     VALUES (?1, ?2, NULL, ?3, ?4)
+     RETURNING ${PROFILE_COLS}`,
+  )
+    .bind(id, name, sortOrder, now)
+    .first<ProfileRow>();
+  if (!profile) throw new HttpError(500, "profile_create_failed");
+  return json({ profile: toProfileDto(profile) }, 201);
+}
+
+/**
+ * PUT /admin/profiles/:id/pic — multipart `file`, image types only, ≤5MB.
+ * Worker-proxied (a pic is far under the request-size ceiling, and this
+ * avoids depending on S3 presign config for a thumbnail). The R2 key carries
+ * a fresh random suffix per upload, so the public pic URL changes on replace
+ * and stale caches miss naturally; the old object is deleted best-effort.
+ */
+async function handleUploadProfilePic(
+  req: Request,
+  env: Env,
+  now: number,
+  rawId: string,
+): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const id = paramId(rawId);
+  if (!PROFILE_ID_RE.test(id)) throw new HttpError(404, "not_found");
+  if (!env.MEDIA) throw new HttpError(500, "storage_not_configured");
+
+  const profile = await getProfile(env, id);
+  if (!profile) throw new HttpError(404, "not_found");
+
+  // Bound memory before parsing: file cap plus multipart overhead allowance.
+  const declared = Number(req.headers.get("Content-Length") ?? "0");
+  if (declared > MAX_PIC_BYTES + 1024 * 1024) throw new HttpError(413, "payload_too_large");
+
+  let form: FormData;
+  try {
+    form = await req.formData();
+  } catch {
+    throw new HttpError(400, "bad_file");
+  }
+  const file = form.get("file");
+  if (!(file instanceof File)) throw new HttpError(400, "bad_file");
+
+  const ext = PIC_EXT_BY_TYPE[file.type.toLowerCase()];
+  if (!ext) throw new HttpError(400, "bad_file_type");
+  if (file.size > MAX_PIC_BYTES) throw new HttpError(413, "payload_too_large");
+  if (file.size === 0) throw new HttpError(400, "bad_file");
+
+  const bytes = await file.arrayBuffer();
+  if (bytes.byteLength === 0) throw new HttpError(400, "bad_file");
+  if (bytes.byteLength > MAX_PIC_BYTES) throw new HttpError(413, "payload_too_large");
+
+  const key = `profiles/${id}-${randomSuffix()}.${ext}`;
+  await env.MEDIA.put(key, bytes);
+
+  await env.DB.prepare("UPDATE profiles SET pic_key = ?1 WHERE id = ?2").bind(key, id).run();
+  if (profile.pic_key && profile.pic_key !== key) {
+    try {
+      await env.MEDIA.delete(profile.pic_key);
+    } catch {
+      // Best effort: an orphaned old pic is harmless, the DB points at the new key.
+    }
+  }
+
+  const updated = await getProfile(env, id);
+  return json({ profile: updated ? toProfileDto(updated) : null });
+}
+
 /** Routes every /admin/* request. Unknown shapes fall through to 404. */
 export async function handleAdmin(
   req: Request,
@@ -759,6 +903,16 @@ export async function handleAdmin(
     method === "PATCH"
   ) {
     return handlePublish(req, env, now, seg[2] ?? "");
+  }
+  if (seg[0] === "admin" && seg.length === 2 && seg[1] === "profiles") {
+    if (method === "GET") return handleListProfiles(req, env, now);
+    if (method === "POST") return handleCreateProfile(req, env, now);
+  }
+  if (
+    seg[0] === "admin" && seg.length === 4 && seg[1] === "profiles" && seg[3] === "pic" &&
+    method === "PUT"
+  ) {
+    return handleUploadProfilePic(req, env, now, seg[2] ?? "");
   }
   if (seg[0] === "admin" && seg.length === 3 && seg[1] === "settings" && seg[2] === "payment") {
     if (method === "GET") return handleGetPaymentSettings(req, env, now);

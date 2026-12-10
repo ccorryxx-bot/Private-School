@@ -4,7 +4,7 @@ import { handleAgeConfirm, handleAuth, handleMe, handleRefresh } from "./routes/
 import { handleAdmin } from "./routes/admin";
 import { handlePay, handleState, STATE_ROUTE_RE } from "./routes/payments";
 import { handleCreateTopup, handleTopupState, handleWallet, TOPUP_STATE_ROUTE_RE } from "./routes/wallet";
-import { handleCatalog, handlePoster, handleProgress, POSTER_ROUTE_RE } from "./routes/videos";
+import { handleCatalog, handlePoster, handleProfilePic, handleProgress, POSTER_ROUTE_RE, PROFILE_PIC_ROUTE_RE } from "./routes/videos";
 import {
   handlePlay,
   handleStream,
@@ -95,6 +95,8 @@ export async function handle(
       res = await handleTopupState(req, env, now);
     } else if (req.method === "GET" && POSTER_ROUTE_RE.test(pathname)) {
       res = await handlePoster(req, env, POSTER_ROUTE_RE.exec(pathname)?.[1] ?? "");
+    } else if (req.method === "GET" && PROFILE_PIC_ROUTE_RE.test(pathname)) {
+      res = await handleProfilePic(req, env, PROFILE_PIC_ROUTE_RE.exec(pathname)?.[1] ?? "");
     } else {
       const handler = routes[`${req.method} ${pathname}`];
       if (!handler) throw new HttpError(404, "not_found");
