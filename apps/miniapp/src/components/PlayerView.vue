@@ -17,18 +17,40 @@ import { hapticSuccess } from "../telegram";
 /**
  * Roadmap 5.4 player: blurred proxy underneath, full video on top.
  * Locked viewers get clear playback until previewSec, then the full layer
- * pauses/hides and the (silent) blurred layer continues under the payment
- * sheet. On confirm the full layer seeks to the blurred position and the
+ * pauses/hides and the (silent) blurred layer continues under the gold
+ * ticket wall (paywall state itself lives in App.vue; this component only
+ * renders it and emits buy/dismiss intents). On confirm the full layer
+ * seeks to the blurred position and the
  * blur-to-clear unlock transition plays. The paywall itself is server-side
  * (byte-limited tokens) — this layering is presentation only.
  */
-const props = defineProps<{ video: CatalogVideo }>();
+const props = defineProps<{
+  video: CatalogVideo;
+  /** Profile display name for the gold ticket wall (App resolves the
+   * synthetic "__all__" group name for unassigned videos). */
+  profileName: string;
+  /** Profile pic path (relative worker URL) or null -> letter avatar. */
+  profilePicUrl: string | null;
+  balanceMmk: number;
+  canAfford: boolean;
+  payLoading: boolean;
+  payError: string | null;
+  /** Selected entitlement is pending admin review -> wall shows the
+   * waiting branch instead of the buy ticket. */
+  isPending: boolean;
+  /** App-owned paywall visibility (sheetOpen in App.vue). */
+  showWall: boolean;
+}>();
 const emit = defineEmits<{
   back: [];
   "need-payment": [];
   expired: [];
   unlocked: [];
   "stream-in-use": [];
+  /** Gold ticket button: App runs the existing buy-or-top-up flow. */
+  buy: [];
+  "check-status": [];
+  dismiss: [];
 }>();
 
 const fullEl = ref<HTMLVideoElement | null>(null);
@@ -42,7 +64,7 @@ const currentTime = ref(0);
 const durationShown = ref(props.video.durationSec);
 const playing = ref(false);
 const needsTap = ref(false);
-const stageEl = ref<HTMLDivElement | null>(null);
+const rootEl = ref<HTMLDivElement | null>(null);
 const fsMode = ref<"none" | "full" | "theatre">("none");
 
 let tokenTimer: number | null = null;
@@ -90,6 +112,18 @@ function fmt(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
+
+/** Fake-but-stable watcher count for the gold ticket wall: same video id
+ * always hashes to the same number in 12..48. Display copy only. */
+function fakeWatchingCount(videoId: string): number {
+  let h = 0;
+  for (let i = 0; i < videoId.length; i++) {
+    h = (h * 31 + videoId.charCodeAt(i)) >>> 0;
+  }
+  return 12 + (h % 37);
+}
+const watchingCount = fakeWatchingCount(props.video.id);
+const profileInitial = computed(() => [...props.profileName][0] ?? "?");
 
 function activeEl(): HTMLVideoElement | null {
   return mode.value === "blur" ? blurEl.value : fullEl.value;
@@ -372,10 +406,12 @@ function syncFs(): void {
 }
 
 /**
- * Fullscreen: container requestFullscreen first; where the API is missing
- * or rejects (iOS Safari, some Telegram WebViews) fall back to an in-page
- * theatre fill. Deliberately no webkitEnterFullscreen on the video: the
- * native player brings back scrubbing and bypasses the two-layer setup.
+ * Fullscreen: player root requestFullscreen first (the root contains the
+ * below-video bar, so the bar and this toggle stay visible in fullscreen);
+ * where the API is missing or rejects (iOS Safari, some Telegram WebViews)
+ * fall back to an in-page theatre fill. Deliberately no
+ * webkitEnterFullscreen on the video: the native player brings back
+ * scrubbing and bypasses the two-layer setup.
  */
 async function toggleFullscreen(): Promise<void> {
   if (fsMode.value === "theatre") {
@@ -397,10 +433,10 @@ async function toggleFullscreen(): Promise<void> {
     }
     return;
   }
-  const stage = stageEl.value;
-  if (stage && typeof stage.requestFullscreen === "function") {
+  const root = rootEl.value;
+  if (root && typeof root.requestFullscreen === "function") {
     try {
-      await stage.requestFullscreen();
+      await root.requestFullscreen();
       return; // fullscreenchange sets fsMode
     } catch {
       // fall through to theatre fill
@@ -513,21 +549,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="screen player-screen" :class="{ theatre: fsMode === 'theatre' }">
-    <header class="player-top">
-      <button type="button" class="surface player-back" @click="emit('back')">
-        <Icon name="back" :size="20" />
-        <span>နောက်သို့</span>
-      </button>
-      <span v-if="!entitled && mode === 'full'" class="chip chip-amber">
-        အခမဲ့ {{ remainingPreview }} စက္ကန့်
-      </span>
-      <span v-else-if="mode === 'blur'" class="chip">
-        <Icon name="muted" :size="14" /> အသံမရှိ
-      </span>
-    </header>
-
-    <div ref="stageEl" class="player-stage" :class="{ unlocking }">
+  <div ref="rootEl" class="screen player-screen" :class="{ theatre: fsMode === 'theatre' }">
+    <div class="player-stage" :class="{ unlocking }">
       <video
         ref="blurEl"
         class="player-video"
@@ -580,19 +603,14 @@ onBeforeUnmount(() => {
         </span>
       </button>
 
-      <button
-        v-if="mode !== 'loading' && mode !== 'error'"
-        type="button"
-        class="surface player-fs-btn"
-        :aria-label="fsMode === 'none' ? 'Fullscreen' : 'Exit fullscreen'"
-        @click="toggleFullscreen"
-      >
-        <Icon :name="fsMode === 'none' ? 'expand' : 'compress'" :size="22" />
-      </button>
     </div>
 
-    <div class="player-bottom">
+    <div class="player-bar">
       <div class="player-controls-row">
+        <button type="button" class="surface player-back" @click="emit('back')">
+          <Icon name="back" :size="20" />
+          <span>နောက်</span>
+        </button>
         <button
           type="button"
           class="surface player-ctl"
@@ -602,10 +620,87 @@ onBeforeUnmount(() => {
           <Icon :name="playing ? 'pause' : 'play'" :size="24" />
         </button>
         <span class="player-time">{{ fmt(currentTime) }} / {{ fmt(durationShown || durationSec) }}</span>
+        <span class="player-spacer" />
+        <button
+          v-if="mode !== 'loading' && mode !== 'error'"
+          type="button"
+          class="surface player-ctl"
+          :aria-label="fsMode === 'none' ? 'Fullscreen' : 'Exit fullscreen'"
+          @click="toggleFullscreen"
+        >
+          <Icon :name="fsMode === 'none' ? 'expand' : 'compress'" :size="22" />
+        </button>
+      </div>
+      <div v-if="!entitled || mode === 'blur'" class="player-chips-row">
         <span v-if="!entitled" class="chip">
           <Icon name="lock" :size="14" />
           {{ video.price.toLocaleString("en-US") }} {{ video.currency }}
         </span>
+        <span v-if="!entitled && mode === 'full'" class="chip chip-amber">
+          အခမဲ့ {{ remainingPreview }} စက္ကန့်
+        </span>
+        <span v-else-if="mode === 'blur'" class="chip">
+          <Icon name="muted" :size="14" /> အသံမရှိ
+        </span>
+      </div>
+    </div>
+
+    <!-- Gold ticket blur wall (B1): full overlay over the blurred layer;
+         buy state and handlers stay in App.vue (props/emits only here). -->
+    <div v-if="showWall" class="wall-backdrop" @click.self="emit('dismiss')">
+      <div class="wall-col">
+        <template v-if="isPending">
+          <div class="state-icon-pill wall-icon"><Icon name="lock" :size="36" /></div>
+          <h2 class="state-title">ငွေပေးချေမှု စစ်ဆေးနေသည်</h2>
+          <p class="state-text">admin အတည်ပြုပြီးရင် အလိုအလျောက် ဆက်ကြည့်နိုင်မည်</p>
+          <div class="stack">
+            <AppButton variant="primary" block @click="emit('check-status')">အခြေအနေ ကြည့်ရန်</AppButton>
+            <AppButton variant="ghost" block @click="emit('dismiss')">နောက်မှ ကြည့်မည်</AppButton>
+          </div>
+        </template>
+        <template v-else>
+          <p class="wall-invite">
+            <span class="wall-profile-name">{{ profileName }}</span>
+            တင်ထားတဲ့ video ကို ဆက်ကြည့်မလား?
+          </p>
+          <div class="wall-card-wrap">
+            <div class="wall-avatar">
+              <img
+                v-if="profilePicUrl"
+                :src="absUrl(profilePicUrl)"
+                :alt="profileName"
+                class="wall-avatar-img"
+              />
+              <span v-else class="wall-avatar-letter" aria-hidden="true">{{ profileInitial }}</span>
+            </div>
+            <span class="wall-locked-badge">
+              <Icon name="lock" :size="12" /> LOCKED
+            </span>
+            <div class="wall-card">
+              <p class="wall-title">“{{ video.title }}”</p>
+              <p class="wall-sub">အခမဲ့ {{ previewSec }} စက္ကန့် ကြည့်ပြီးပြီ — ဆက်ကြည့်ရန် ဖွင့်ပါ</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="wall-get-btn"
+            :disabled="payLoading"
+            @click="emit('buy')"
+          >
+            <span v-if="payLoading" class="wall-spinner" aria-hidden="true" />
+            <Icon v-else name="ticket" :size="20" />
+            <span>Get {{ video.price.toLocaleString("en-US") }} {{ video.currency }}</span>
+          </button>
+          <p v-if="payError" class="wall-error">{{ payError }}</p>
+          <p class="wall-balance">
+            လက်ကျန် · {{ balanceMmk.toLocaleString("en-US") }} MMK
+          </p>
+          <p class="wall-watching">
+            <Icon name="eye" :size="18" />
+            <span>{{ watchingCount }} people already watching</span>
+          </p>
+          <AppButton variant="ghost" block @click="emit('dismiss')">နောက်မှ ကြည့်မည်</AppButton>
+        </template>
       </div>
     </div>
   </div>
@@ -613,46 +708,54 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .player-screen {
-  padding-top: 12px;
-}
-
-.player-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 12px;
+  padding: 0 0 calc(16px + env(safe-area-inset-bottom, 0px));
 }
 
 .player-back {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-height: 48px;
-  padding: 0 18px 0 12px;
+  padding: 0 16px 0 10px;
   border: none;
   color: var(--text);
+  font-family: inherit;
   font-size: 15px;
   font-weight: 700;
   cursor: pointer;
+  transition: transform 150ms var(--ease-out);
+}
+
+.player-back:active {
+  transform: scale(0.94);
 }
 
 .player-stage {
   position: relative;
   width: 100%;
   aspect-ratio: 16 / 9;
-  border-radius: var(--radius-card);
   overflow: hidden;
   background: #050506;
 }
 
-.player-stage:fullscreen,
-.player-stage:-webkit-full-screen {
+/* Fullscreen target is the player root, so the below-video bar (with the
+   fullscreen toggle) stays visible in desktop/Android fullscreen. */
+.player-screen:fullscreen,
+.player-screen:-webkit-full-screen {
   width: 100%;
   height: 100%;
-  aspect-ratio: auto;
-  border-radius: 0;
+  padding: 0;
   background: #000;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.player-screen:fullscreen .player-stage,
+.player-screen:-webkit-full-screen .player-stage {
+  flex: 1;
+  min-height: 0;
+  aspect-ratio: auto;
 }
 
 .player-screen.theatre {
@@ -745,31 +848,25 @@ onBeforeUnmount(() => {
   color: var(--text);
 }
 
-.player-fs-btn {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  z-index: 4;
-  width: 48px;
-  height: 48px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: var(--radius-pill);
-  color: var(--text);
-  cursor: pointer;
-}
-
-.player-bottom {
-  margin-top: 14px;
+.player-bar {
+  padding: 12px 16px 0;
 }
 
 .player-controls-row {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-top: 4px;
+}
+
+.player-spacer {
+  flex: 1;
+}
+
+.player-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
 }
 
 .player-ctl {
@@ -793,5 +890,198 @@ onBeforeUnmount(() => {
   font-size: 15px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+/* ---------- gold ticket blur wall ---------- */
+.wall-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: rgba(0, 0, 0, 0.62);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+}
+
+.wall-col {
+  width: 100%;
+  max-width: 400px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+}
+
+.wall-icon {
+  margin: 0;
+}
+
+.wall-col .state-text {
+  margin-bottom: 0;
+}
+
+.wall-invite {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.wall-profile-name {
+  color: var(--amber);
+}
+
+.wall-card-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.wall-avatar {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  border: 2px solid var(--amber);
+  background: linear-gradient(135deg, var(--amber), #ff8a00);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.wall-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.wall-avatar-letter {
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1;
+  color: #201400;
+}
+
+.wall-locked-badge {
+  position: relative;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: -14px;
+  padding: 3px 12px;
+  border-radius: var(--radius-pill);
+  border: 2px solid var(--amber);
+  background: var(--surface-deep);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.wall-card {
+  width: 100%;
+  margin-top: -16px;
+  padding: 32px 20px 20px;
+  border: 2px solid rgba(255, 194, 26, 0.6);
+  border-radius: var(--radius-card);
+  background: rgba(13, 14, 17, 0.85);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.wall-title {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--text);
+  overflow-wrap: break-word;
+}
+
+.wall-sub {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.wall-get-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 56px;
+  padding: 12px 24px;
+  border-radius: var(--radius-pill);
+  border: 2px solid var(--amber);
+  background: var(--amber);
+  color: #201400;
+  font-family: inherit;
+  font-size: 17px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 0 28px rgba(255, 194, 26, 0.45);
+  transition:
+    transform 150ms var(--ease-out),
+    opacity 150ms var(--ease-out);
+}
+
+.wall-get-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.wall-get-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.wall-spinner {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid rgba(32, 20, 0, 0.3);
+  border-top-color: #201400;
+  animation: btn-spin 0.7s linear infinite;
+}
+
+.wall-error {
+  margin: 0;
+  color: var(--danger);
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.wall-balance {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.wall-watching {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.wall-watching svg {
+  color: var(--amber);
 }
 </style>

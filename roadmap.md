@@ -5,7 +5,7 @@ Each video has its own free preview length and its own price. After the free
 seconds the video keeps playing blurred; payment removes the blur and playback
 continues from the same position.
 
-Status: Phases 1-5 built and deployed. Mini app live at private-school-app.ccorryxx.workers.dev; in-Telegram E2E is owner-verify. Last updated: 2026-12-10.
+Status: Phases 1-5 built and deployed. Mini app live at private-school-app.ccorryxx.workers.dev; in-Telegram E2E is owner-verify. Last updated: 2026-12-11.
 
 ---
 
@@ -30,6 +30,7 @@ Status: Phases 1-5 built and deployed. Mini app live at private-school-app.ccorr
 | D15 | Profile-first mini app entry (owner decision, 2026-12-10) | Mini app opens on a profiles grid (Option 1 mockup); tap profile → its videos → player. Videos group under `profiles` (`videos.profile_id`, migration `0008`); unassigned published videos appear in a synthetic "All Videos" group — never hidden. Player has **no user seek bar** (users cannot skip; internal resume/blur-sync seeks only) and **no user-id watermark** (removed, supersedes the Phase 6 watermark item). Fullscreen toggle on the player with iOS/theatre fallbacks. Admin upload flow is profile-first: pic/profile → video → free-preview seconds (slider + presets + number). Profile pics served public like posters (`/profile-pic/:id`); pic upload capped 5MB server-side |
 | D16 | Video processing runs on GitHub Actions; local processor is fallback (owner decision, 2026-12-10) | `.github/workflows/process-videos.yml` (Ubuntu runner, `workflow_dispatch` + 2h schedule cron safety net) is the primary processor because the owner PC router DNS flakily fails `r2.cloudflarestorage.com` lookups. Local `scripts/process-pending.mjs` stays as fallback, unchanged. Repo Secrets only (`PROCESSOR_TOKEN`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` — names only in docs) |
 | D17 | Admin upload limit raised 2 GiB → 10 GiB via `MAX_UPLOAD_BYTES` var (owner decision, 2026-12-10) | `wrangler.toml` `[vars]` sets `MAX_UPLOAD_BYTES = "10737418240"`; the 2 GiB code fallback stays when the var is unset/invalid. R2 multipart (10 MiB parts, 10000 parts max ≈ 100 GiB) is not the constraint — 10 GiB = 1024 parts. Processor peak disk halved: `source.mp4` is deleted right after the faststart remux and `probe.json` right after parsing (blur/poster encode from `full`, never `source`), easing the GitHub Actions runner's ~14 GB free disk |
+| D18 | Player bar + gold blur wall (owner decision, 2026-12-11) | Video takes the whole top, full-bleed; every control sits below it in one bar — Row 1: back pill, play/pause, time, fullscreen; Row 2: price pill + free-seconds pill (same show/hide rules as before). No seek bar (D15 unchanged). At preview end the blurred layer gets a full-overlay gold ticket: profile pic + name, LOCKED badge, title card with real `preview_sec`, glowing "Get {price} MMK" button that runs the existing balance-buy/top-up flow (pending state keeps its waiting branch), and a deterministic fake watcher count (12–48, hashed from the video id). Fullscreen targets the player root so the bar stays visible in fullscreen |
 
 ---
 

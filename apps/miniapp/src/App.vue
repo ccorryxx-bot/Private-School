@@ -102,6 +102,22 @@ const canAffordSelected = computed(
   () => selected.value !== null && balanceMmk.value >= selected.value.price,
 );
 
+/** Gold blur wall (B1) identity: the profile the user came from. The
+ * synthetic "__all__" group carries its own fallback name and a null pic,
+ * so unassigned videos render the group name + letter avatar. */
+const wallProfileName = computed(
+  () =>
+    selectedProfile.value?.name ??
+    profiles.value.find((p) => p.id === selected.value?.profileId)?.name ??
+    "ဗီဒီယိုအားလုံး",
+);
+const wallProfilePicUrl = computed(
+  () =>
+    selectedProfile.value?.picUrl ??
+    profiles.value.find((p) => p.id === selected.value?.profileId)?.picUrl ??
+    null,
+);
+
 function fmtPrice(v: CatalogVideo): string {
   return `${v.price.toLocaleString("en-US")} ${v.currency}`;
 }
@@ -276,6 +292,13 @@ function openBuySheet(): void {
   payError.value = null;
   sheetOpen.value = true;
   screen.value = "player";
+}
+
+/** Gold ticket button: buy when the balance covers it, else the existing
+ * top-up path (pre-filled with the shortfall, as the old sheet did). */
+function onWallBuy(): void {
+  if (canAffordSelected.value) void onSubmitBuy();
+  else openTopup("player");
 }
 
 function goWaiting(): void {
@@ -630,57 +653,33 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     </AppButton>
   </div>
 
-  <!-- player (+ payment/waiting overlays above it) -->
+  <!-- player (+ waiting overlay above it; the gold blur wall now renders
+       inside PlayerView, fed by these props, so payment state stays here) -->
   <template v-else-if="selected && inPlayerScreens">
     <PlayerView
       ref="playerRef"
       :key="`${selected.id}:${playerKey}`"
       :video="selected"
+      :profile-name="wallProfileName"
+      :profile-pic-url="wallProfilePicUrl"
+      :balance-mmk="balanceMmk"
+      :can-afford="canAffordSelected"
+      :pay-loading="payLoading"
+      :pay-error="payError"
+      :is-pending="selected.state === 'pending'"
+      :show-wall="sheetOpen && screen === 'player'"
       @back="onPlayerBack"
       @need-payment="onNeedPayment"
       @expired="onPlayerExpired"
       @unlocked="onPlayerUnlocked"
       @stream-in-use="onPlayerStreamInUse"
+      @buy="onWallBuy"
+      @check-status="goWaiting"
+      @dismiss="sheetOpen = false"
     />
 
-    <!-- payment sheet -->
-    <div v-if="sheetOpen && screen === 'player'" class="sheet-backdrop" @click.self="sheetOpen = false">
-      <div class="sheet">
-        <div class="state-icon-pill sheet-icon"><Icon name="lock" :size="36" /></div>
-        <template v-if="selected.state === 'pending'">
-          <h2 class="state-title">ငွေပေးချေမှု စစ်ဆေးနေသည်</h2>
-          <p class="state-text">admin အတည်ပြုပြီးရင် အလိုအလျောက် ဆက်ကြည့်နိုင်မည်</p>
-          <div class="stack">
-            <AppButton variant="primary" block @click="goWaiting">အခြေအနေ ကြည့်ရန်</AppButton>
-            <AppButton variant="ghost" block @click="sheetOpen = false">နောက်မှ ကြည့်မည်</AppButton>
-          </div>
-        </template>
-        <template v-else>
-          <h2 class="state-title">ဆက်ကြည့်ရန် ဝယ်ပါ</h2>
-          <p class="sheet-price">{{ fmtPrice(selected) }}</p>
-          <p class="sheet-balance">လက်ကျန် · {{ fmtMmk(balanceMmk) }}</p>
-          <div class="stack">
-            <p v-if="payError" class="error-text">{{ payError }}</p>
-            <AppButton
-              v-if="canAffordSelected"
-              variant="primary"
-              block
-              :loading="payLoading"
-              @click="onSubmitBuy"
-            >
-              ဝယ်မည် · {{ fmtPrice(selected) }}
-            </AppButton>
-            <AppButton v-else variant="primary" block @click="openTopup('player')">
-              Top Up လုပ်မည်
-            </AppButton>
-            <AppButton variant="ghost" block @click="sheetOpen = false">နောက်မှ ကြည့်မည်</AppButton>
-          </div>
-        </template>
-      </div>
-    </div>
-
     <!-- waiting for admin -->
-    <div v-else-if="screen === 'waiting'" class="overlay-page">
+    <div v-if="screen === 'waiting'" class="overlay-page">
       <div class="screen">
         <div class="center-col">
           <div class="state-icon-pill"><Icon name="clock" :size="40" /></div>
@@ -850,36 +849,6 @@ bot ကနေပြန်ဖွင့်ပါ</p>
   align-items: center;
   gap: 10px;
   padding: 0 16px 20px;
-}
-
-/* payment sheet floats over the player */
-.sheet-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 30;
-  background: rgba(0, 0, 0, 0.45);
-  display: flex;
-  align-items: flex-end;
-}
-
-.sheet {
-  width: 100%;
-  background: var(--surface-deep);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border-radius: 28px 28px 0 0;
-  padding: 22px 18px calc(18px + env(safe-area-inset-bottom, 0px));
-}
-
-.sheet-icon {
-  margin-bottom: 14px;
-}
-
-.sheet-price {
-  text-align: center;
-  font-size: 24px;
-  font-weight: 700;
-  margin: 0 0 18px;
 }
 
 .sheet-balance {
