@@ -1,0 +1,69 @@
+name: Process pending video
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 */2 * * *"
+
+concurrency:
+  group: process-videos
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  process:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install ffmpeg, ffprobe and rclone
+        shell: bash
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          if ! command -v rclone >/dev/null 2>&1; then
+            curl -fsSL https://rclone.org/install.sh -o "$RUNNER_TEMP/rclone-install.sh"
+            sudo bash "$RUNNER_TEMP/rclone-install.sh"
+          fi
+          if ! command -v rclone >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y rclone
+          fi
+          ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
+          rclone version | head -n 1
+
+      - name: Write rclone config
+        shell: bash
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          cat > "$RUNNER_TEMP/rclone.conf" <<EOF
+          [cf]
+          type = s3
+          provider = Cloudflare
+          access_key_id = ${R2_ACCESS_KEY_ID}
+          secret_access_key = ${R2_SECRET_ACCESS_KEY}
+          endpoint = https://ac7c5ee1bbfb2b5f18d214c4e3834325.r2.cloudflarestorage.com
+          region = auto
+          force_path_style = true
+          EOF
+          chmod 600 "$RUNNER_TEMP/rclone.conf"
+
+      - name: Process pending video
+        env:
+          API_BASE: https://private-school-api.ccorryxx.workers.dev
+          PROCESSOR_TOKEN: ${{ secrets.PROCESSOR_TOKEN }}
+          RCLONE_REMOTE: cf:private-school-media
+          RCLONE_CONFIG: ${{ runner.temp }}/rclone.conf
+        run: node scripts/process-pending.mjs --once

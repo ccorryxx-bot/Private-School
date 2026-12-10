@@ -160,10 +160,22 @@ npx wrangler d1 execute private-school --remote --command "<SQL>"
 3. Full file ကို upload လုပ်ပါ — multipart upload သည် browser မှ R2 သို့ တိုက်ရိုက်
    ဖြစ်သည်; internet ပြတ်လျှင် resume လုပ်သည်။ Upload ပြီးလျှင် job သည်
    `needs_processing` ဖြစ်လာမည်။
-4. **Local processor ကို မောင်းပါ** (ffmpeg သည် Worker တွင် မရပါ — owner PC တွင်):
+4. **Processor ကို မောင်းပါ — primary: GitHub Actions** (ffmpeg သည် Worker တွင် မရပါ;
+   owner PC router DNS က `r2.cloudflarestorage.com` lookup မှာ flaky ဖြစ်သောကြောင့်
+   GitHub Actions Ubuntu runner က primary ဖြစ်သည်):
+
+   - Repo **Actions** tab → **Process pending video** → **Run workflow**။
+     Logs ကိုလည်း အဲ့ဒီမှာပဲ ကြည့်ပါ။
+   - ဒါမှမဟုတ် ၂ နာရီတစ်ကြိမ် auto-run ဖြစ်သည် (`17 */2 * * *` cron — safety net)။
+   - Secrets များကို repo **Secrets** တွင်သာ ထားသည် — အမည်များမှာ
+     `PROCESSOR_TOKEN`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`
+     (တန်ဖိုးများကို git/chat/log တွင် မထည့်ပါ)။
+   - Free-tier minutes သတိ: private repo တွင် ~2000 minutes/month —
+     processing ကြာလျှင် minutes ကုန်နိုင်သည်။
+   - **Fallback (local)**: GitHub Actions မရလျှင် owner PC တွင် local processor
+     ကို မောင်းပါ (env ၃ ခု: `API_BASE`, `PROCESSOR_TOKEN`, `RCLONE_REMOTE`):
 
    ```
-   # env ၃ ခု သတ်မှတ်ပါ: API_BASE, PROCESSOR_TOKEN, RCLONE_REMOTE
    node scripts/process-pending.mjs --once
    ```
 
