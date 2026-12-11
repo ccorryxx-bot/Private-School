@@ -68,7 +68,7 @@ function onKeydown(event: KeyboardEvent, p: ProfileGroup): void {
   line-height: 0;
   flex: 0 1 auto;
   min-width: 0;
-  width: clamp(132px, 52vw, 206px);
+  width: clamp(120px, 44vw, 172px);
   max-width: 100%;
 }
 
