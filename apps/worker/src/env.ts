@@ -34,4 +34,8 @@ export interface Env {
   ADMIN_DEV_MODE?: string;
   /** Deployment environment name. The exact value "production" hard-disables the dev bypass. */
   ENVIRONMENT?: string;
+  /** Comma-separated Telegram user ids allowed tester-only player seek (D19),
+   *  surfaced as `canSeek` on /api/me. Absent/empty = nobody. Seek only:
+   *  never grants entitlement or a stream byte-limit bypass. */
+  SEEK_TESTER_USER_IDS?: string;
 }

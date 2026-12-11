@@ -25,6 +25,9 @@ bucket_name = "private-school-media"
 ADMIN_DEV_MODE = "false"
 ALLOWED_ORIGIN = "https://private-school-admin.ccorryxx.workers.dev,https://private-school-app.ccorryxx.workers.dev"
 ENVIRONMENT = "production"
+# Tester-only player seek (D19): Telegram ids allowed to scrub past the free
+# preview to inspect the blur wall. Server flag only; grants no entitlement.
+SEEK_TESTER_USER_IDS = "7699538187,5887478855"
 # No initData/session age expiry by owner decision (2026-12-10): the signature
 # is the gate at /api/auth. Do not re-add an age var — see roadmap D14.
 # "true" enables GET /tg/setup (webhook + command menus). Set to "false" after setup.

@@ -190,6 +190,14 @@ interface AuthResult {
   token: string;
   expiresAt: number;
   user: PublicUser;
+  /** Tester-only seek flag from the server (D19); absent on older workers. */
+  canSeek?: boolean;
+}
+
+/** GET /api/me response. `canSeek` is server-verified tester seek (D19). */
+export interface Me {
+  user: PublicUser;
+  canSeek?: boolean;
 }
 
 /** POST /api/auth with the stored initData (+ botId for extra bots). */
@@ -244,6 +252,11 @@ async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
     }
   }
   return rawJson<T>(path, init);
+}
+
+/** GET /api/me — server-verified profile + tester seek flag (D19). */
+export function fetchMe(): Promise<Me> {
+  return apiJson("/api/me");
 }
 
 export function confirmAge(): Promise<{ ageConfirmed: boolean }> {

@@ -89,6 +89,40 @@ describe("auth flow (real SQL)", () => {
     expect((await handle(get("/api/me", "nope"), makeEnv(db), NOW)).status).toBe(401);
   });
 
+  it("reports canSeek=true on /api/me only for SEEK_TESTER_USER_IDS ids (D19)", async () => {
+    const env = makeEnv(db, { SEEK_TESTER_USER_IDS: "7699538187,5887478855" });
+    for (const id of [7699538187, 5887478855]) {
+      const token = await login(id);
+      const me = await handle(get("/api/me", token), env, NOW + 1);
+      expect(me.status).toBe(200);
+      const body = (await me.json()) as { user: { id: number }; canSeek: boolean };
+      expect(body.user.id).toBe(id);
+      expect(body.canSeek).toBe(true);
+    }
+    // /api/auth carries the same additive flag so boot needs no extra roundtrip.
+    const initData = buildInitData(userFields(7699538187, NOW - 5));
+    const auth = await handle(post("/api/auth", { initData }), env, NOW);
+    expect(auth.status).toBe(200);
+    expect(((await auth.json()) as { canSeek: boolean }).canSeek).toBe(true);
+  });
+
+  it("reports canSeek=false on /api/me for a user not in SEEK_TESTER_USER_IDS", async () => {
+    const token = await login(42);
+    const env = makeEnv(db, { SEEK_TESTER_USER_IDS: "7699538187, 5887478855" });
+    const me = await handle(get("/api/me", token), env, NOW + 1);
+    expect(me.status).toBe(200);
+    const body = (await me.json()) as { user: { id: number }; canSeek: boolean };
+    expect(body.user.id).toBe(42);
+    expect(body.canSeek).toBe(false);
+  });
+
+  it("reports canSeek=false on /api/me when SEEK_TESTER_USER_IDS is unset", async () => {
+    const token = await login(7699538187);
+    const me = await handle(get("/api/me", token), makeEnv(db), NOW + 1);
+    expect(me.status).toBe(200);
+    expect(((await me.json()) as { canSeek: boolean }).canSeek).toBe(false);
+  });
+
   it("confirms age once and keeps the first timestamp", async () => {
     const token = await login(42);
     expect((await handle(post("/api/age-confirm", { confirmed: true }, token), makeEnv(db), NOW + 10)).status).toBe(200);

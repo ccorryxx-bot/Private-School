@@ -7,7 +7,25 @@ import { sessionSecret } from "../lib/secrets";
 import { issueSession } from "../lib/session";
 import { TELEGRAM_PUBLIC_KEY_PROD, verifyInitData, verifyInitDataSignature } from "../lib/telegram";
 
-/** POST /api/auth  { initData } -> { token, expiresAt, user } */
+/**
+ * Tester-only player seek (D19): true when the verified Telegram id is in
+ * `SEEK_TESTER_USER_IDS`. Env-driven (the miniapp must never hardcode ids);
+ * absent/empty/invalid entries mean nobody. This is a UI flag only — it
+ * grants no entitlement and no stream byte-limit bypass.
+ */
+export function canUserSeek(env: Env, tgId: number): boolean {
+  const raw = env.SEEK_TESTER_USER_IDS;
+  if (!raw) return false;
+  const ids = new Set(
+    raw
+      .split(",")
+      .map((part) => Number(part.trim()))
+      .filter((n) => Number.isSafeInteger(n) && n > 0),
+  );
+  return ids.has(tgId);
+}
+
+/** POST /api/auth  { initData } -> { token, expiresAt, user, canSeek } */
 export async function handleAuth(req: Request, env: Env, now: number): Promise<Response> {
   const body = await readJson(req);
   const initData = typeof body.initData === "string" ? body.initData : "";
@@ -58,7 +76,13 @@ export async function handleAuth(req: Request, env: Env, now: number): Promise<R
     const sig = await verifyInitDataSignature(initData, mainId, now, pubKey);
     diag = { signature: sig.ok ? "ok" : sig.reason };
   }
-  return json({ token, expiresAt: claims.exp, user: toPublicUser(row), ...(diag ? { diag } : {}) });
+  return json({
+    token,
+    expiresAt: claims.exp,
+    user: toPublicUser(row),
+    canSeek: canUserSeek(env, row.tg_id),
+    ...(diag ? { diag } : {}),
+  });
 }
 
 /** POST /api/session/refresh -> { token, expiresAt } (keeps the original login time) */
@@ -73,10 +97,10 @@ export async function handleRefresh(req: Request, env: Env, now: number): Promis
   return json({ token, expiresAt: next.exp });
 }
 
-/** GET /api/me -> { user } */
+/** GET /api/me -> { user, canSeek } (canSeek is additive; D19 tester seek) */
 export async function handleMe(req: Request, env: Env, now: number): Promise<Response> {
   const { user } = await requireUser(req, env, now);
-  return json({ user: toPublicUser(user) });
+  return json({ user: toPublicUser(user), canSeek: canUserSeek(env, user.tg_id) });
 }
 
 /** POST /api/age-confirm  { confirmed: true } -> { ageConfirmed: true } */

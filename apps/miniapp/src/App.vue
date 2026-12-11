@@ -10,6 +10,7 @@ import {
   confirmAge,
   createTopup,
   fetchCatalog,
+  fetchMe,
   fetchState,
   fetchTopupState,
   fetchWallet,
@@ -57,6 +58,8 @@ type Screen =
 
 const screen = ref<Screen>("boot");
 const user = ref<PublicUser | null>(null);
+/** Tester-only seek (D19): server-verified via /api/me, never initDataUnsafe. */
+const canSeek = ref(false);
 const videos = ref<CatalogVideo[]>([]);
 const profiles = ref<ProfileGroup[]>([]);
 const selectedProfile = ref<ProfileGroup | null>(null);
@@ -182,7 +185,15 @@ async function boot(): Promise<void> {
   try {
     const auth = await authenticate();
     user.value = auth.user;
+    canSeek.value = auth.canSeek ?? false;
     balanceMmk.value = auth.user.balanceMmk;
+    try {
+      // /api/me is the authoritative tester-seek flag (D19); the auth value
+      // above is only the fallback if this refresh fails transiently.
+      canSeek.value = (await fetchMe()).canSeek ?? canSeek.value;
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "auth_expired") throw err;
+    }
     if (!auth.user.ageConfirmed) {
       screen.value = "age";
       return;
@@ -668,6 +679,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       :pay-error="payError"
       :is-pending="selected.state === 'pending'"
       :show-wall="sheetOpen && screen === 'player'"
+      :can-seek="canSeek"
       @back="onPlayerBack"
       @need-payment="onNeedPayment"
       @expired="onPlayerExpired"

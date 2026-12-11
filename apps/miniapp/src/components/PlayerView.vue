@@ -40,6 +40,9 @@ const props = defineProps<{
   isPending: boolean;
   /** App-owned paywall visibility (sheetOpen in App.vue). */
   showWall: boolean;
+  /** Tester-only seek (D19): server-verified via /api/me. False/absent means
+   * the seek bar does not render at all (D15/D18 behaviour unchanged). */
+  canSeek?: boolean;
 }>();
 const emit = defineEmits<{
   back: [];
@@ -103,6 +106,12 @@ function handOverStreamInUse(): void {
   blurEl.value?.pause();
   emit("stream-in-use");
 }
+
+const progressPct = computed(() => {
+  const d = durationSec.value;
+  if (!d) return 0;
+  return Math.min(100, Math.max(0, (currentTime.value / d) * 100));
+});
 
 const remainingPreview = computed(() =>
   Math.max(0, Math.ceil(previewSec.value - currentTime.value)),
@@ -390,6 +399,91 @@ async function togglePlay(): Promise<void> {
   }
 }
 
+/**
+ * Tester-only seek (D19). Within the free preview it seeks the full layer;
+ * past the preview while unentitled it lands on the blurred layer under the
+ * gold wall (never seeks the byte-limited full stream into a 416 — the
+ * server clamps lim to the preview bytes). Seeking back inside the preview
+ * restores full-layer playback. Entitled testers seek anywhere on full.
+ * Grants nothing: server byte limits are unchanged for every user.
+ */
+function seekTo(target: number): void {
+  if (!props.canSeek) return;
+  const t = Math.min(
+    Math.max(0, target),
+    durationSec.value > 0 ? durationSec.value : Math.max(0, target),
+  );
+  const wasPlaying = isPlayingNow();
+  currentTime.value = t;
+  if (!entitled.value && previewSec.value > 0 && t >= previewSec.value) {
+    const b = blurEl.value;
+    fullEl.value?.pause();
+    if (mode.value !== "blur") {
+      mode.value = "blur";
+      emit("need-payment");
+    }
+    if (b) {
+      b.muted = true;
+      void seekWhenReady(b, t).then(() => {
+        if (wasPlaying) void b.play().catch(() => undefined);
+      });
+    }
+    return;
+  }
+  if (mode.value === "blur") {
+    const f = fullEl.value;
+    blurEl.value?.pause();
+    mode.value = "full";
+    if (props.showWall) emit("dismiss");
+    if (f) {
+      void seekWhenReady(f, t).then(() => {
+        if (wasPlaying) {
+          void f.play().catch(() => {
+            needsTap.value = true;
+          });
+        }
+      });
+    }
+    return;
+  }
+  const el = activeEl();
+  if (el) void seekWhenReady(el, t);
+  // Keep the hidden blurred layer roughly in sync for a seamless switch.
+  if (blurEl.value) void seekWhenReady(blurEl.value, t);
+}
+
+let seekDragging = false;
+
+function seekRatio(event: PointerEvent): number | null {
+  const target = event.currentTarget as HTMLElement | null;
+  if (!target) return null;
+  const rect = target.getBoundingClientRect();
+  if (rect.width <= 0 || !durationSec.value) return null;
+  return Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+}
+
+function onSeekPointerDown(event: PointerEvent): void {
+  if (!props.canSeek) return;
+  seekDragging = true;
+  try {
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  } catch {
+    // Capture is best-effort; a plain tap still seeks on pointerdown.
+  }
+  const ratio = seekRatio(event);
+  if (ratio !== null) seekTo(ratio * durationSec.value);
+}
+
+function onSeekPointerMove(event: PointerEvent): void {
+  if (!seekDragging || !props.canSeek) return;
+  const ratio = seekRatio(event);
+  if (ratio !== null) seekTo(ratio * durationSec.value);
+}
+
+function onSeekPointerUp(): void {
+  seekDragging = false;
+}
+
 type FsDocument = Document & {
   webkitFullscreenElement?: Element | null;
   webkitExitFullscreen?: () => void;
@@ -606,6 +700,26 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="player-bar">
+      <div
+        v-if="canSeek"
+        class="player-progress"
+        role="slider"
+        aria-label="Seek"
+        :aria-valuenow="Math.round(progressPct)"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        @pointerdown="onSeekPointerDown"
+        @pointermove="onSeekPointerMove"
+        @pointerup="onSeekPointerUp"
+        @pointercancel="onSeekPointerUp"
+      >
+        <div class="player-progress-track">
+          <div
+            class="player-progress-fill"
+            :style="{ transform: `scaleX(${progressPct / 100})` }"
+          />
+        </div>
+      </div>
       <div class="player-controls-row">
         <button type="button" class="surface player-back" @click="emit('back')">
           <Icon name="back" :size="20" />
@@ -850,6 +964,23 @@ onBeforeUnmount(() => {
 
 .player-bar {
   padding: 12px 16px 0;
+}
+.player-progress {
+  padding: 10px 0;
+  cursor: pointer;
+  touch-action: none; /* scrub does not scroll the page on touch */
+}
+.player-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+}
+.player-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--lime);
+  transform-origin: left center;
 }
 
 .player-controls-row {
