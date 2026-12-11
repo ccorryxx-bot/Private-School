@@ -3,9 +3,13 @@
 Admin လုပ်ငန်းအားလုံး **main bot** တွင်သာ လုပ်သည်။ Admin မဟုတ်သော user ကို bot က
 အကြောင်းမပြန်ဘူး (လျှို့ဝှက်ချက် မဟုတ်ပေမယ့် စည်းကမ်းအဖြစ် ထိုအတိုင်းထားသည်)။
 Deploy အဆင့်များ: `apps/worker` တွင် `npm run deploy` (Worker) နှင့်
-`apps/miniapp` တွင် `npm run build` ပြီးနောက်
+mini app (`private-school-app`) သည် **GitHub Actions** (`.github/workflows/deploy-app.yml`)
+ဖြင့် main သို့ `apps/miniapp/**` push ရောက်တိုင်း auto-deploy ဖြစ်သည် (D22) — manual လုပ်စရာမလို။
+Fallback (manual): `apps/miniapp` တွင် `VITE_API_BASE=https://private-school-api.ccorryxx.workers.dev`
+ကို inline သတ်မှတ်ပြီး `npm run build` ပြီးနောက်
 `npx wrangler deploy --name private-school-app --assets dist --compatibility-date 2025-09-01`
-(mini app — config file မရှိသော assets-only worker); `apps/admin` တွင်
+(mini app — config file မရှိသော assets-only worker; `VITE_API_BASE` မပါဘဲ build လုပ်လျှင် prod app
+ပျက်သည် — `.env` ကို commit မလုပ်ပါ); `apps/admin` တွင်
 `npm run build` ပြီးနောက် (`.env` ရှိ `VITE_API_BASE` ကို စစ်ပါ)
 `npx wrangler deploy --name private-school-admin --assets dist --compatibility-date 2025-09-01`
 (admin dashboard — assets-only worker)။ Migration အသစ်ရှိလျှင်
