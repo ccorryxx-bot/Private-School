@@ -5,6 +5,8 @@ import { WINDOW_SEC } from "../src/lib/entitlements";
 import { resolveRange } from "../src/lib/range";
 import { streamSecret } from "../src/lib/secrets";
 import {
+  BLUR_TOKEN_TTL_SEC,
+  ENTITLED_FULL_TOKEN_TTL_SEC,
   issueStreamToken,
   signStreamToken,
   STREAM_TOKEN_TTL_SEC,
@@ -81,6 +83,7 @@ interface PlayBody {
   fullUrl: string;
   blurUrl: string;
   tokenExpiresAt: number;
+  blurTokenExpiresAt: number;
   resumePositionSec: number;
   previewSec: number;
   durationSec: number;
@@ -146,7 +149,25 @@ describe("stream tokens", () => {
       secret,
       NOW + WINDOW_SEC,
     );
-    expect(later.claims.exp).toBe(NOW + STREAM_TOKEN_TTL_SEC);
+    expect(later.claims.exp).toBe(NOW + ENTITLED_FULL_TOKEN_TTL_SEC);
+  });
+
+  it("applies the per-kind TTLs (D20): preview full 180s, entitled full and blur 900s", async () => {
+    const secret = await streamSecret(env);
+    const preview = await issueStreamToken({ u: 42, v: "v1", k: "full", lim: PREVIEW_BYTES }, NOW, secret);
+    expect(preview.claims.exp).toBe(NOW + STREAM_TOKEN_TTL_SEC);
+    const entitled = await issueStreamToken({ u: 42, v: "v1", k: "full", lim: null }, NOW, secret);
+    expect(entitled.claims.exp).toBe(NOW + ENTITLED_FULL_TOKEN_TTL_SEC);
+    const blur = await issueStreamToken({ u: 42, v: "v1", k: "blur", lim: null }, NOW, secret);
+    expect(blur.claims.exp).toBe(NOW + BLUR_TOKEN_TTL_SEC);
+    // The cap still wins over the long TTL for an entitled full token.
+    const capped = await issueStreamToken(
+      { u: 42, v: "v1", k: "full", lim: null },
+      NOW,
+      secret,
+      NOW + 60,
+    );
+    expect(capped.claims.exp).toBe(NOW + 60);
   });
 
   it("rejects tampered payloads, tampered signatures, and foreign secrets", async () => {
@@ -169,8 +190,8 @@ describe("stream tokens", () => {
   it("rejects expired tokens and garbage", async () => {
     const secret = await streamSecret(env);
     const { token } = await issueStreamToken({ u: 42, v: "v1", k: "blur", lim: null }, NOW, secret);
-    expect(await verifyStreamToken(token, secret, NOW + STREAM_TOKEN_TTL_SEC)).toBeNull();
-    expect(await verifyStreamToken(token, secret, NOW + STREAM_TOKEN_TTL_SEC - 1)).not.toBeNull();
+    expect(await verifyStreamToken(token, secret, NOW + BLUR_TOKEN_TTL_SEC)).toBeNull();
+    expect(await verifyStreamToken(token, secret, NOW + BLUR_TOKEN_TTL_SEC - 1)).not.toBeNull();
     for (const junk of ["", "garbage", "v1.a.b", "v2.a.b.c"]) {
       expect(await verifyStreamToken(junk, secret, NOW)).toBeNull();
     }
@@ -236,6 +257,8 @@ describe("POST /api/videos/:id/play", () => {
     expect(blur).toMatchObject({ u: 42, lim: null });
 
     expect(body.tokenExpiresAt).toBe(NOW + STREAM_TOKEN_TTL_SEC);
+    expect(body.blurTokenExpiresAt).toBe(NOW + BLUR_TOKEN_TTL_SEC);
+    expect(blur?.exp).toBe(NOW + BLUR_TOKEN_TTL_SEC);
     expect(body.resumePositionSec).toBe(0);
     expect(body.previewSec).toBe(10);
     expect(body.durationSec).toBe(100);
@@ -289,6 +312,7 @@ describe("POST /api/videos/:id/play", () => {
 
     const first = await playOk(token, "v1", NOW);
     expect(first.window).toEqual({ startedAt: NOW, expiresAt: NOW + WINDOW_SEC });
+    expect(first.tokenExpiresAt).toBe(NOW + ENTITLED_FULL_TOKEN_TTL_SEC);
     const full = await verifyStreamToken(tokenOf(first.fullUrl), await streamSecret(env), NOW, {
       videoId: "v1",
       kind: "full",
@@ -317,6 +341,24 @@ describe("POST /api/videos/:id/play", () => {
     const body = await playOk(token);
     expect(body.tokenExpiresAt).toBe(NOW + 10);
     expect(body.window).toEqual({ startedAt: NOW - WINDOW_SEC + 10, expiresAt: NOW + 10 });
+  });
+
+  it("does not entitlement-cap the blur token (D20): blur outlives the window, full does not", async () => {
+    await seedVideo();
+    const token = await login(42);
+    seedEntitlement(42, "v1", "active", NOW - WINDOW_SEC + 10, NOW + 10);
+    const body = await playOk(token);
+    expect(body.tokenExpiresAt).toBe(NOW + 10);
+    expect(body.blurTokenExpiresAt).toBe(NOW + BLUR_TOKEN_TTL_SEC);
+    const blur = await verifyStreamToken(tokenOf(body.blurUrl), await streamSecret(env), NOW, {
+      videoId: "v1",
+      kind: "blur",
+    });
+    expect(blur?.exp).toBe(NOW + BLUR_TOKEN_TTL_SEC);
+    // The blur stream itself stays playable past the window end (it is the
+    // layer locked users watch); the entitled full token dies at expires_at.
+    expect((await streamGet(body.blurUrl, "bytes=0-", NOW + 11)).status).toBe(206);
+    expect((await streamGet(body.fullUrl, "bytes=0-", NOW + 11)).status).toBe(401);
   });
 
   it("treats an active entitlement past its window as expired and re-locks", async () => {

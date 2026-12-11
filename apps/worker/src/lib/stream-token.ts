@@ -9,8 +9,26 @@ import {
 
 const VERSION = "v1";
 
-/** Stream URL tokens live 3 minutes; the client refreshes through /play before expiry (roadmap 5.2). */
+/**
+ * Per-kind stream token TTLs (D20). Swapping a <video> src to a fresh token
+ * wipes the playback buffer, so refreshing every token at 3 minutes forced a
+ * rebuffer stall every ~2.5 minutes. Unlimited tokens therefore live longer:
+ * an entitled full token and the blur token get 900s. The blur token carries
+ * no entitlement value (the blurred layer is watchable while locked), so a
+ * longer blur TTL leaks nothing beyond what a locked user may already see.
+ * The preview-limited full token — the one guarding the paywall byte limit —
+ * stays at 180s. Every token is still capped at the entitlement expiry when
+ * the caller passes one (roadmap 5.2), so an entitled full token can never
+ * outlive the 24h window.
+ */
 export const STREAM_TOKEN_TTL_SEC = 180;
+export const ENTITLED_FULL_TOKEN_TTL_SEC = 900;
+export const BLUR_TOKEN_TTL_SEC = 900;
+
+function ttlSecFor(kind: StreamKind, lim: number | null): number {
+  if (kind === "blur") return BLUR_TOKEN_TTL_SEC;
+  return lim === null ? ENTITLED_FULL_TOKEN_TTL_SEC : STREAM_TOKEN_TTL_SEC;
+}
 
 export type StreamKind = "full" | "blur";
 
@@ -40,8 +58,9 @@ export async function signStreamToken(claims: StreamClaims, secret: string): Pro
 }
 
 /**
- * Mints a token expiring at now + TTL, capped at the entitlement expiry when
- * one is given, so a token can never outlive the 24h window (roadmap 5.2).
+ * Mints a token expiring at now + the per-kind TTL (see ttlSecFor), capped
+ * at the entitlement expiry when one is given, so a token can never outlive
+ * the 24h window (roadmap 5.2).
  */
 export async function issueStreamToken(
   input: { u: number; v: string; k: StreamKind; lim: number | null; s?: string },
@@ -49,10 +68,9 @@ export async function issueStreamToken(
   secret: string,
   entitlementExpiresAt: number | null = null,
 ): Promise<{ token: string; claims: StreamClaims }> {
+  const ttl = ttlSecFor(input.k, input.lim);
   const exp =
-    entitlementExpiresAt === null
-      ? now + STREAM_TOKEN_TTL_SEC
-      : Math.min(now + STREAM_TOKEN_TTL_SEC, entitlementExpiresAt);
+    entitlementExpiresAt === null ? now + ttl : Math.min(now + ttl, entitlementExpiresAt);
   const claims: StreamClaims = { u: input.u, v: input.v, k: input.k, lim: input.lim, exp };
   if (input.s !== undefined) claims.s = input.s;
   return { token: await signStreamToken(claims, secret), claims };

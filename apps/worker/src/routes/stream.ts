@@ -144,6 +144,10 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
     secret,
     entitled ? windowExpiresAt : null,
   );
+  // Blur is watchable while locked, so its token is never entitlement-capped
+  // (D20): an entitled user's blur token outliving the window leaks nothing
+  // beyond the blurred layer anyone may watch. The entitled full token above
+  // stays capped at the window expiry.
   const blur = await issueStreamToken(
     {
       u: user.tg_id,
@@ -166,6 +170,7 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
     fullUrl: `/stream/${video.id}/full?t=${full.token}`,
     blurUrl: `/stream/${video.id}/blur?t=${blur.token}`,
     tokenExpiresAt: full.claims.exp,
+    blurTokenExpiresAt: blur.claims.exp,
     resumePositionSec: progress?.position_sec ?? 0,
     previewSec: video.preview_sec,
     durationSec: video.duration_sec,

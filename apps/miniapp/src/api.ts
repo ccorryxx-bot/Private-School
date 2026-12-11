@@ -85,6 +85,8 @@ export interface PlayInfo {
   fullUrl: string;
   blurUrl: string;
   tokenExpiresAt: number;
+  /** Blur token expiry (D20 per-kind TTLs); absent on older workers. */
+  blurTokenExpiresAt?: number;
   resumePositionSec: number;
   previewSec: number;
   durationSec: number;

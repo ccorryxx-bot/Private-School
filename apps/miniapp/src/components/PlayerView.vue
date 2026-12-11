@@ -67,6 +67,14 @@ const currentTime = ref(0);
 const durationShown = ref(props.video.durationSec);
 const playing = ref(false);
 const needsTap = ref(false);
+/** Buffering is separate from mode (D20): the video keeps its last frame
+ * under a spinner instead of presenting as playing or going black. */
+const buffering = ref(false);
+const stallSlow = ref(false);
+const stallLong = ref(false);
+/** A stalled player must not show the pause icon as if it were playing. */
+const showPauseIcon = computed(() => playing.value && !buffering.value);
+const posterSrc = props.video.posterUrl ? absUrl(props.video.posterUrl) : null;
 const rootEl = ref<HTMLDivElement | null>(null);
 const fsMode = ref<"none" | "full" | "theatre">("none");
 
@@ -77,6 +85,51 @@ let lastSaved = -1;
 let disposed = false;
 let fullErrorRecoveryUsed = false;
 let sessionLost = false;
+let lastPlayInfo: PlayInfo | null = null;
+/** The blur layer downloads only when needed (D20 lazy hidden layer). */
+let blurLoaded = false;
+let loadStartedAt = 0;
+let stallStartedAtMs: number | null = null;
+let stallStartPos = 0;
+let stallSlowTimer: number | null = null;
+let stallLongTimer: number | null = null;
+
+const TOKEN_REFRESH_MARGIN_SEC = 30;
+const FIRST_FRAME_TIMEOUT_MS = 8000;
+const STALL_SLOW_MS = 5000;
+const STALL_RETRY_MS = 10000;
+const BLUR_PREFETCH_AHEAD_SEC = 20;
+
+/** Lightweight perf events (D20): console only, never tokens/URLs/user ids. */
+type ConnectionLike = { effectiveType?: string; saveData?: boolean };
+
+function perfLog(event: string, extra: Record<string, unknown> = {}): void {
+  try {
+    const conn = (navigator as Navigator & { connection?: ConnectionLike }).connection;
+    console.info("[player-perf]", event, {
+      ...extra,
+      conn: conn?.effectiveType ?? null,
+      saveData: conn?.saveData ?? null,
+    });
+  } catch {
+    // perf logging must never break playback
+  }
+}
+
+function bufferedAheadSec(el: HTMLVideoElement | null): number | null {
+  if (!el) return null;
+  try {
+    const t = el.currentTime;
+    for (let i = 0; i < el.buffered.length; i++) {
+      const start = el.buffered.start(i);
+      const end = el.buffered.end(i);
+      if (t >= start && t <= end) return Math.round((end - t) * 10) / 10;
+    }
+    return 0;
+  } catch {
+    return null;
+  }
+}
 
 /** One playback session per player mount (Phase 6 concurrent limit). In-memory only. */
 function newSessionId(): string {
@@ -97,6 +150,7 @@ function isStreamInUse(err: unknown): boolean {
 function handOverStreamInUse(): void {
   if (sessionLost) return;
   sessionLost = true;
+  resetStall();
   clearTokenTimer();
   if (heartbeatTimer !== null) {
     window.clearInterval(heartbeatTimer);
@@ -174,6 +228,91 @@ function seekWhenReady(el: HTMLVideoElement, t: number): Promise<void> {
   });
 }
 
+/**
+ * Resolves true once the element can actually present a frame
+ * (canplay/playing, or readyState >= HAVE_CURRENT_DATA), false on error or
+ * timeout. The initial loading -> full/blur flip gates on this (D20) so the
+ * stage never goes black at 0:00 before the first frame paints; the timeout
+ * guarantees the skeleton cannot hang forever — the caller falls back to the
+ * existing error/retry screen.
+ */
+function waitForFirstFrame(el: HTMLVideoElement, timeoutMs: number): Promise<boolean> {
+  if (el.readyState >= 2) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer = 0;
+    const cleanup = (): void => {
+      el.removeEventListener("canplay", onFrame);
+      el.removeEventListener("playing", onFrame);
+      el.removeEventListener("error", onFrameError);
+      window.clearTimeout(timer);
+    };
+    const done = (ok: boolean): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(ok);
+    };
+    const onFrame = (): void => done(true);
+    const onFrameError = (): void => done(false);
+    timer = window.setTimeout(() => done(el.readyState >= 2), timeoutMs);
+    el.addEventListener("canplay", onFrame);
+    el.addEventListener("playing", onFrame);
+    el.addEventListener("error", onFrameError);
+  });
+}
+
+function resetStall(): void {
+  buffering.value = false;
+  stallSlow.value = false;
+  stallLong.value = false;
+  stallStartedAtMs = null;
+  if (stallSlowTimer !== null) {
+    window.clearTimeout(stallSlowTimer);
+    stallSlowTimer = null;
+  }
+  if (stallLongTimer !== null) {
+    window.clearTimeout(stallLongTimer);
+    stallLongTimer = null;
+  }
+}
+
+function beginStall(el: HTMLVideoElement | null, kind: "full" | "blur"): void {
+  if (disposed || sessionLost || !el || mode.value !== kind || buffering.value) return;
+  buffering.value = true;
+  stallSlow.value = false;
+  stallLong.value = false;
+  stallStartedAtMs = performance.now();
+  stallStartPos = Number.isFinite(el.currentTime) ? el.currentTime : 0;
+  perfLog("stall-start", {
+    kind,
+    atSec: Math.round(el.currentTime),
+    ahead: bufferedAheadSec(el),
+  });
+  stallSlowTimer = window.setTimeout(() => {
+    stallSlow.value = true;
+  }, STALL_SLOW_MS);
+  stallLongTimer = window.setTimeout(() => {
+    stallLong.value = true;
+  }, STALL_RETRY_MS);
+}
+
+function endStall(kind: "full" | "blur"): void {
+  if (!buffering.value) return;
+  const ms =
+    stallStartedAtMs !== null ? Math.round(performance.now() - stallStartedAtMs) : 0;
+  const el = kind === "full" ? fullEl.value : blurEl.value;
+  resetStall();
+  perfLog("stall-end", { kind, ms, ahead: bufferedAheadSec(el) });
+}
+
+/** Long-stall recovery: the existing token-refresh route, position preserved. */
+function onStallRetry(): void {
+  if (disposed || sessionLost) return;
+  resetStall();
+  void refreshTokens();
+}
+
 function clearTokenTimer(): void {
   if (tokenTimer !== null) {
     window.clearTimeout(tokenTimer);
@@ -182,14 +321,22 @@ function clearTokenTimer(): void {
 }
 
 /**
- * Stream tokens live 180s (blur always; full while unentitled). The play
- * response only reports the full token's expiry, so the next refresh is
- * capped at fetch+150s — every refresh renews both tokens.
+ * Refresh only near the ACTIVE layer's real token expiry (D20 per-kind
+ * TTLs: entitled full and blur 900s, preview-limited full 180s), with a 30s
+ * safety margin. Swapping src wipes the buffer, so the old fixed 150s
+ * cadence forced a rebuffer every ~2.5 minutes. /play returns both expiries;
+ * the blur expiry falls back to the full expiry on older workers. Mode
+ * transitions re-call this so the timer always targets the layer on screen.
  */
-function scheduleTokenRefresh(info: PlayInfo, fetchedAtSec: number): void {
+function scheduleTokenRefresh(): void {
   clearTokenTimer();
-  const nowSec = Date.now() / 1000;
-  let delaySec = Math.min(info.tokenExpiresAt - 30, fetchedAtSec + 150) - nowSec;
+  const info = lastPlayInfo;
+  if (!info) return;
+  const target =
+    mode.value === "blur"
+      ? (info.blurTokenExpiresAt ?? info.tokenExpiresAt)
+      : info.tokenExpiresAt;
+  let delaySec = target - TOKEN_REFRESH_MARGIN_SEC - Date.now() / 1000;
   if (!Number.isFinite(delaySec) || delaySec < 5) delaySec = 5;
   tokenTimer = window.setTimeout(() => {
     void refreshTokens();
@@ -198,22 +345,33 @@ function scheduleTokenRefresh(info: PlayInfo, fetchedAtSec: number): void {
 
 /** Fetch fresh play tokens and apply server truth about entitlement. */
 async function loadPlay(): Promise<PlayInfo> {
-  const fetchedAtSec = Date.now() / 1000;
   const info = await fetchPlay(props.video.id, sessionId);
   // window is non-null exactly when the server considers us entitled.
   entitled.value = info.window.expiresAt !== null;
   previewSec.value = info.previewSec;
   durationSec.value = info.durationSec;
   durationShown.value = info.durationSec;
-  scheduleTokenRefresh(info, fetchedAtSec);
+  lastPlayInfo = info;
+  scheduleTokenRefresh();
   return info;
 }
 
-function applySources(info: PlayInfo): void {
+function applyFullSource(info: PlayInfo): void {
   const f = fullEl.value;
-  const b = blurEl.value;
   if (f) f.src = absUrl(info.fullUrl);
-  if (b) b.src = absUrl(info.blurUrl);
+}
+
+/**
+ * Assign the blur src (and let it actually download). Called lazily: near
+ * the preview end, on switch to blur, or for a locked resume onto blur.
+ * Re-calling with fresh info after a token refresh swaps in the new token.
+ */
+function ensureBlurLoaded(info: PlayInfo | null = lastPlayInfo): void {
+  const b = blurEl.value;
+  if (!b || !info) return;
+  b.preload = "auto";
+  b.src = absUrl(info.blurUrl);
+  blurLoaded = true;
 }
 
 async function refreshTokens(): Promise<void> {
@@ -226,7 +384,10 @@ async function refreshTokens(): Promise<void> {
     const f = fullEl.value;
     const b = blurEl.value;
     if (!f || !b) return;
-    applySources(info);
+    applyFullSource(info);
+    // Only swap the blur src if it is already in play; a hidden, never-loaded
+    // blur layer must not start downloading just because tokens refreshed.
+    if (blurLoaded || wasMode === "blur") ensureBlurLoaded(info);
     currentTime.value = t;
     if (wasMode === "blur") {
       await seekWhenReady(b, t);
@@ -234,7 +395,7 @@ async function refreshTokens(): Promise<void> {
       if (wasPlaying) void b.play().catch(() => undefined);
     } else {
       await seekWhenReady(f, t);
-      void seekWhenReady(b, t);
+      if (blurLoaded) void seekWhenReady(b, t);
       if (wasPlaying) {
         try {
           await f.play();
@@ -277,8 +438,10 @@ function switchToBlur(emitPayment: boolean): void {
   const t = f ? f.currentTime : currentTime.value;
   f?.pause();
   mode.value = "blur";
+  scheduleTokenRefresh();
   currentTime.value = t;
   if (b) {
+    ensureBlurLoaded();
     b.muted = true;
     void seekWhenReady(b, t).then(() => {
       void b.play().catch(() => undefined);
@@ -290,39 +453,59 @@ function switchToBlur(emitPayment: boolean): void {
 async function loadInitial(): Promise<void> {
   mode.value = "loading";
   needsTap.value = false;
+  resetStall();
+  loadStartedAt = performance.now();
   fullErrorRecoveryUsed = false;
   try {
     const info = await loadPlay();
     const f = fullEl.value;
     const b = blurEl.value;
     if (!f || !b) throw new Error("player elements missing");
-    applySources(info);
+    applyFullSource(info);
     const resume = info.resumePositionSec;
     currentTime.value = resume;
     lastSaved = resume;
     if (!entitled.value && info.previewSec > 0 && resume >= info.previewSec) {
       // Locked viewer resuming past the preview: start on the blurred layer.
+      ensureBlurLoaded(info);
       await seekWhenReady(b, resume);
       void seekWhenReady(f, resume);
-      mode.value = "blur";
       b.muted = true;
-      try {
-        await b.play();
-      } catch {
+      const frameP = waitForFirstFrame(b, FIRST_FRAME_TIMEOUT_MS);
+      // Autoplay after a catalog tap — verify on device. Not awaited: the
+      // play() promise can stay pending through a slow first frame, and the
+      // first-frame gate below is what bounds the wait.
+      void b.play().catch(() => {
         needsTap.value = true;
+      });
+      if (!(await frameP)) {
+        mode.value = "error";
+        return;
       }
+      perfLog("first-frame", {
+        kind: "blur",
+        ms: Math.round(performance.now() - loadStartedAt),
+      });
+      mode.value = "blur";
+      scheduleTokenRefresh();
       emit("need-payment");
       return;
     }
     await seekWhenReady(f, resume);
-    void seekWhenReady(b, resume);
-    mode.value = "full";
-    try {
-      // Autoplay with sound after a catalog tap — verify on device.
-      await f.play();
-    } catch {
+    const frameP = waitForFirstFrame(f, FIRST_FRAME_TIMEOUT_MS);
+    void f.play().catch(() => {
       needsTap.value = true;
+    });
+    if (!(await frameP)) {
+      mode.value = "error";
+      return;
     }
+    perfLog("first-frame", {
+      kind: "full",
+      ms: Math.round(performance.now() - loadStartedAt),
+    });
+    mode.value = "full";
+    scheduleTokenRefresh();
   } catch (err) {
     if (isStreamInUse(err)) {
       handOverStreamInUse();
@@ -346,11 +529,12 @@ async function unlock(): Promise<void> {
   const b = blurEl.value;
   if (!f || !b) return;
   entitled.value = true; // parent verified via /state; play may race the window row
-  applySources(info);
+  applyFullSource(info);
   await seekWhenReady(f, t);
-  void seekWhenReady(b, t);
+  if (blurLoaded) void seekWhenReady(b, t);
   b.pause();
   mode.value = "full";
+  scheduleTokenRefresh();
   unlocking.value = true;
   currentTime.value = t;
   try {
@@ -420,9 +604,11 @@ function seekTo(target: number): void {
     fullEl.value?.pause();
     if (mode.value !== "blur") {
       mode.value = "blur";
+      scheduleTokenRefresh();
       emit("need-payment");
     }
     if (b) {
+      ensureBlurLoaded();
       b.muted = true;
       void seekWhenReady(b, t).then(() => {
         if (wasPlaying) void b.play().catch(() => undefined);
@@ -434,6 +620,7 @@ function seekTo(target: number): void {
     const f = fullEl.value;
     blurEl.value?.pause();
     mode.value = "full";
+    scheduleTokenRefresh();
     if (props.showWall) emit("dismiss");
     if (f) {
       void seekWhenReady(f, t).then(() => {
@@ -448,8 +635,9 @@ function seekTo(target: number): void {
   }
   const el = activeEl();
   if (el) void seekWhenReady(el, t);
-  // Keep the hidden blurred layer roughly in sync for a seamless switch.
-  if (blurEl.value) void seekWhenReady(blurEl.value, t);
+  // Keep the hidden blurred layer roughly in sync for a seamless switch —
+  // only once it is actually loaded; never start its download for a sync.
+  if (blurLoaded && blurEl.value) void seekWhenReady(blurEl.value, t);
 }
 
 let seekDragging = false;
@@ -544,6 +732,24 @@ function onFullTimeUpdate(): void {
   if (!f) return;
   if (mode.value === "full") currentTime.value = f.currentTime;
   if (Number.isFinite(f.duration) && f.duration > 0) durationShown.value = f.duration;
+  if (
+    buffering.value &&
+    mode.value === "full" &&
+    Math.abs(f.currentTime - stallStartPos) > 0.25
+  ) {
+    endStall("full");
+  }
+  // Lazy blur layer (D20): start its download ~20s before the preview ends
+  // so the switch to blur is seamless; entitled viewers never load it.
+  if (
+    !entitled.value &&
+    previewSec.value > 0 &&
+    !blurLoaded &&
+    f.currentTime < previewSec.value &&
+    previewSec.value - f.currentTime <= BLUR_PREFETCH_AHEAD_SEC
+  ) {
+    ensureBlurLoaded();
+  }
   if (!entitled.value && previewSec.value > 0 && f.currentTime >= previewSec.value) {
     switchToBlur(true);
   }
@@ -554,6 +760,9 @@ function onBlurTimeUpdate(): void {
   if (!b || mode.value !== "blur") return;
   currentTime.value = b.currentTime;
   if (Number.isFinite(b.duration) && b.duration > 0) durationShown.value = b.duration;
+  if (buffering.value && Math.abs(b.currentTime - stallStartPos) > 0.25) {
+    endStall("blur");
+  }
 }
 
 function onPlayEvent(): void {
@@ -561,14 +770,45 @@ function onPlayEvent(): void {
   needsTap.value = false;
 }
 
-function onPauseEvent(): void {
+function onPauseEvent(event: Event): void {
+  // Only the active layer's pause clears its stall / drops the icon state;
+  // the hidden layer pauses on every mode switch and must not interfere.
+  if (event.currentTarget !== activeEl()) return;
   playing.value = false;
+  resetStall();
   saveNow(true);
 }
 
 function onFullEnded(): void {
   playing.value = false;
+  resetStall();
   saveNow(true);
+}
+
+/** Stall-edge handlers (D20): waiting/stalled/seeking begin, playing/canplay end. */
+function onFullWaiting(): void {
+  beginStall(fullEl.value, "full");
+}
+function onBlurWaiting(): void {
+  beginStall(blurEl.value, "blur");
+}
+function onFullPlaying(): void {
+  endStall("full");
+  playing.value = true;
+  needsTap.value = false;
+  perfLog("play", { kind: "full", ahead: bufferedAheadSec(fullEl.value) });
+}
+function onBlurPlaying(): void {
+  endStall("blur");
+  playing.value = true;
+  needsTap.value = false;
+  perfLog("play", { kind: "blur", ahead: bufferedAheadSec(blurEl.value) });
+}
+function onFullCanPlay(): void {
+  if (buffering.value && mode.value === "full") endStall("full");
+}
+function onBlurCanPlay(): void {
+  if (buffering.value && mode.value === "blur") endStall("blur");
 }
 
 /**
@@ -589,7 +829,7 @@ function onFullError(): void {
         emit("expired");
         return;
       }
-      applySources(info);
+      applyFullSource(info);
       const f = fullEl.value;
       if (f) {
         await seekWhenReady(f, t);
@@ -624,6 +864,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   disposed = true;
+  resetStall();
   clearTokenTimer();
   if (progressTimer !== null) {
     window.clearInterval(progressTimer);
@@ -645,27 +886,46 @@ onBeforeUnmount(() => {
 <template>
   <div ref="rootEl" class="screen player-screen" :class="{ theatre: fsMode === 'theatre' }">
     <div class="player-stage" :class="{ unlocking }">
+      <!-- Poster skeleton (D20): catalog poster, blurred with a shimmer
+           sweep, sits behind the videos until the first frame presents —
+           the stage is never a black void at 0:00. -->
+      <div v-if="mode === 'loading'" class="player-poster" aria-hidden="true">
+        <img v-if="posterSrc" class="player-poster-img" :src="posterSrc" alt="" />
+        <div class="player-poster-shimmer" />
+      </div>
       <video
         ref="blurEl"
         class="player-video"
         :class="{ 'is-hidden': mode === 'full' || mode === 'loading' }"
+        :poster="posterSrc ?? undefined"
         muted
         playsinline
-        preload="auto"
+        preload="metadata"
         @timeupdate="onBlurTimeUpdate"
         @play="onPlayEvent"
         @pause="onPauseEvent"
+        @waiting="onBlurWaiting"
+        @stalled="onBlurWaiting"
+        @seeking="onBlurWaiting"
+        @canplay="onBlurCanPlay"
+        @playing="onBlurPlaying"
         @click="togglePlay"
       />
       <video
         ref="fullEl"
         class="player-video player-full"
         :class="{ 'is-hidden': mode === 'blur' || mode === 'loading' }"
+        :poster="posterSrc ?? undefined"
         playsinline
         preload="auto"
         @timeupdate="onFullTimeUpdate"
         @play="onPlayEvent"
         @pause="onPauseEvent"
+        @waiting="onFullWaiting"
+        @stalled="onFullWaiting"
+        @seeking="onFullWaiting"
+        @canplay="onFullCanPlay"
+        @playing="onFullPlaying"
         @ended="onFullEnded"
         @error="onFullError"
         @click="togglePlay"
@@ -696,6 +956,28 @@ onBeforeUnmount(() => {
           <Icon name="play" :size="34" />
         </span>
       </button>
+
+      <!-- Buffering (D20): spinner over the last frame — the video stays
+           visible. Slow copy after ~5s; the existing refresh recovery
+           after ~10s. pointer-events off except the retry button. -->
+      <div
+        v-if="buffering && (mode === 'full' || mode === 'blur')"
+        class="player-buffering"
+        aria-live="polite"
+      >
+        <span class="surface player-buffer-chip">
+          <span class="player-buffer-spinner" aria-hidden="true" />
+          <span v-if="stallSlow" class="player-buffer-label">လိုင်းနှေးနေသည်</span>
+        </span>
+        <button
+          v-if="stallLong"
+          type="button"
+          class="surface player-buffer-retry"
+          @click="onStallRetry"
+        >
+          <Icon name="refresh" :size="16" /> ပြန်ကြိုးစားပါ
+        </button>
+      </div>
 
     </div>
 
@@ -728,10 +1010,10 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="surface player-ctl"
-          :aria-label="playing ? 'Pause' : 'Play'"
+          :aria-label="showPauseIcon ? 'Pause' : 'Play'"
           @click="togglePlay"
         >
-          <Icon :name="playing ? 'pause' : 'play'" :size="24" />
+          <Icon :name="showPauseIcon ? 'pause' : 'play'" :size="24" />
         </button>
         <span class="player-time">{{ fmt(currentTime) }} / {{ fmt(durationShown || durationSec) }}</span>
         <span class="player-spacer" />
@@ -939,6 +1221,97 @@ onBeforeUnmount(() => {
 
 .player-loading-pill {
   width: 220px;
+}
+
+/* Poster skeleton behind the videos until the first frame (D20). */
+.player-poster {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #0a0a0c;
+}
+
+.player-poster-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  filter: blur(6px) brightness(0.75);
+  transform: scale(1.06);
+}
+
+.player-poster-shimmer {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    100deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.1) 50%,
+    transparent 80%
+  );
+  transform: translateX(-100%);
+  animation: poster-shimmer 1.6s ease-in-out infinite;
+}
+
+@keyframes poster-shimmer {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* Buffering spinner over the last frame (D20); clicks pass through
+   except the long-stall retry button. */
+.player-buffering {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  pointer-events: none;
+}
+
+.player-buffer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 20px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.player-buffer-spinner {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-top-color: var(--text);
+  animation: btn-spin 0.7s linear infinite;
+}
+
+.player-buffer-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 10px 22px;
+  border: 2px solid var(--amber);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 150ms var(--ease-out);
+}
+
+.player-buffer-retry:active {
+  transform: scale(0.97);
 }
 
 .player-bigplay {
