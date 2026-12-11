@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BrandLogo from "./BrandLogo.vue";
 import Icon from "./Icon.vue";
 import { absUrl, type ProfileGroup } from "../api";
 
@@ -20,7 +21,7 @@ function onKeydown(event: KeyboardEvent, p: ProfileGroup): void {
 <template>
   <div class="screen">
     <div class="profiles-header">
-      <h1 class="screen-title">ပရိုဖိုင်များ</h1>
+      <h1 class="brand-heading"><BrandLogo /></h1>
       <button type="button" class="chip balance-chip" @click="emit('topup')">
         <Icon name="wallet" :size="16" />
         <span>လက်ကျန် {{ props.balanceMmk.toLocaleString("en-US") }} MMK</span>
@@ -62,8 +63,13 @@ function onKeydown(event: KeyboardEvent, p: ProfileGroup): void {
   margin-bottom: 18px;
 }
 
-.profiles-header .screen-title {
-  margin-bottom: 0;
+.brand-heading {
+  margin: 4px 0 0;
+  line-height: 0;
+  flex: 0 1 auto;
+  min-width: 0;
+  width: clamp(132px, 52vw, 206px);
+  max-width: 100%;
 }
 
 .balance-chip {
