@@ -5,7 +5,7 @@ Each video has its own free preview length and its own price. After the free
 seconds the video keeps playing blurred; payment removes the blur and playback
 continues from the same position.
 
-Status: Phases 1-5 built and deployed. Mini app live at private-school-app.ccorryxx.workers.dev; in-Telegram E2E is owner-verify. Last updated: 2026-12-11.
+Status: Phases 1-5 built and deployed. Mini app live at private-school-app.ccorryxx.workers.dev; in-Telegram E2E is owner-verify. Last updated: 2026-12-13.
 
 ---
 
@@ -36,6 +36,7 @@ Status: Phases 1-5 built and deployed. Mini app live at private-school-app.ccorr
 | D21 | Brand logo replaces profiles heading (owner decision, 2026-12-11) | Variant 2 "Flat Inline" one-line lockup (`PRIVATE` white + orange `SCHOOL` pill, viewBox `0 0 560 110`, `textLength` so width is stable without Arial Black) ships as a pure inline SVG component (`BrandLogo.vue`, no image files, flat colors only — no glow/gradients). It replaces the `ပရိုဖိုင်များ` heading text in the profiles header row entirely (logo stays inside the screen's `h1`, `role="img"` + `aria-label="Private School"`); the balance pill on the right is unchanged. Compact sizing rule: `width: clamp(132px, 52vw, 206px)` with flex shrink (`min-width: 0`) so at ~390px the logo renders ≈200px wide and the row never overflows at narrow widths |
 | D22 | Mini app auto-deploy via GitHub Actions (owner decision, 2026-12-11) | `private-school-api` (apps/worker) already auto-deploys through Cloudflare Workers Builds (Git-connected, root `apps/worker`), but `private-school-app` is an assets-only worker with no wrangler config and no Git build — so D20/D21 merged to main never reached users until a manual deploy. `.github/workflows/deploy-app.yml` now closes that gap: triggers on push to main with `apps/miniapp/**` (or the workflow file itself) plus `workflow_dispatch`, builds with node 20 (`npm ci`, lockfile present) and `VITE_API_BASE=https://private-school-api.ccorryxx.workers.dev` inlined (no committed `.env`; `api.ts` falls back to `""` without it, which would ship a broken same-origin prod bundle), then deploys assets-only via `cloudflare/wrangler-action@v3` (`deploy --name private-school-app --assets dist --compatibility-date 2025-09-01`, `workingDirectory: apps/miniapp`). Requires repo secrets `CLOUDFLARE_API_TOKEN` (Workers Scripts Edit) + `CLOUDFLARE_ACCOUNT_ID`; until both exist the run fails its secrets check by design, and the manual wrangler command in `docs/runbook.md` stays the fallback |
 | D23 | Brand changed PRIVATE SCHOOL → AV-LIVE (owner decision, 2026-12-12) | Variant 2 "Pink Badge": `AV` white bold Georgia serif inside a bright pink rounded badge (`#ff2e7e`, rect 108×68 rx14), `-LIVE` bold white serif outside — pure inline SVG (`viewBox` `0 0 276 100`, `textLength` stable widths, no image files). Compact header sizing: `width: clamp(120px, 44vw, 172px)` for the taller aspect; balance pill unchanged |
+| D24 | Delivery encode: stop serving raw sources (owner decision, 2026-12-13) | The processor used to `-c copy` the upload, so 2 GB+ sources were streamed as-is and low networks could not keep up (bytes/sec needed > bandwidth; no preload/lazy tweak fixes that). Now the processor probes the source and re-encodes to a delivery profile unless it already fits: H.264 high / yuv420p, **short side capped at 720** (portrait stays portrait, never upscaled), **capped CRF 23 with `maxrate 1800k` / `bufsize 3600k`** (≈ 0.8 GB/h worst case), fps capped at 30, AAC stereo 96k, fixed **2 s GOP with no scene-cut keyframes plus a keyframe forced exactly at `preview_sec`** (preview/blur boundary and `preview_bytes` are exact; resume and blur-sync seeks are cheap), `+faststart`. Sources that are already h264/yuv420p/aac, short side ≤ 720, ≤ 30 fps and ≤ 2250 kbps are remuxed untouched (no second-generation loss). Safety: encoded duration must match the source within max(2 s, 1 %) or the job fails; raw original stays in R2 so any video can be re-processed with new settings. Knobs (env, fail-fast validation): `ENCODE_MODE=auto\|always\|never`, `ENCODE_PRESET` (default `medium`; Actions uses `veryfast`), `ENCODE_CRF`, `ENCODE_MAXRATE_KBPS`, `ENCODE_MAX_SHORT_SIDE`. No Worker, schema, API or mini app change: same keys (`full/{id}.mp4`), same `complete` payload. Repo made public the same day, so GitHub Actions minutes are no longer a constraint; a short-lived VPS is an optional fallback only |
 
 ---
 
@@ -328,11 +329,17 @@ legacy:  (none) --pay--> pending --admin confirm--> active ...   (pre-wallet row
 
 ## 8. Content operations
 
-Per video, run locally before upload:
+Per video, `scripts/process-pending.mjs` does this automatically since D24
+(probe, then delivery re-encode unless the source already fits). The manual
+equivalent for one file:
 
 ```
-# 1. faststart remux (no re-encode)
-ffmpeg -i source.mp4 -c copy -movflags +faststart full.mp4
+# 1. delivery encode (D24): short side <= 720, capped CRF, 2 s GOP, keyframe at preview_sec N
+ffmpeg -i source.mp4 -map 0:v:0 -map 0:a:0? \
+  -vf "scale='if(gt(iw,ih),-2,min(720,iw))':'if(gt(iw,ih),min(720,ih),-2)':flags=lanczos" \
+  -c:v libx264 -preset medium -crf 23 -maxrate 1800k -bufsize 3600k \
+  -profile:v high -level 4.1 -pix_fmt yuv420p -g 60 -keyint_min 60 -sc_threshold 0 \
+  -force_key_frames N -c:a aac -b:a 96k -ac 2 -movflags +faststart full.mp4
 
 # 2. blurred proxy (no audio, low-res)
 ffmpeg -i full.mp4 -an -vf "scale=-2:160,boxblur=8:2" \

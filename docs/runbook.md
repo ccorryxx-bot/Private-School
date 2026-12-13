@@ -174,8 +174,9 @@ npx wrangler d1 execute private-school --remote --command "<SQL>"
    - Secrets များကို repo **Secrets** တွင်သာ ထားသည် — အမည်များမှာ
      `PROCESSOR_TOKEN`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`
      (တန်ဖိုးများကို git/chat/log တွင် မထည့်ပါ)။
-   - Free-tier minutes သတိ: private repo တွင် ~2000 minutes/month —
-     processing ကြာလျှင် minutes ကုန်နိုင်သည်။
+   - Repo ကို **public** ပြောင်းပြီးသောကြောင့် (2026-12-13) GitHub-hosted runner
+     minutes သည် အကန့်အသတ်မရှိ free ဖြစ်သည်။ Workflow က runner disk ကို ရှင်းပေးသည်
+     (10 GiB source + output ဆန့်ရန်)၊ job limit 330 မိနစ်။
    - **Fallback (local)**: GitHub Actions မရလျှင် owner PC တွင် local processor
      ကို မောင်းပါ (env ၃ ခု: `API_BASE`, `PROCESSOR_TOKEN`, `RCLONE_REMOTE`):
 
@@ -183,9 +184,12 @@ npx wrangler d1 execute private-school --remote --command "<SQL>"
    node scripts/process-pending.mjs --once
    ```
 
-   Script သည် raw file ကို download လုပ်၍ faststart full + blurred (160p, အသံမပါ)
-   + poster ကို ထုတ်ပြီး ffprobe ဖြင့် duration နှင့် **exact `preview_bytes`**
-   (keyframe boundary တွင် ကွက်တိ) ကို တိုင်းကာ R2 သို့ ပြန် upload လုပ်သည်။
+   Script သည် raw file ကို download လုပ်၍ source ကို probe လုပ်ပြီး **delivery profile
+   သို့ re-encode** လုပ်သည် (D24 — အောက် 6b ကြည့်ပါ၊ source က profile နှင့် ကိုက်ပြီးသား
+   ဆိုလျှင်သာ faststart remux)။ ထို့နောက် blurred (160p, အသံမပါ) + poster ကို ထုတ်ပြီး
+   ffprobe ဖြင့် duration နှင့် **exact `preview_bytes`** (preview_sec တွင် keyframe
+   အတင်းထည့်ထားသဖြင့် ကွက်တိ) ကို တိုင်းကာ R2 သို့ ပြန် upload လုပ်သည်။
+   Encoded duration သည် source နှင့် မကိုက်လျှင် (truncate ဖြစ်လျှင်) job fail ဖြစ်မည်။
    Raw original သည် R2 တွင် ဆက်ရှိနေမည်။
 5. Job အောင်မြင်လျှင် dashboard တွင် duration/preview bytes/poster ကို စစ်ပါ။
    Fail လျှင် error tail ကို ကြည့်ပါ; ပြင်ပြီး job ကို retry လုပ်ပါ။
@@ -194,6 +198,66 @@ npx wrangler d1 execute private-school --remote --command "<SQL>"
 
 စည်းကမ်းချက်: performer အားလုံးသည် အရွယ်ရောက်ပြီး သဘောတူညီမှု proof ရှိမှသာ
 upload လုပ်ပါ။ Proof မရှိသော video ကို upload မလုပ်ပါနှင့် (မဖြစ်မနေ စည်းကမ်း)။
+
+### 6b. Encode profile (D24) နှင့် ရှိပြီးသား video ကို re-process လုပ်ခြင်း
+
+Low network တွင် 2 GB+ source ကို မဆွဲနိုင်သောကြောင့် processor က ယခု re-encode လုပ်သည်:
+
+| အချက် | တန်ဖိုး |
+|-------|---------|
+| Video | H.264 high, yuv420p, short side <= 720 (portrait က portrait ပဲ၊ upscale မလုပ်) |
+| Bitrate | capped CRF 23, `maxrate 1800k` (အများဆုံး ~0.8 GB/နာရီ) |
+| fps | 30 အထက်ဆိုလျှင် 30 သို့ |
+| GOP | 2 စက္ကန့်၊ scene-cut keyframe မရှိ၊ `preview_sec` တွင် keyframe အတင်း |
+| Audio | AAC stereo 96k |
+| ကျော်သည့်အခါ | source က profile နှင့် ကိုက်ပြီးသား (h264/yuv420p/aac, <= 720, <= 30fps, <= 2250 kbps) ဆိုလျှင် remux သာ (quality မကျ) |
+
+Env knobs (မထည့်လည်းရ — default ရှိသည်၊ မှားထည့်လျှင် startup တွင် error):
+`ENCODE_MODE=auto|always|never`, `ENCODE_PRESET` (default `medium`; Actions က `veryfast`),
+`ENCODE_CRF` (16-32, ငယ်လျှင် ပိုကြည် ပိုကြီး), `ENCODE_MAXRATE_KBPS`, `ENCODE_MAX_SHORT_SIDE`။
+
+**ရှိပြီးသား (fat) video ကို re-process လုပ်ရန်** — dashboard `retry` သည် failed job အတွက်သာ
+ဖြစ်သောကြောင့် ready job ကို D1 မှ re-queue လုပ်ရသည်:
+
+1. Raw ကျန်သေးလား စစ်ပါ: `rclone ls cf:private-school-media/raw/<VIDEO_ID>/`
+2. Video တစ်ခုကို အရင် စမ်းပါ (အကုန်မလုပ်ခင်)။ Published ဖြစ်နေလျှင် **unpublish** လုပ်ပါ
+   (သို့) viewer မရှိသောအချိန် လုပ်ပါ — full file ကို အစားထိုးပြီး D1 `preview_bytes`
+   update မဖြစ်မီ စက္ကန့်အနည်းငယ် offset ကွဲနိုင်သည်။
+3. Re-queue (`apps/worker` ထဲမှ):
+
+   ```
+   npx wrangler d1 execute private-school --remote --command "UPDATE upload_jobs SET status='queued', error_text=NULL, started_at=NULL, finished_at=NULL, updated_at=CAST(strftime('%s','now') AS INTEGER) WHERE status='ready' AND video_id='<VIDEO_ID>'"
+   ```
+4. Actions → **Process pending video** → Run workflow (သို့) VPS processor ကို မောင်းပါ။
+5. Dashboard တွင် duration စစ်ပြီး phone တွင် preview → blur → unlock ကို ကိုယ်တိုင်ကြည့်ပါ။
+   Quality ကျေနပ်မှ ကျန် video များကို ဆက်လုပ်ပါ (မကျေနပ်လျှင် `ENCODE_CRF=21` ဖြင့် ထပ်စမ်း)။
+
+**Optional: VPS (တစ်လသာ၊ encode ပြီးလျှင် ဖျက်မည် — Actions free ဖြစ်သောကြောင့် မဖြစ်မနေ မလို)**
+
+1 GB RAM ရသည်၊ ဒါပေမဲ့ swap ထည့်ပါ၊ disk >= 30 GB၊ encode ကို `tmux` ထဲမှာ မောင်းပါ:
+
+```
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+sudo apt-get update && sudo apt-get install -y ffmpeg git tmux curl
+curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash - && sudo apt-get install -y nodejs
+curl https://rclone.org/install.sh | sudo bash
+git clone https://github.com/ccorryxx-bot/Private-School.git && cd Private-School
+
+# secrets ကို shell ထဲမှာပဲ ထည့်ပါ (file/git/chat ထဲ မထည့်ပါနှင့်)
+export API_BASE=https://private-school-api.ccorryxx.workers.dev
+export PROCESSOR_TOKEN=...
+export RCLONE_REMOTE=cf:private-school-media
+export RCLONE_CONFIG_CF_TYPE=s3 RCLONE_CONFIG_CF_PROVIDER=Cloudflare RCLONE_CONFIG_CF_REGION=auto
+export RCLONE_CONFIG_CF_ENDPOINT=https://ac7c5ee1bbfb2b5f18d214c4e3834325.r2.cloudflarestorage.com
+export RCLONE_CONFIG_CF_ACCESS_KEY_ID=... RCLONE_CONFIG_CF_SECRET_ACCESS_KEY=...
+
+tmux new -s enc
+ENCODE_PRESET=faster node scripts/process-pending.mjs      # poll mode, job တစ်ခုချင်း
+```
+
+Job claim သည် atomic ဖြစ်သောကြောင့် Actions နှင့် VPS တစ်ပြိုင်နက် ရှိလည်း job ထပ်မယူပါ။
+1 vCPU တွင် `faster` က `medium` ထက် ~2 ဆ မြန်သည် (ခန့်မှန်းချက် — video တစ်ခု စမ်းပြီး တိုင်းပါ)။
+ပြီးလျှင် VPS ကို ဖျက်ပြီး R2 keys ကို rotate လုပ်ပါ (section 8)။
 
 ## 7. Backup / restore (D1)
 
