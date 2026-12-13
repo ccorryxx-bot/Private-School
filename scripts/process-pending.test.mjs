@@ -4,10 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+  ENCODE_DEFAULTS,
+  assertDurationClose,
+  buildEncodeArgs,
+  chooseEncodePlan,
   parseDurationSec,
   previewBytesFromPackets,
+  readEncodeConfig,
   remotePath,
   runCommand,
+  summarizeSource,
   truncateTail,
 } from "./process-pending.mjs";
 
@@ -107,4 +113,218 @@ test("runCommand failing command keeps the stderr tail semantics", async () => {
 test("remotePath joins remote and key", () => {
   assert.equal(remotePath("cf:private-school-media", "full/x.mp4"), "cf:private-school-media/full/x.mp4");
   assert.equal(remotePath("cf:private-school-media/", "/full/x.mp4"), "cf:private-school-media/full/x.mp4");
+});
+
+// ------------------------------------------------------------ D24 encode planning
+
+const cfg = readEncodeConfig({});
+
+/** ffprobe-shaped fixture for a source file. */
+function probeFixture({
+  codec = "h264", pixFmt = "yuv420p", width = 1920, height = 1080,
+  fps = "30/1", kbps = 4500, audio = "aac", duration = "5400.5",
+} = {}) {
+  const streams = [
+    { index: 0, codec_type: "video", codec_name: codec, pix_fmt: pixFmt, width, height, avg_frame_rate: fps },
+  ];
+  if (audio) streams.push({ index: 1, codec_type: "audio", codec_name: audio });
+  return { streams, format: { duration, bit_rate: String(kbps * 1000) } };
+}
+
+test("readEncodeConfig: defaults, overrides, and fail-fast on bad values", () => {
+  assert.deepEqual(readEncodeConfig({}), { ...ENCODE_DEFAULTS });
+  const c = readEncodeConfig({ ENCODE_PRESET: "veryfast", ENCODE_CRF: "25", ENCODE_MAXRATE_KBPS: "1500", ENCODE_MODE: "always" });
+  assert.equal(c.preset, "veryfast");
+  assert.equal(c.crf, 25);
+  assert.equal(c.maxrateKbps, 1500);
+  assert.equal(c.mode, "always");
+  assert.equal(readEncodeConfig({ ENCODE_PRESET: "  " }).preset, "medium"); // blank = default
+  assert.throws(() => readEncodeConfig({ ENCODE_PRESET: "turbo" }), /ENCODE_PRESET/);
+  assert.throws(() => readEncodeConfig({ ENCODE_CRF: "5" }), /ENCODE_CRF/);
+  assert.throws(() => readEncodeConfig({ ENCODE_MAXRATE_KBPS: "abc" }), /ENCODE_MAXRATE_KBPS/);
+  assert.throws(() => readEncodeConfig({ ENCODE_MODE: "sometimes" }), /ENCODE_MODE/);
+});
+
+test("summarizeSource reads codec, size, fps, bitrate, audio", () => {
+  const s = summarizeSource(probeFixture({ fps: "30000/1001", kbps: 3000 }));
+  assert.equal(s.videoCodec, "h264");
+  assert.equal(s.width, 1920);
+  assert.equal(s.height, 1080);
+  assert.ok(Math.abs(s.fps - 29.97) < 0.01);
+  assert.equal(s.totalKbps, 3000);
+  assert.equal(s.audioCodec, "aac");
+  assert.equal(s.durationSec, 5400.5);
+  assert.equal(summarizeSource(probeFixture({ audio: null })).audioCodec, null);
+  assert.equal(summarizeSource({ streams: probeFixture().streams, format: {} }).totalKbps, null);
+});
+
+test("summarizeSource skips cover art and rejects sources without video", () => {
+  const withCover = {
+    streams: [
+      { index: 0, codec_type: "video", codec_name: "mjpeg", width: 500, height: 500, disposition: { attached_pic: 1 } },
+      { index: 1, codec_type: "video", codec_name: "h264", pix_fmt: "yuv420p", width: 1280, height: 720, avg_frame_rate: "25/1" },
+    ],
+    format: { duration: "60", bit_rate: "1000000" },
+  };
+  assert.equal(summarizeSource(withCover).videoIndex, 1);
+  assert.throws(() => summarizeSource({ streams: [{ codec_type: "audio" }], format: {} }), /no video stream/);
+});
+
+test("chooseEncodePlan: re-encodes what does not fit, copies what already does", () => {
+  const plan = (o) => chooseEncodePlan(summarizeSource(probeFixture(o)), cfg);
+  assert.equal(plan({}).mode, "encode"); // 1080p @ 4.5 Mbps (the 2 GB case)
+  assert.match(plan({}).reason, /short side 1080px/);
+  assert.equal(plan({ codec: "hevc", width: 1280, height: 720, kbps: 1500 }).mode, "encode");
+  assert.equal(plan({ width: 1280, height: 720, kbps: 4000 }).mode, "encode"); // right size, too fat
+  assert.equal(plan({ width: 1280, height: 720, kbps: 1500, fps: "60/1" }).mode, "encode");
+  assert.equal(plan({ width: 1280, height: 720, kbps: 1500, audio: "mp3" }).mode, "encode");
+  assert.equal(plan({ width: 1280, height: 720, kbps: 1500, pixFmt: "yuv420p10le" }).mode, "encode");
+  assert.equal(plan({ width: 1080, height: 1920 }).mode, "encode"); // portrait 1080p
+  assert.equal(plan({ width: 1280, height: 720, kbps: 1500 }).mode, "copy"); // already fits
+  assert.equal(plan({ width: 720, height: 1280, kbps: 1200, audio: null }).mode, "copy"); // portrait 720p
+  const noBitrate = summarizeSource({ streams: probeFixture().streams, format: { duration: "10" } });
+  assert.equal(chooseEncodePlan(noBitrate, cfg).mode, "encode"); // unknown bitrate: be safe
+});
+
+test("chooseEncodePlan honours ENCODE_MODE always/never", () => {
+  const fits = summarizeSource(probeFixture({ width: 1280, height: 720, kbps: 1000 }));
+  const fat = summarizeSource(probeFixture());
+  assert.equal(chooseEncodePlan(fits, readEncodeConfig({ ENCODE_MODE: "always" })).mode, "encode");
+  assert.equal(chooseEncodePlan(fat, readEncodeConfig({ ENCODE_MODE: "never" })).mode, "copy");
+});
+
+test("buildEncodeArgs: capped CRF, fixed GOP, forced keyframe at preview_sec", () => {
+  const src = summarizeSource(probeFixture({ fps: "30000/1001" }));
+  const args = buildEncodeArgs("in.mp4", "out.mp4", src, cfg, 45);
+  const at = (flag) => args[args.indexOf(flag) + 1];
+  assert.equal(at("-i"), "in.mp4");
+  assert.equal(args.at(-1), "out.mp4");
+  assert.equal(at("-crf"), "23");
+  assert.equal(at("-maxrate"), "1800k");
+  assert.equal(at("-bufsize"), "3600k");
+  assert.equal(at("-pix_fmt"), "yuv420p");
+  assert.equal(at("-g"), "60"); // 2s at 29.97 fps
+  assert.equal(at("-keyint_min"), "60");
+  assert.equal(at("-sc_threshold"), "0");
+  assert.equal(at("-force_key_frames"), "45");
+  assert.equal(at("-movflags"), "+faststart");
+  assert.equal(at("-map"), "0:0");
+  assert.ok(args.includes("0:a:0?"));
+  assert.ok(!at("-vf").includes("fps=")); // 29.97 fps is under the cap
+  assert.match(at("-vf"), /min\(720,iw\)/);
+});
+
+test("buildEncodeArgs: no forced keyframe at 0, fps cap only when needed", () => {
+  const sixty = summarizeSource(probeFixture({ fps: "60/1" }));
+  const args = buildEncodeArgs("in.mp4", "out.mp4", sixty, cfg, 0);
+  assert.ok(!args.includes("-force_key_frames"));
+  assert.ok(args[args.indexOf("-vf") + 1].startsWith("fps=30,"));
+  assert.equal(args[args.indexOf("-g") + 1], "60"); // GOP follows the capped 30 fps
+});
+
+test("assertDurationClose tolerates tiny drift, rejects truncation", () => {
+  assertDurationClose(5400.5, 5401);
+  assertDurationClose(null, 123);
+  assertDurationClose(600, 601);
+  assert.throws(() => assertDurationClose(5400, 3000), /differs from source/);
+  assert.throws(() => assertDurationClose(30, 20), /differs from source/);
+});
+
+// --------------------------------------------- D24 real ffmpeg (skipped if absent)
+
+const hasFfmpeg = await runCommand("ffmpeg", ["-version"]).then(() => true, () => false);
+const ffSkip = hasFfmpeg ? false : "ffmpeg not installed";
+
+async function makeClip(dir, name, { size, kbps, seconds = 8, fps = 30 }) {
+  const out = join(dir, name);
+  await runCommand("ffmpeg", [
+    "-y", "-loglevel", "error",
+    "-f", "lavfi", "-i", `testsrc2=size=${size}:rate=${fps}:duration=${seconds}`,
+    "-f", "lavfi", "-i", `sine=frequency=440:duration=${seconds}`,
+    "-c:v", "libx264", "-preset", "ultrafast", "-b:v", `${kbps}k`, "-pix_fmt", "yuv420p",
+    "-c:a", "aac", "-shortest", out,
+  ]);
+  return out;
+}
+
+async function probeFile(file, { packets = false } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), "pschool-ffp-"));
+  try {
+    const outPath = join(dir, "p.json");
+    await runCommand("ffprobe", [
+      "-v", "error", "-show_streams", "-show_format",
+      ...(packets ? ["-show_packets"] : []), "-of", "json", file,
+    ], { stdoutPath: outPath });
+    return JSON.parse(await readFile(outPath, "utf8"));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function encodeAndProbe(src, previewSec) {
+  const dir = await mkdtemp(join(tmpdir(), "pschool-enc-"));
+  try {
+    const summary = summarizeSource(await probeFile(src));
+    const fast = { ...cfg, preset: "ultrafast" };
+    const out = join(dir, "full.mp4");
+    await runCommand("ffmpeg", buildEncodeArgs(src, out, summary, fast, previewSec));
+    const probed = await probeFile(out, { packets: true });
+    return { summary, probed };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test("real ffmpeg: 1080p landscape -> 720p h264, keyframe exactly at preview_sec", { skip: ffSkip }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pschool-it-"));
+  try {
+    const src = await makeClip(dir, "land.mp4", { size: "1920x1080", kbps: 6000 });
+    const { summary, probed } = await encodeAndProbe(src, 3);
+    assert.equal(chooseEncodePlan(summary, cfg).mode, "encode");
+    const v = probed.streams.find((s) => s.codec_type === "video");
+    const a = probed.streams.find((s) => s.codec_type === "audio");
+    assert.equal(v.codec_name, "h264");
+    assert.equal(v.pix_fmt, "yuv420p");
+    assert.equal(v.height, 720);
+    assert.equal(v.width, 1280);
+    assert.equal(a.codec_name, "aac");
+    assert.ok(Math.abs(Number(probed.format.duration) - 8) < 0.5);
+    // preview boundary: a keyframe sits on 3.0s, so preview_bytes cuts exactly there
+    const keyAt3 = probed.packets.find(
+      (p) => p.codec_type === "video" && String(p.flags).includes("K") && Math.abs(Number(p.pts_time) - 3) < 0.01,
+    );
+    assert.ok(keyAt3, "expected a keyframe at preview_sec");
+    assert.ok(Number(keyAt3.pos) > 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("real ffmpeg: portrait 1080x1920 -> 720x1280 (short side capped, orientation kept)", { skip: ffSkip }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pschool-it-"));
+  try {
+    const src = await makeClip(dir, "port.mp4", { size: "1080x1920", kbps: 6000, seconds: 6 });
+    const { probed } = await encodeAndProbe(src, 2);
+    const v = probed.streams.find((s) => s.codec_type === "video");
+    assert.equal(v.width, 720);
+    assert.equal(v.height, 1280);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("real ffmpeg: small clean 640x360 source is planned as copy, never upscaled", { skip: ffSkip }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pschool-it-"));
+  try {
+    const src = await makeClip(dir, "small.mp4", { size: "640x360", kbps: 500, seconds: 5 });
+    const summary = summarizeSource(await probeFile(src));
+    assert.equal(chooseEncodePlan(summary, cfg).mode, "copy");
+    // even if forced through the encoder it must not grow past its own size
+    const { probed } = await encodeAndProbe(src, 2);
+    const v = probed.streams.find((s) => s.codec_type === "video");
+    assert.equal(v.height, 360);
+    assert.equal(v.width, 640);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

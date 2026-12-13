@@ -15,7 +15,7 @@ permissions:
 jobs:
   process:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
 
@@ -42,6 +42,13 @@ jobs:
           ffprobe -version | head -n 1
           rclone version | head -n 1
 
+      - name: Free runner disk
+        shell: bash
+        run: |
+          # 10 GiB sources + the encoded output must fit; drop unused toolchains.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h / | tail -n 1
+
       - name: Write rclone config
         shell: bash
         env:
@@ -66,4 +73,6 @@ jobs:
           PROCESSOR_TOKEN: ${{ secrets.PROCESSOR_TOKEN }}
           RCLONE_REMOTE: cf:private-school-media
           RCLONE_CONFIG: ${{ runner.temp }}/rclone.conf
+          # D24 delivery encode. veryfast keeps long videos well inside the job limit.
+          ENCODE_PRESET: veryfast
         run: node scripts/process-pending.mjs --once

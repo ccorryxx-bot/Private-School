@@ -3,18 +3,26 @@
  * Local processor for Phase 2 admin uploads (owner's PC — ffmpeg cannot run on Workers).
  *
  * Flow: claim oldest queued job -> rclone download raw/{id}/source.mp4 ->
- * ffmpeg faststart full + 160p boxblur (no audio) + poster at preview_sec ->
- * ffprobe duration/preview_bytes -> rclone upload full/blur/poster ->
- * POST complete (or fail with the stderr tail). Raw original stays in R2.
+ * ffprobe the source -> plan (D24): re-encode to the delivery profile
+ * (H.264 yuv420p, short side <= 720, capped bitrate, 2s GOP, keyframe forced at
+ * preview_sec, AAC 96k, faststart) UNLESS the source already fits, then
+ * faststart remux only -> 160p boxblur proxy (no audio) + poster at preview_sec ->
+ * ffprobe duration/preview_bytes (+ duration sanity check vs source) ->
+ * rclone upload full/blur/poster -> POST complete (or fail with the stderr tail).
+ * Raw original stays in R2, so any video can be re-processed with new settings.
  *
  * Env: API_BASE, PROCESSOR_TOKEN, RCLONE_REMOTE (e.g. cf:private-school-media)
  * Optional: POLL_SEC (default 10).
+ * Encode knobs (all optional, invalid values fail fast at startup):
+ *   ENCODE_MODE=auto|always|never (default auto), ENCODE_PRESET (default medium),
+ *   ENCODE_CRF (default 23), ENCODE_MAXRATE_KBPS (default 1800),
+ *   ENCODE_MAX_SHORT_SIDE (default 720).
  * Flags: --once (one job then exit), --keep-outputs (keep temp dir so the blur
  * file can be watched locally for the blur-strength review).
  */
 import { spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -77,6 +85,173 @@ export function remotePath(remote, key) {
   return `${String(remote).replace(/\/+$/, "")}/${String(key).replace(/^\/+/, "")}`;
 }
 
+// -------------------------------------------------------------- encode planning
+
+export const ENCODE_PRESETS = [
+  "ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower",
+];
+
+export const ENCODE_DEFAULTS = Object.freeze({
+  mode: "auto",
+  preset: "medium",
+  crf: 23,
+  maxrateKbps: 1800,
+  maxShortSide: 720,
+  maxFps: 30,
+  audioKbps: 96,
+  keyintSec: 2,
+});
+
+function envNumber(env, name, fallback, min, max) {
+  const raw = env[name];
+  if (raw === undefined || String(raw).trim() === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < min || n > max) {
+    throw new Error(`${name} must be a number between ${min} and ${max} (got ${JSON.stringify(raw)})`);
+  }
+  return n;
+}
+
+/** Reads the ENCODE_* env knobs. Throws on invalid values (fail fast at startup). */
+export function readEncodeConfig(env = process.env) {
+  const mode = String(env.ENCODE_MODE ?? "").trim() || ENCODE_DEFAULTS.mode;
+  if (!["auto", "always", "never"].includes(mode)) {
+    throw new Error(`ENCODE_MODE must be auto, always or never (got ${JSON.stringify(mode)})`);
+  }
+  const preset = String(env.ENCODE_PRESET ?? "").trim() || ENCODE_DEFAULTS.preset;
+  if (!ENCODE_PRESETS.includes(preset)) {
+    throw new Error(`ENCODE_PRESET must be one of ${ENCODE_PRESETS.join(", ")} (got ${JSON.stringify(preset)})`);
+  }
+  return {
+    ...ENCODE_DEFAULTS,
+    mode,
+    preset,
+    crf: envNumber(env, "ENCODE_CRF", ENCODE_DEFAULTS.crf, 16, 32),
+    maxrateKbps: envNumber(env, "ENCODE_MAXRATE_KBPS", ENCODE_DEFAULTS.maxrateKbps, 500, 8000),
+    maxShortSide: envNumber(env, "ENCODE_MAX_SHORT_SIDE", ENCODE_DEFAULTS.maxShortSide, 360, 1080),
+  };
+}
+
+function parseRate(text) {
+  const [num, den] = String(text ?? "").split("/").map(Number);
+  return Number.isFinite(num) && Number.isFinite(den) && den > 0 ? num / den : NaN;
+}
+
+/** Facts the planner needs, from `ffprobe -show_streams -show_format -of json`. */
+export function summarizeSource(ffprobeJson) {
+  const parsed = typeof ffprobeJson === "string" ? JSON.parse(ffprobeJson) : ffprobeJson;
+  const streams = Array.isArray(parsed?.streams) ? parsed.streams : [];
+  const video = streams.find(
+    (s) => s?.codec_type === "video" && Number(s?.disposition?.attached_pic ?? 0) !== 1,
+  );
+  if (!video) throw new Error("source has no video stream");
+  const audio = streams.find((s) => s?.codec_type === "audio");
+  const width = Number(video.width);
+  const height = Number(video.height);
+  if (!(width > 0 && height > 0)) {
+    throw new Error(`source video has no usable size (${video.width}x${video.height})`);
+  }
+  const fps = parseRate(video.avg_frame_rate);
+  const durationSec = Number(parsed?.format?.duration);
+  const totalBps = Number(parsed?.format?.bit_rate);
+  return {
+    videoIndex: Number.isInteger(video.index) ? video.index : 0,
+    videoCodec: String(video.codec_name ?? ""),
+    pixFmt: String(video.pix_fmt ?? ""),
+    width,
+    height,
+    fps: Number.isFinite(fps) && fps > 0 ? fps : null,
+    durationSec: Number.isFinite(durationSec) && durationSec > 0 ? durationSec : null,
+    totalKbps: Number.isFinite(totalBps) && totalBps > 0 ? totalBps / 1000 : null,
+    audioCodec: audio ? String(audio.codec_name ?? "") : null,
+  };
+}
+
+/**
+ * Re-encode unless the source already fits the delivery profile, so a small
+ * clean file is never degraded by a pointless second generation.
+ * Returns { mode: "encode" | "copy", reason }.
+ */
+export function chooseEncodePlan(summary, cfg) {
+  if (cfg.mode === "always") return { mode: "encode", reason: "ENCODE_MODE=always" };
+  if (cfg.mode === "never") return { mode: "copy", reason: "ENCODE_MODE=never" };
+  const reasons = [];
+  if (summary.videoCodec !== "h264") reasons.push(`codec ${summary.videoCodec || "unknown"} is not h264`);
+  if (summary.pixFmt !== "yuv420p") reasons.push(`pix_fmt ${summary.pixFmt || "unknown"} is not yuv420p`);
+  const shortSide = Math.min(summary.width, summary.height);
+  if (shortSide > cfg.maxShortSide) reasons.push(`short side ${shortSide}px > ${cfg.maxShortSide}px`);
+  if (summary.fps !== null && summary.fps > cfg.maxFps + 0.5) {
+    reasons.push(`${summary.fps.toFixed(1)} fps > ${cfg.maxFps} fps`);
+  }
+  const limitKbps = cfg.maxrateKbps * 1.25;
+  if (summary.totalKbps === null) {
+    reasons.push("bitrate unknown");
+  } else if (summary.totalKbps > limitKbps) {
+    reasons.push(`bitrate ${Math.round(summary.totalKbps)} kbps > ${Math.round(limitKbps)} kbps`);
+  }
+  if (summary.audioCodec !== null && summary.audioCodec !== "aac") {
+    reasons.push(`audio ${summary.audioCodec || "unknown"} is not aac`);
+  }
+  if (reasons.length > 0) return { mode: "encode", reason: reasons.join("; ") };
+  return { mode: "copy", reason: "already fits (h264 yuv420p, size/bitrate/fps/audio ok)" };
+}
+
+/**
+ * ffmpeg args for the delivery encode. Key points:
+ *  - short side capped at maxShortSide (portrait stays portrait), never upscaled
+ *  - capped CRF: quality-driven but bounded (maxrate/bufsize) so low networks cope
+ *  - fixed 2s GOP, no scene-cut keyframes, plus a keyframe forced exactly at
+ *    preview_sec so the preview/blur boundary (and preview_bytes) is exact
+ *  - faststart, yuv420p + high profile for every Telegram WebView
+ */
+export function buildEncodeArgs(input, output, summary, cfg, previewSec) {
+  const side = cfg.maxShortSide;
+  const filters = [];
+  if (summary.fps !== null && summary.fps > cfg.maxFps + 0.5) filters.push(`fps=${cfg.maxFps}`);
+  filters.push(
+    `scale='if(gt(iw,ih),-2,min(${side},iw))':'if(gt(iw,ih),min(${side},ih),-2)':flags=lanczos`,
+  );
+  const effectiveFps = Math.min(summary.fps ?? cfg.maxFps, cfg.maxFps);
+  const gop = Math.max(12, Math.round(cfg.keyintSec * effectiveFps));
+  const args = [
+    "-y", "-hide_banner", "-nostdin", "-loglevel", "error", "-stats", "-stats_period", "30",
+    "-i", input,
+    "-map", `0:${summary.videoIndex ?? 0}`, "-map", "0:a:0?", "-sn", "-dn",
+    "-vf", filters.join(","),
+    "-c:v", "libx264", "-preset", cfg.preset, "-crf", String(cfg.crf),
+    "-maxrate", `${cfg.maxrateKbps}k`, "-bufsize", `${cfg.maxrateKbps * 2}k`,
+    "-profile:v", "high", "-level", "4.1", "-pix_fmt", "yuv420p",
+    "-g", String(gop), "-keyint_min", String(gop), "-sc_threshold", "0",
+  ];
+  if (Number(previewSec) > 0) args.push("-force_key_frames", String(previewSec));
+  args.push(
+    "-c:a", "aac", "-b:a", `${cfg.audioKbps}k`, "-ac", "2",
+    "-movflags", "+faststart", output,
+  );
+  return args;
+}
+
+/** Guards against a silently truncated encode (corrupt source, killed ffmpeg). */
+export function assertDurationClose(sourceSec, outputSec) {
+  if (sourceSec === null || sourceSec === undefined) return;
+  const tolerance = Math.max(2, sourceSec * 0.01);
+  if (Math.abs(sourceSec - outputSec) > tolerance) {
+    throw new Error(
+      `encoded duration ${outputSec}s differs from source ${Math.round(sourceSec)}s by more than ${Math.round(tolerance)}s`,
+    );
+  }
+}
+
+function formatMiB(bytes) {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
+function describeSource(summary) {
+  const kbps = summary.totalKbps === null ? "?" : Math.round(summary.totalKbps);
+  const fps = summary.fps === null ? "?" : summary.fps.toFixed(1);
+  return `${summary.videoCodec} ${summary.width}x${summary.height} ${fps}fps ${kbps}kbps audio=${summary.audioCodec ?? "none"}`;
+}
+
 // ------------------------------------------------------------------ tool runner
 
 const OUTPUT_TAIL_CAP = 16 * 1024;
@@ -87,9 +262,10 @@ const OUTPUT_TAIL_CAP = 16 * 1024;
  * Pass `opts.stdoutPath` to stream full stdout to a file instead (ffprobe JSON
  * is megabytes on a real video; a 16 KB tail is unparseable). The returned
  * `stdout` is then "" and `stdoutPath` points at the complete file.
+ * `opts.echoStderr` also mirrors stderr live (long encodes: ffmpeg progress).
  */
 export function runCommand(cmd, args = [], opts = {}) {
-  const { stdoutPath } = opts;
+  const { stdoutPath, echoStderr = false } = opts;
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
@@ -119,6 +295,7 @@ export function runCommand(cmd, args = [], opts = {}) {
     }
     child.stderr?.on("data", (d) => {
       stderr = (stderr + d.toString()).slice(-OUTPUT_TAIL_CAP);
+      if (echoStderr) process.stderr.write(d);
     });
     child.on("error", fail);
     child.on("close", (code) => {
@@ -199,7 +376,7 @@ function makeApi({ apiBase, processorToken }) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function processJob(job, ctx) {
-  const { api, remote, keepOutputs } = ctx;
+  const { api, remote, keepOutputs, encodeConfig } = ctx;
   const videoId = job.videoId;
   const previewSec = Number(job.previewSec);
   const fullKey = `full/${videoId}.mp4`;
@@ -223,12 +400,35 @@ async function processJob(job, ctx) {
     console.log(`[job ${job.id}] rclone download raw`);
     await runCommand("rclone", ["copyto", remotePath(remote, job.rawKey), source]);
 
-    // 1) faststart remux (roadmap section 8, no re-encode)
-    console.log(`[job ${job.id}] ffmpeg faststart remux`);
-    await runCommand("ffmpeg", ["-y", "-i", source, "-c", "copy", "-movflags", "+faststart", full]);
+    // 1) probe the source, then re-encode to the delivery profile (roadmap D24)
+    // or, only when it already fits, faststart-remux it untouched.
+    const sourceProbePath = join(dir, "source-probe.json");
+    await runCommand("ffprobe", [
+      "-v", "error", "-show_streams", "-show_format", "-of", "json", source,
+    ], { stdoutPath: sourceProbePath });
+    const summary = summarizeSource(JSON.parse(await readFile(sourceProbePath, "utf8")));
+    await rm(sourceProbePath, { force: true });
+    const sourceBytes = (await stat(source)).size;
+    const plan = chooseEncodePlan(summary, encodeConfig);
+    console.log(`[job ${job.id}] source ${describeSource(summary)} size=${formatMiB(sourceBytes)}`);
+    console.log(`[job ${job.id}] plan=${plan.mode} (${plan.reason})`);
+    if (plan.mode === "encode") {
+      console.log(
+        `[job ${job.id}] ffmpeg encode (preset=${encodeConfig.preset} crf=${encodeConfig.crf} ` +
+          `maxrate=${encodeConfig.maxrateKbps}k short<=${encodeConfig.maxShortSide})`,
+      );
+      await runCommand("ffmpeg", buildEncodeArgs(source, full, summary, encodeConfig, previewSec), {
+        echoStderr: true,
+      });
+    } else {
+      console.log(`[job ${job.id}] ffmpeg faststart remux`);
+      await runCommand("ffmpeg", ["-y", "-i", source, "-c", "copy", "-movflags", "+faststart", full]);
+    }
     // Blur/poster encode from `full`, never `source` — deleting the raw copy
     // now halves peak disk use (source + full no longer coexist for the job).
     await rm(source, { force: true });
+    const fullBytes = (await stat(full)).size;
+    console.log(`[job ${job.id}] full ${formatMiB(fullBytes)} (source was ${formatMiB(sourceBytes)})`);
 
     // exact metadata from the file that will actually be uploaded.
     // ffprobe packets JSON is megabytes on a real video — stream it to a file,
@@ -240,6 +440,7 @@ async function processJob(job, ctx) {
     ], { stdoutPath: probePath });
     const probeJson = JSON.parse(await readFile(probePath, "utf8"));
     const durationSec = parseDurationSec(probeJson);
+    assertDurationClose(summary.durationSec, durationSec);
     if (!(previewSec < durationSec)) {
       throw new Error(`preview_sec (${previewSec}) must be shorter than duration_sec (${durationSec})`);
     }
@@ -321,6 +522,7 @@ function parseArgs(argv) {
     } else if (arg === "--help" || arg === "-h") {
       console.log("Usage: node scripts/process-pending.mjs [--once] [--keep-outputs] [--poll-sec N]");
       console.log("Env: API_BASE, PROCESSOR_TOKEN, RCLONE_REMOTE (e.g. cf:private-school-media)");
+      console.log("Optional: ENCODE_MODE, ENCODE_PRESET, ENCODE_CRF, ENCODE_MAXRATE_KBPS, ENCODE_MAX_SHORT_SIDE");
       process.exit(0);
     } else {
       throw new Error(`unknown argument: ${arg}`);
@@ -344,10 +546,11 @@ async function main() {
     throw new Error(`missing required env vars:\n${missingEnv.map((m) => `  ${m}`).join("\n")}`);
   }
 
+  const encodeConfig = readEncodeConfig(process.env);
   await checkTools();
 
   const api = makeApi({ apiBase, processorToken });
-  const ctx = { api, remote, keepOutputs };
+  const ctx = { api, remote, keepOutputs, encodeConfig };
 
   let stopping = false;
   const onSignal = () => {
@@ -357,6 +560,10 @@ async function main() {
   process.on("SIGTERM", onSignal);
 
   console.log(`processor ready (remote=${remote}, mode=${once ? "once" : `poll ${pollSec}s`})`);
+  console.log(
+    `encode: mode=${encodeConfig.mode} preset=${encodeConfig.preset} crf=${encodeConfig.crf} ` +
+      `maxrate=${encodeConfig.maxrateKbps}k short<=${encodeConfig.maxShortSide}`,
+  );
   do {
     let job = null;
     try {
