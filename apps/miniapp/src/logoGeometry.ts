@@ -4,7 +4,7 @@
  * The player stage never matches every source aspect: inline the stage is a
  * fixed 16/9 box and the videos render with `object-fit: contain`, so a
  * portrait source is letterboxed with black bars left/right. Saved logo
- * percentages (width/height/bottom, migrations 0010/0011) mean "% of the
+ * percentages (width/height/bottom/right, migrations 0010/0011/0012) mean "% of the
  * VIDEO FRAME" — the same meaning the admin preview uses on the natural-
  * aspect poster — so the logo box is computed from the rendered video
  * rect inside the stage, never from the stage itself. Anchoring to the
@@ -26,10 +26,12 @@ export interface LogoBoxSpec {
   heightPct: number;
   /** Gap below the logo as % of frame height; 0 = flush with frame bottom. */
   bottomPct: number;
+  /** Gap right of the logo as % of frame width; 0 = flush with frame right edge. */
+  rightPct: number;
 }
 
-/** Right inset as % of frame width (matches the admin preview's 3.5%). */
-export const LOGO_RIGHT_INSET_PCT = 3.5;
+/** Pre-0012 right inset (% of frame width); preserved as the default. */
+export const LOGO_RIGHT_DEFAULT_PCT = 3.5;
 
 function positiveFinite(n: number): boolean {
   return Number.isFinite(n) && n > 0;
@@ -64,8 +66,10 @@ export function computeContainRect(
 /**
  * Logo box in stage px coordinates from frame-relative percentages:
  * width/height are % of the frame, bottom gap is % of frame height above
- * the frame's bottom edge, right inset is 3.5% of frame width from the
- * frame's right edge. The result is clamped inside the stage bounds so
+ * the frame's bottom edge, right gap is % of frame width from the frame's
+ * right edge. Out-of-range inputs are clamped defensively (width+right
+ * past 100% lands flush on the frame's left edge, never outside), and the
+ * result is clamped inside both the frame and the stage bounds so
  * rounding can never push it outside.
  */
 export function computeLogoBoxPx(
@@ -76,12 +80,17 @@ export function computeLogoBoxPx(
 ): Rect {
   const width = Math.min(Math.max(0, (frame.width * spec.widthPct) / 100), frame.width);
   const height = Math.min(Math.max(0, (frame.height * spec.heightPct) / 100), frame.height);
-  const right = frame.x + frame.width - (frame.width * LOGO_RIGHT_INSET_PCT) / 100;
+  const rightPct = Number.isFinite(spec.rightPct)
+    ? Math.min(100, Math.max(0, spec.rightPct))
+    : LOGO_RIGHT_DEFAULT_PCT;
+  const right = frame.x + frame.width - (frame.width * rightPct) / 100;
   const bottom = frame.y + frame.height - (frame.height * spec.bottomPct) / 100;
   const clamp = (v: number, max: number) => Math.min(Math.max(0, v), Math.max(0, max));
+  const inFrame = (v: number, lo: number, size: number, span: number) =>
+    Math.min(Math.max(v, lo), Math.max(lo, lo + span - size));
   return {
-    x: clamp(right - width, stageW - width),
-    y: clamp(bottom - height, stageH - height),
+    x: inFrame(clamp(right - width, stageW - width), frame.x, width, frame.width),
+    y: inFrame(clamp(bottom - height, stageH - height), frame.y, height, frame.height),
     width,
     height,
   };

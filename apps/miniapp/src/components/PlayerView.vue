@@ -89,6 +89,9 @@ const logoOpacity = computed(() => clampLogo(props.video.logoOpacity, 1, 0.4, 1)
 /** Vertical offset (0011): % of FRAME height above its bottom edge;
  *  0 = flush with the frame bottom. Fallback 4 = pre-0011 position. */
 const logoBottomPct = computed(() => clampLogo(props.video.logoBottomPct, 4, 0, 45));
+/** Horizontal offset (0012): % of FRAME width from its right edge;
+ *  0 = flush with the frame right edge. Fallback 3.5 = pre-0012 position. */
+const logoRightPct = computed(() => clampLogo(props.video.logoRightPct, 3.5, 0, 45));
 const rootEl = ref<HTMLDivElement | null>(null);
 /**
  * Frame-relative logo placement: the stage is a fixed 16/9 box inline
@@ -128,6 +131,7 @@ const logoBoxStyle = computed(() => {
     widthPct: logoWidthPct.value,
     heightPct: logoHeightPct.value,
     bottomPct: logoBottomPct.value,
+    rightPct: logoRightPct.value,
   });
   return {
     left: `${box.x}px`,
