@@ -33,6 +33,7 @@ export interface AdminVideo {
   logoHeightPct: number;
   logoOpacity: number;
   logoBottomPct: number;
+  logoRightPct: number;
   createdAt: number;
   displayStatus: string;
   job: AdminJob | null;
@@ -461,10 +462,10 @@ export function setPublished(videoId: string, isPublished: boolean): Promise<{ v
   });
 }
 
-/** Saves the per-video glass logo overlay (worker bounds: width 10–50, height 5–25, opacity 0.4–1, bottom 0–45). */
+/** Saves the per-video glass logo overlay (worker bounds: width 10–50, height 5–25, opacity 0.4–1, bottom 0–45, right 0–45). */
 export function patchLogoOverlay(
   videoId: string,
-  input: { widthPct: number; heightPct: number; opacity: number; bottomPct: number },
+  input: { widthPct: number; heightPct: number; opacity: number; bottomPct: number; rightPct: number },
 ): Promise<{ video: AdminVideo }> {
   return apiJson<{ video: AdminVideo }>(`/admin/videos/${encodeURIComponent(videoId)}/logo-overlay`, {
     method: "PATCH",

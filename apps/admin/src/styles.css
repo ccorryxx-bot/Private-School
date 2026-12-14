@@ -521,9 +521,8 @@ select.input {
    stage); the glass mini inside it previews the exact Option B look. */
 .logo-dashed {
   position: absolute;
-  right: 3.5%;
-  /* bottom set inline from the Vertical % slider (0 = flush with the
-     frame bottom edge, no empty gap below the logo). */
+  /* bottom/right set inline from the Vertical % / Horizontal % sliders
+     (0 = flush with the frame edge, no empty gap). */
   border: 2px dashed var(--amber);
   border-radius: 10px;
   container-type: size;

@@ -130,7 +130,7 @@ function humanError(err: unknown): string {
       case "bad_currency":
         return "Currency ကို 3–5 letters ထည့်ပါ";
       case "bad_logo_overlay":
-        return "Logo size က ရွေးချယ်နိုင်တဲ့ range ပြင်ပ ရောက်နေတယ် (width 10–50, height 5–25, opacity 0.4–1, vertical 0–45)";
+        return "Logo size က ရွေးချယ်နိုင်တဲ့ range ပြင်ပ ရောက်နေတယ် (width 10–50, height 5–25, opacity 0.4–1, vertical 0–45, horizontal 0–45)";
       case "bad_profile_id":
         return "Profile မမှန်ဘူး — profile ပြန်ရွေးပါ";
       case "bad_label":
@@ -482,6 +482,7 @@ interface LogoDraft {
   heightPct: number;
   opacity: number;
   bottomPct: number;
+  rightPct: number;
 }
 interface LogoFeedback {
   text: string;
@@ -507,6 +508,7 @@ function draftFromVideo(video: AdminVideo): LogoDraft {
     heightPct: video.logoHeightPct ?? 13,
     opacity: video.logoOpacity ?? 1,
     bottomPct: video.logoBottomPct ?? 4,
+    rightPct: video.logoRightPct ?? 3.5,
   };
 }
 
@@ -1128,6 +1130,7 @@ onUnmounted(() => {
                 width: `${logoDraftOf(video).widthPct}%`,
                 height: `${logoDraftOf(video).heightPct}%`,
                 bottom: `${logoDraftOf(video).bottomPct}%`,
+                right: `${logoDraftOf(video).rightPct}%`,
               }"
             >
               <div class="glass-logo-mini" :style="{ opacity: logoDraftOf(video).opacity }">
@@ -1185,6 +1188,18 @@ onUnmounted(() => {
                 step="1"
               />
               <span class="logo-value">{{ logoDraftOf(video).bottomPct }}%</span>
+            </div>
+            <div class="logo-field">
+              <label :for="`logo-r-${video.id}`">Horizontal %</label>
+              <input
+                :id="`logo-r-${video.id}`"
+                v-model.number="logoDrafts[video.id]!.rightPct"
+                type="range"
+                min="0"
+                max="45"
+                step="1"
+              />
+              <span class="logo-value">{{ logoDraftOf(video).rightPct }}%</span>
             </div>
           </div>
 
