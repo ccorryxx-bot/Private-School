@@ -60,10 +60,11 @@ interface VideoRow {
   label: string | null;
   is_published: number;
   created_at: number;
-  /** Per-video glass logo overlay (0010); ?? defaults in toVideoDto cover pre-migration rows. */
+  /** Per-video glass logo overlay (0010/0011); ?? defaults in toVideoDto cover pre-migration rows. */
   logo_width_pct: number;
   logo_height_pct: number;
   logo_opacity: number;
+  logo_bottom_pct: number;
 }
 
 interface ProfileRow {
@@ -89,7 +90,7 @@ interface JobRow {
 }
 
 const VIDEO_COLS =
-  "id, title, price, currency, duration_sec, preview_sec, preview_bytes, full_key, blur_key, poster_key, profile_id, label, is_published, created_at, logo_width_pct, logo_height_pct, logo_opacity";
+  "id, title, price, currency, duration_sec, preview_sec, preview_bytes, full_key, blur_key, poster_key, profile_id, label, is_published, created_at, logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct";
 const PROFILE_COLS = "id, name, pic_key, label, sort_order, created_at";
 
 /** Optional `label` body field (0009): absent/empty = NULL, anything else must be a known label. */
@@ -137,6 +138,7 @@ function toVideoDto(video: VideoRow, job: JobRow | null): Record<string, unknown
     logoWidthPct: video.logo_width_pct ?? 28,
     logoHeightPct: video.logo_height_pct ?? 13,
     logoOpacity: video.logo_opacity ?? 1,
+    logoBottomPct: video.logo_bottom_pct ?? 4,
     createdAt: video.created_at,
     displayStatus,
     job: job ? toJobDto(job) : null,
@@ -267,7 +269,7 @@ async function handleListVideos(req: Request, env: Env, now: number): Promise<Re
   const { results } = await env.DB.prepare(
     `SELECT v.id, v.title, v.price, v.currency, v.duration_sec, v.preview_sec,
             v.preview_bytes, v.full_key, v.blur_key, v.poster_key, v.profile_id, v.label, v.is_published, v.created_at,
-            v.logo_width_pct, v.logo_height_pct, v.logo_opacity,
+            v.logo_width_pct, v.logo_height_pct, v.logo_opacity, v.logo_bottom_pct,
             j.id AS job_id, j.video_id AS job_video_id, j.raw_key AS job_raw_key,
             j.status AS job_status, j.error_text AS job_error_text,
             j.created_by AS job_created_by, j.created_at AS job_created_at,
@@ -778,13 +780,17 @@ async function handlePublish(
   return json({ video: updated ? toVideoDto(updated, job) : null });
 }
 
-/** Glass logo overlay bounds (0010); mirrored by the DB CHECK constraints and the dashboard sliders. */
+/** Glass logo overlay bounds (0010 size, 0011 vertical offset); mirrored by
+ *  the DB CHECK constraints and the dashboard sliders. Bottom 0 = flush
+ *  with the stage bottom edge, 45 = raised nearly halfway. */
 export const LOGO_WIDTH_MIN = 10;
 export const LOGO_WIDTH_MAX = 50;
 export const LOGO_HEIGHT_MIN = 5;
 export const LOGO_HEIGHT_MAX = 25;
 export const LOGO_OPACITY_MIN = 0.4;
 export const LOGO_OPACITY_MAX = 1;
+export const LOGO_BOTTOM_MIN = 0;
+export const LOGO_BOTTOM_MAX = 45;
 
 /** First present logo field (camelCase or snake_case): finite number, else 400; undefined when absent. */
 function logoFieldValue(body: Record<string, unknown>, ...names: string[]): number | undefined {
@@ -804,11 +810,11 @@ function logoFieldValue(body: Record<string, unknown>, ...names: string[]): numb
 }
 
 /**
- * PATCH /admin/videos/:id/logo-overlay {widthPct?, heightPct?, opacity?}
- * Per-video AV-LIVE glass logo size for the player UI overlay (0010). PATCH
- * semantics: an absent field keeps its stored value; a present field must be
- * in range. At least one field is required. Idempotent — re-saving the same
- * values is a no-op write.
+ * PATCH /admin/videos/:id/logo-overlay {widthPct?, heightPct?, opacity?, bottomPct?}
+ * Per-video AV-LIVE glass logo size/offset for the player UI overlay
+ * (0010 size, 0011 vertical offset). PATCH semantics: an absent field keeps
+ * its stored value; a present field must be in range. At least one field is
+ * required. Idempotent — re-saving the same values is a no-op write.
  */
 async function handlePatchLogoOverlay(
   req: Request,
@@ -824,13 +830,18 @@ async function handlePatchLogoOverlay(
   const widthPct = logoFieldValue(body, "widthPct", "width_pct");
   const heightPct = logoFieldValue(body, "heightPct", "height_pct");
   const opacity = logoFieldValue(body, "opacity");
-  if (widthPct === undefined && heightPct === undefined && opacity === undefined) {
+  const bottomPct = logoFieldValue(body, "bottomPct", "bottom_pct");
+  if (
+    widthPct === undefined && heightPct === undefined &&
+    opacity === undefined && bottomPct === undefined
+  ) {
     throw new HttpError(400, "bad_logo_overlay");
   }
   if (
     (widthPct !== undefined && (widthPct < LOGO_WIDTH_MIN || widthPct > LOGO_WIDTH_MAX)) ||
     (heightPct !== undefined && (heightPct < LOGO_HEIGHT_MIN || heightPct > LOGO_HEIGHT_MAX)) ||
-    (opacity !== undefined && (opacity < LOGO_OPACITY_MIN || opacity > LOGO_OPACITY_MAX))
+    (opacity !== undefined && (opacity < LOGO_OPACITY_MIN || opacity > LOGO_OPACITY_MAX)) ||
+    (bottomPct !== undefined && (bottomPct < LOGO_BOTTOM_MIN || bottomPct > LOGO_BOTTOM_MAX))
   ) {
     throw new HttpError(400, "bad_logo_overlay");
   }
@@ -839,12 +850,13 @@ async function handlePatchLogoOverlay(
   if (!video) throw new HttpError(404, "not_found");
 
   await env.DB.prepare(
-    "UPDATE videos SET logo_width_pct = ?1, logo_height_pct = ?2, logo_opacity = ?3 WHERE id = ?4",
+    "UPDATE videos SET logo_width_pct = ?1, logo_height_pct = ?2, logo_opacity = ?3, logo_bottom_pct = ?4 WHERE id = ?5",
   )
     .bind(
       widthPct ?? video.logo_width_pct ?? 28,
       heightPct ?? video.logo_height_pct ?? 13,
       opacity ?? video.logo_opacity ?? 1,
+      bottomPct ?? video.logo_bottom_pct ?? 4,
       videoId,
     )
     .run();

@@ -16,6 +16,7 @@ interface AdminVideoLike {
   logoWidthPct: number;
   logoHeightPct: number;
   logoOpacity: number;
+  logoBottomPct: number;
 }
 
 function env(overrides: Partial<Env> = {}): Env {
@@ -86,13 +87,15 @@ beforeEach(async () => {
   adminToken = await loginAdminToken();
 });
 
-describe("logo overlay migration defaults (0010)", () => {
-  it("new videos get the approved mockup defaults 28/13/1 in the admin payload", async () => {
+describe("logo overlay migration defaults (0010/0011)", () => {
+  it("new videos get the approved mockup defaults 28/13/1/4 in the admin payload", async () => {
     const id = await createVideo();
     const video = await adminVideo(id);
     expect(video.logoWidthPct).toBe(28);
     expect(video.logoHeightPct).toBe(13);
     expect(video.logoOpacity).toBe(1);
+    // 0011: pre-existing position preserved (4% above the stage bottom).
+    expect(video.logoBottomPct).toBe(4);
   });
 
   it("rows inserted without logo columns (legacy shape) get the DB defaults", async () => {
@@ -100,29 +103,37 @@ describe("logo overlay migration defaults (0010)", () => {
       `INSERT INTO videos (id, title, price, duration_sec, preview_sec, preview_bytes, full_key, blur_key, created_at)
        VALUES ('legacy-1', 'Legacy', 100, 10, 5, 0, 'f', 'b', ${NOW})`,
     );
-    const row = db.row<{ logo_width_pct: number; logo_height_pct: number; logo_opacity: number }>(
-      "SELECT logo_width_pct, logo_height_pct, logo_opacity FROM videos WHERE id = 'legacy-1'",
+    const row = db.row<{
+      logo_width_pct: number;
+      logo_height_pct: number;
+      logo_opacity: number;
+      logo_bottom_pct: number;
+    }>(
+      "SELECT logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct FROM videos WHERE id = 'legacy-1'",
     );
     expect(row?.logo_width_pct).toBe(28);
     expect(row?.logo_height_pct).toBe(13);
     expect(row?.logo_opacity).toBe(1);
+    expect(row?.logo_bottom_pct).toBe(4);
   });
 });
 
 describe("PATCH /admin/videos/:id/logo-overlay", () => {
   it("saves a valid full payload and persists it", async () => {
     const id = await createVideo();
-    const res = await patchLogo(id, { widthPct: 40, heightPct: 20, opacity: 0.7 });
+    const res = await patchLogo(id, { widthPct: 40, heightPct: 20, opacity: 0.7, bottomPct: 0 });
     expect(res.status).toBe(200);
     const body = (await res.json()) as { video: AdminVideoLike };
     expect(body.video.logoWidthPct).toBe(40);
     expect(body.video.logoHeightPct).toBe(20);
     expect(body.video.logoOpacity).toBe(0.7);
+    expect(body.video.logoBottomPct).toBe(0);
 
     const listed = await adminVideo(id);
     expect(listed.logoWidthPct).toBe(40);
     expect(listed.logoHeightPct).toBe(20);
     expect(listed.logoOpacity).toBe(0.7);
+    expect(listed.logoBottomPct).toBe(0);
   });
 
   it("accepts snake_case keys and partial patches (absent fields keep stored values)", async () => {
@@ -158,6 +169,8 @@ describe("PATCH /admin/videos/:id/logo-overlay", () => {
       { ...valid, heightPct: 26 },
       { ...valid, opacity: 0.39 },
       { ...valid, opacity: 1.01 },
+      { ...valid, bottomPct: -1 },
+      { ...valid, bottomPct: 46 },
     ];
     for (const json of outOfRange) {
       const res = await patchLogo(id, json);
@@ -168,6 +181,15 @@ describe("PATCH /admin/videos/:id/logo-overlay", () => {
     expect(video.logoWidthPct).toBe(28);
     expect(video.logoHeightPct).toBe(13);
     expect(video.logoOpacity).toBe(1);
+    expect(video.logoBottomPct).toBe(4);
+  });
+
+  it("accepts the vertical boundaries 0 (flush with the frame bottom) and 45", async () => {
+    const id = await createVideo();
+    expect((await patchLogo(id, { bottomPct: 0 })).status).toBe(200);
+    expect((await adminVideo(id)).logoBottomPct).toBe(0);
+    expect((await patchLogo(id, { bottom_pct: 45 })).status).toBe(200);
+    expect((await adminVideo(id)).logoBottomPct).toBe(45);
   });
 
   it("rejects empty and non-numeric payloads with 400", async () => {
@@ -198,7 +220,9 @@ describe("PATCH /admin/videos/:id/logo-overlay", () => {
 describe("logo fields in public payloads", () => {
   async function publishedVideoWithLogo(): Promise<string> {
     const id = await createVideo();
-    expect((await patchLogo(id, { widthPct: 40, heightPct: 20, opacity: 0.7 })).status).toBe(200);
+    expect(
+      (await patchLogo(id, { widthPct: 40, heightPct: 20, opacity: 0.7, bottomPct: 12 })).status,
+    ).toBe(200);
     db.exec(
       `UPDATE videos SET is_published = 1, preview_bytes = 100, full_key = 'full/${id}.mp4', blur_key = 'blur/${id}.mp4'
         WHERE id = '${id}'`,
@@ -216,6 +240,7 @@ describe("logo fields in public payloads", () => {
     expect(video?.logoWidthPct).toBe(40);
     expect(video?.logoHeightPct).toBe(20);
     expect(video?.logoOpacity).toBe(0.7);
+    expect(video?.logoBottomPct).toBe(12);
   });
 
   it("/play exposes the per-video logo size", async () => {
@@ -227,6 +252,7 @@ describe("logo fields in public payloads", () => {
     expect(body.logoWidthPct).toBe(40);
     expect(body.logoHeightPct).toBe(20);
     expect(body.logoOpacity).toBe(0.7);
+    expect(body.logoBottomPct).toBe(12);
   });
 });
 
