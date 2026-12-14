@@ -85,6 +85,9 @@ function clampLogo(value: number | undefined, fallback: number, min: number, max
 const logoWidthPct = computed(() => clampLogo(props.video.logoWidthPct, 28, 10, 50));
 const logoHeightPct = computed(() => clampLogo(props.video.logoHeightPct, 13, 5, 25));
 const logoOpacity = computed(() => clampLogo(props.video.logoOpacity, 1, 0.4, 1));
+/** Vertical offset (0011): % of stage height above its bottom edge;
+ *  0 = flush with the frame bottom. Fallback 4 = pre-0011 position. */
+const logoBottomPct = computed(() => clampLogo(props.video.logoBottomPct, 4, 0, 45));
 const rootEl = ref<HTMLDivElement | null>(null);
 const fsMode = ref<"none" | "full" | "theatre">("none");
 
@@ -997,6 +1000,7 @@ onBeforeUnmount(() => {
         :width-pct="logoWidthPct"
         :height-pct="logoHeightPct"
         :opacity="logoOpacity"
+        :bottom-pct="logoBottomPct"
       />
     </div>
 

@@ -12,6 +12,8 @@ const props = defineProps<{
   widthPct: number;
   heightPct: number;
   opacity: number;
+  /** Distance from the stage bottom edge, % of stage height (0011); 0 = flush. */
+  bottomPct: number;
 }>();
 </script>
 
@@ -23,6 +25,7 @@ const props = defineProps<{
       width: `${props.widthPct}%`,
       height: `${props.heightPct}%`,
       opacity: props.opacity,
+      bottom: `${props.bottomPct}%`,
     }"
   >
     <div class="glass-logo-inner">
@@ -36,7 +39,7 @@ const props = defineProps<{
 .glass-logo {
   position: absolute;
   right: 3.5%;
-  bottom: 4%;
+  /* bottom comes from the per-video prop (0% = flush with the stage bottom). */
   z-index: 4;
   display: flex;
   overflow: hidden;
