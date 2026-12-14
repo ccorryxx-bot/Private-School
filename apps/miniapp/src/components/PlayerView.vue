@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "./Icon.vue";
 import AppButton from "./AppButton.vue";
 import GlassLogo from "./GlassLogo.vue";
@@ -164,6 +164,19 @@ const FIRST_FRAME_TIMEOUT_MS = 8000;
 const STALL_SLOW_MS = 5000;
 const STALL_RETRY_MS = 10000;
 const BLUR_PREFETCH_AHEAD_SEC = 20;
+/** A locked viewer's full stream is byte-capped at preview_bytes, so it can
+ * end, stall or error a frame short of previewSec and never reach the
+ * timeupdate switch. Within this slack of previewSec, with nothing buffered
+ * ahead, that counts as the preview end. */
+const PREVIEW_END_SLACK_SEC = 0.5;
+/** Paid-show wall (owner decision 2026-12-15, mockup A). */
+const PAID_SHOW_HOST = "AV-LIVE";
+const WALL_TEASERS: readonly string[] = [
+  "Private room is open. Full access inside.",
+  "Exclusive scene. Only for paid viewers.",
+  "Members only. Don't miss the best part.",
+  "The full show is waiting. Unlock it now.",
+];
 
 /** Lightweight perf events (D20): console only, never tokens/URLs/user ids. */
 type ConnectionLike = { effectiveType?: string; saveData?: boolean };
@@ -241,17 +254,24 @@ function fmt(sec: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-/** Fake-but-stable watcher count for the gold ticket wall: same video id
- * always hashes to the same number in 12..48. Display copy only. */
-function fakeWatchingCount(videoId: string): number {
-  let h = 0;
-  for (let i = 0; i < videoId.length; i++) {
-    h = (h * 31 + videoId.charCodeAt(i)) >>> 0;
-  }
-  return 12 + (h % 37);
-}
-const watchingCount = fakeWatchingCount(props.video.id);
 const profileInitial = computed(() => [...props.profileName][0] ?? "?");
+
+function pickTeaser(prev?: string): string {
+  const pool = prev ? WALL_TEASERS.filter((t) => t !== prev) : WALL_TEASERS;
+  return pool[Math.floor(Math.random() * pool.length)] ?? WALL_TEASERS[0] ?? "";
+}
+const teaser = ref(pickTeaser());
+watch(
+  () => props.showWall,
+  (open) => {
+    if (open) teaser.value = pickTeaser(teaser.value);
+  },
+);
+/** "The show is on" = the real play position of the video behind the blur. */
+const showClock = computed(() => {
+  const s = Math.max(0, Math.floor(currentTime.value));
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+});
 
 function activeEl(): HTMLVideoElement | null {
   return mode.value === "blur" ? blurEl.value : fullEl.value;
@@ -513,6 +533,15 @@ function switchToBlur(emitPayment: boolean): void {
     });
   }
   if (emitPayment) emit("need-payment");
+}
+
+function maybeEndPreview(): boolean {
+  const f = fullEl.value;
+  if (!f || mode.value !== "full" || entitled.value || previewSec.value <= 0) return false;
+  if (f.currentTime < previewSec.value - PREVIEW_END_SLACK_SEC) return false;
+  if ((bufferedAheadSec(f) ?? 0) > 0.3) return false;
+  switchToBlur(true);
+  return true;
 }
 
 async function loadInitial(): Promise<void> {
@@ -851,11 +880,13 @@ function onFullEnded(): void {
   playing.value = false;
   resetStall();
   saveNow(true);
+  maybeEndPreview();
 }
 
 /** Stall-edge handlers (D20): waiting/stalled/seeking begin, playing/canplay end. */
 function onFullWaiting(): void {
   beginStall(fullEl.value, "full");
+  maybeEndPreview();
 }
 function onBlurWaiting(): void {
   beginStall(blurEl.value, "blur");
@@ -889,15 +920,25 @@ function onBlurCanPlay(): void {
 function onFullError(): void {
   if (mode.value !== "full" || fullErrorRecoveryUsed) return;
   fullErrorRecoveryUsed = true;
+  const wasEntitled = entitled.value;
   void (async () => {
     const t = visibleTime();
     const wasPlaying = isPlayingNow();
     try {
       const info = await loadPlay();
       if (!entitled.value) {
-        switchToBlur(false);
-        emit("expired");
-        return;
+        if (wasEntitled) {
+          // The paid 24h window ran out mid-playback: the Expired screen.
+          switchToBlur(false);
+          emit("expired");
+          return;
+        }
+        // Never entitled: the byte-capped preview stream ended. That is the
+        // paywall, not an expiry. Early errors fall through to the recovery.
+        if (previewSec.value > 0 && t >= previewSec.value - PREVIEW_END_SLACK_SEC) {
+          switchToBlur(true);
+          return;
+        }
       }
       applyFullSource(info);
       const f = fullEl.value;
@@ -1138,6 +1179,7 @@ onBeforeUnmount(() => {
 
     <!-- Gold ticket blur wall (B1): full overlay over the blurred layer;
          buy state and handlers stay in App.vue (props/emits only here). -->
+    <Transition name="wall">
     <div v-if="showWall" class="wall-backdrop" @click.self="emit('dismiss')">
       <div class="wall-col">
         <template v-if="isPending">
@@ -1151,8 +1193,8 @@ onBeforeUnmount(() => {
         </template>
         <template v-else>
           <p class="wall-invite">
-            <span class="wall-profile-name">{{ profileName }}</span>
-            တင်ထားတဲ့ video ကို ဆက်ကြည့်မလား?
+            <span class="wall-host">{{ PAID_SHOW_HOST }}</span>
+            invites you to a paid show
           </p>
           <div class="wall-card-wrap">
             <div class="wall-avatar">
@@ -1164,14 +1206,14 @@ onBeforeUnmount(() => {
               />
               <span v-else class="wall-avatar-letter" aria-hidden="true">{{ profileInitial }}</span>
             </div>
-            <span class="wall-locked-badge">
-              <Icon name="lock" :size="12" /> LOCKED
-            </span>
+            <span class="wall-paid-badge">PAID</span>
             <div class="wall-card">
-              <p class="wall-title">“{{ video.title }}”</p>
-              <p class="wall-sub">အခမဲ့ {{ previewSec }} စက္ကန့် ကြည့်ပြီးပြီ — ဆက်ကြည့်ရန် ဖွင့်ပါ</p>
+              <p class="wall-teaser">{{ teaser }}</p>
             </div>
           </div>
+          <p class="wall-showon">
+            The show is on: <b class="wall-clock">{{ showClock }}</b>
+          </p>
           <button
             type="button"
             class="wall-get-btn"
@@ -1179,21 +1221,18 @@ onBeforeUnmount(() => {
             @click="emit('buy')"
           >
             <span v-if="payLoading" class="wall-spinner" aria-hidden="true" />
-            <Icon v-else name="ticket" :size="20" />
-            <span>Get {{ video.price.toLocaleString("en-US") }} {{ video.currency }}</span>
+            <Icon v-else name="play" :size="20" />
+            <span>Watch for {{ video.price.toLocaleString("en-US") }} {{ video.currency }}</span>
           </button>
           <p v-if="payError" class="wall-error">{{ payError }}</p>
           <p class="wall-balance">
             လက်ကျန် · {{ balanceMmk.toLocaleString("en-US") }} MMK
           </p>
-          <p class="wall-watching">
-            <Icon name="eye" :size="18" />
-            <span>{{ watchingCount }} people already watching</span>
-          </p>
           <AppButton variant="ghost" block @click="emit('dismiss')">နောက်မှ ကြည့်မည်</AppButton>
         </template>
       </div>
     </div>
+    </Transition>
   </div>
 </template>
 
@@ -1496,7 +1535,7 @@ onBeforeUnmount(() => {
   position: fixed;
   inset: 0;
   z-index: 30;
-  background: rgba(0, 0, 0, 0.62);
+  background: rgba(0, 0, 0, 0.5);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1530,7 +1569,7 @@ onBeforeUnmount(() => {
   color: var(--text);
 }
 
-.wall-profile-name {
+.wall-host {
   color: var(--amber);
 }
 
@@ -1570,49 +1609,50 @@ onBeforeUnmount(() => {
   color: #201400;
 }
 
-.wall-locked-badge {
+.wall-paid-badge {
   position: relative;
   z-index: 3;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin-top: -14px;
+  margin-top: -12px;
   padding: 3px 12px;
-  border-radius: var(--radius-pill);
-  border: 2px solid var(--amber);
-  background: var(--surface-deep);
-  color: var(--text);
+  border-radius: 8px;
+  background: var(--amber);
+  color: #201400;
   font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.1em;
 }
 
 .wall-card {
   width: 100%;
   margin-top: -16px;
-  padding: 32px 20px 20px;
-  border: 2px solid rgba(255, 194, 26, 0.6);
+  padding: 28px 20px 18px;
+  border: 2px solid var(--amber);
   border-radius: var(--radius-card);
   background: rgba(13, 14, 17, 0.85);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
 }
 
-.wall-title {
-  margin: 0 0 8px;
-  font-size: 18px;
-  font-weight: 700;
-  line-height: 1.45;
+.wall-teaser {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.5;
   color: var(--text);
   overflow-wrap: break-word;
 }
 
-.wall-sub {
+.wall-showon {
   margin: 0;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
-  line-height: 1.55;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.wall-clock {
   color: var(--text);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .wall-get-btn {
@@ -1631,7 +1671,6 @@ onBeforeUnmount(() => {
   font-size: 17px;
   font-weight: 700;
   cursor: pointer;
-  box-shadow: 0 0 28px rgba(255, 194, 26, 0.45);
   transition:
     transform 150ms var(--ease-out),
     opacity 150ms var(--ease-out);
@@ -1670,17 +1709,25 @@ onBeforeUnmount(() => {
   color: var(--text);
 }
 
-.wall-watching {
-  margin: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--text);
-  font-size: 15px;
-  font-weight: 700;
+.wall-enter-active,
+.wall-leave-active {
+  transition: opacity 250ms var(--ease-out);
 }
-
-.wall-watching svg {
-  color: var(--amber);
+.wall-enter-active .wall-col {
+  transition: transform 250ms var(--ease-out);
+}
+.wall-enter-from,
+.wall-leave-to {
+  opacity: 0;
+}
+.wall-enter-from .wall-col {
+  transform: translateY(14px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .wall-enter-active,
+  .wall-leave-active,
+  .wall-enter-active .wall-col {
+    transition: none;
+  }
 }
 </style>
