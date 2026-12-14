@@ -1,6 +1,18 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import Icon from "./Icon.vue";
+import AppButton from "./AppButton.vue";
+import ReactionBar from "./ReactionBar.vue";
+import StatsStrip from "./StatsStrip.vue";
+import ActivityTicker from "./ActivityTicker.vue";
+import PromoSpotlight from "./PromoSpotlight.vue";
+import MoreLikeThis from "./MoreLikeThis.vue";
 import { absUrl, type CatalogVideo } from "../api";
+import {
+  SOCIAL_PROOF_CONFIG,
+  buildActivityItems,
+  getVideoSocialStats,
+} from "../socialSeed";
 
 const props = withDefaults(
   defineProps<{ videos: CatalogVideo[]; balanceMmk: number; title?: string; showBack?: boolean }>(),
@@ -53,6 +65,24 @@ function onKeydown(event: KeyboardEvent, v: CatalogVideo): void {
     emit("open", v);
   }
 }
+
+const social = SOCIAL_PROOF_CONFIG;
+
+function statsFor(v: CatalogVideo) {
+  return getVideoSocialStats(v);
+}
+
+const firstVideo = computed(() => props.videos[0] ?? null);
+const activityItems = computed(() => (firstVideo.value ? buildActivityItems(firstVideo.value) : []));
+const moreVideos = computed(() => props.videos.slice(1));
+
+const ctaLabel = computed(() => {
+  const v = firstVideo.value;
+  if (!v) return "";
+  if (v.state === "active") return "ကြည့်ရန်";
+  if (v.state === "locked") return `ဖွင့်ရန် — ${v.price.toLocaleString("en-US")} MMK`;
+  return "အခြေအနေကြည့်ရန်";
+});
 </script>
 
 <template>
@@ -79,9 +109,8 @@ function onKeydown(event: KeyboardEvent, v: CatalogVideo): void {
     <p v-if="props.videos.length === 0" class="state-text">ဗီဒီယို မရှိသေးဘူး</p>
 
     <div v-else class="catalog-list">
+      <template v-for="(v, idx) in props.videos" :key="v.id">
       <article
-        v-for="v in props.videos"
-        :key="v.id"
         class="card"
         role="button"
         tabindex="0"
@@ -100,6 +129,9 @@ function onKeydown(event: KeyboardEvent, v: CatalogVideo): void {
             <Icon name="play" :size="40" />
             <span class="card-poster-title">{{ v.title }}</span>
           </div>
+          <span v-if="idx === 0 && social.enabled" class="poster-float" aria-hidden="true">❤️</span>
+          <span v-if="idx === 0 && social.enabled" class="poster-float f2" aria-hidden="true">🔥</span>
+          <span v-if="idx === 0 && social.enabled" class="poster-float f3" aria-hidden="true">😮</span>
           <span class="chip card-state-chip" :class="stateChip(v).cls">
             <Icon :name="stateChip(v).icon" :size="14" />
             {{ stateChip(v).label }}
@@ -116,8 +148,52 @@ function onKeydown(event: KeyboardEvent, v: CatalogVideo): void {
             <span v-if="v.previewSec > 0">· အခမဲ့ {{ v.previewSec }} စက္ကန့်</span>
             <span class="card-price">{{ fmtPrice(v) }}</span>
           </div>
+          <ReactionBar
+            v-if="social.enabled && social.showReactions"
+            :reactions="statsFor(v).reactions"
+          />
+          <StatsStrip
+            v-if="social.enabled && social.showStats"
+            :views="statsFor(v).views"
+            :rating="statsFor(v).rating"
+          />
         </div>
       </article>
+
+      <div
+        v-if="idx === 0 && social.enabled && (social.showTicker || social.showPromo)"
+        class="social-below-first"
+      >
+        <ActivityTicker
+          v-if="social.showTicker"
+          :items="activityItems"
+          :interval-ms="social.tickerIntervalMs"
+        />
+        <PromoSpotlight
+          v-if="social.showPromo"
+          :video="firstVideo"
+          :interval-ms="social.promoIntervalMs"
+          @open="emit('open', $event)"
+          @topup="emit('topup')"
+        />
+      </div>
+      </template>
+
+      <MoreLikeThis
+        v-if="social.enabled && social.showMoreLikeThis"
+        :videos="moreVideos"
+        @open="emit('open', $event)"
+      />
+    </div>
+
+    <div
+      v-if="social.enabled && social.showStickyCta && firstVideo"
+      class="catalog-cta"
+    >
+      <AppButton :variant="social.enabled && social.showPromo ? 'secondary' : 'primary'" block @click="emit('open', firstVideo)">
+        <Icon :name="firstVideo.state === 'active' ? 'play' : 'lock'" :size="20" />
+        <span>{{ ctaLabel }}</span>
+      </AppButton>
     </div>
   </div>
 </template>
@@ -272,5 +348,59 @@ function onKeydown(event: KeyboardEvent, v: CatalogVideo): void {
   font-size: 16px;
   font-weight: 700;
   color: var(--text);
+}
+
+.poster-float {
+  position: absolute;
+  right: 16px;
+  bottom: 56px;
+  z-index: 2;
+  font-size: 20px;
+  pointer-events: none;
+  animation: poster-float 3.2s ease-out infinite;
+}
+
+.poster-float.f2 {
+  right: 44px;
+  font-size: 16px;
+  animation-delay: 1s;
+}
+
+.poster-float.f3 {
+  right: 8px;
+  font-size: 15px;
+  animation-delay: 2s;
+}
+
+@keyframes poster-float {
+  0% {
+    transform: translateY(10px) scale(0.8);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-90px) scale(1.15);
+    opacity: 0;
+  }
+}
+
+.social-below-first {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.catalog-cta {
+  position: sticky;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  z-index: 5;
+  margin-top: 18px;
+  padding: 10px;
+  border-radius: var(--radius-pill);
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
 }
 </style>

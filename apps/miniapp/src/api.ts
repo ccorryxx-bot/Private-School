@@ -39,6 +39,12 @@ export interface PaymentInfo {
   instructions: string;
 }
 
+export interface VideoReactions {
+  heart: number;
+  fire: number;
+  wow: number;
+}
+
 export interface CatalogVideo {
   id: string;
   title: string;
@@ -53,6 +59,12 @@ export interface CatalogVideo {
   positionSec: number;
   /** Owning profile id, or null for unassigned videos (server-side grouping, D15). */
   profileId: string | null;
+  /** Social-proof stats (optional; older workers omit them and the client seeds baselines). */
+  views?: number;
+  boughtCount?: number;
+  rating?: number;
+  reactions?: VideoReactions;
+  commentsCount?: number;
 }
 
 /** A profile with its published videos. The "__all__" group is the synthetic
