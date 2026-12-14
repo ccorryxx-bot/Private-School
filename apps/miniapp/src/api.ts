@@ -64,6 +64,10 @@ export interface CatalogVideo {
   logoWidthPct?: number;
   logoHeightPct?: number;
   logoOpacity?: number;
+  /** Vertical offset from the stage bottom, % of stage height (0011); absent on older workers. */
+  logoBottomPct?: number;
+  /** Horizontal offset from the frame right edge, % of frame width (0012); absent on older workers. */
+  logoRightPct?: number;
   /** Owning profile id, or null for unassigned videos (server-side grouping, D15). */
   profileId: string | null;
   /** Content label (0009); absent on older workers. Effective = label ?? profile label. */
@@ -119,6 +123,8 @@ export interface PlayInfo {
   logoWidthPct?: number;
   logoHeightPct?: number;
   logoOpacity?: number;
+  logoBottomPct?: number;
+  logoRightPct?: number;
   window: { startedAt: number | null; expiresAt: number | null };
 }
 
