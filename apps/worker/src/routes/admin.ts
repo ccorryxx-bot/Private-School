@@ -7,6 +7,7 @@ import {
   verifyDashboardPassword,
 } from "../lib/admin-auth";
 import { bytesToHex } from "../lib/encoding";
+import { dispatchProcessPendingWorkflow } from "../lib/github-dispatch";
 import { HttpError, json, readJson } from "../lib/http";
 import {
   abortMultipartUpload,
@@ -555,6 +556,12 @@ async function queueCompletedUpload(
 
   // A fresh upload must never inherit a previous publish decision.
   await env.DB.prepare("UPDATE videos SET is_published = 0 WHERE id = ?1").bind(videoId).run();
+
+  // Event pickup: wake the processor now that the queued job exists. Never
+  // throws and never fails this response (missing token = silent skip; the
+  // 2h cron backstop covers a lost dispatch).
+  await dispatchProcessPendingWorkflow(env);
+
   return json({ job: toJobDto(job), videoId, rawKey: key }, 201);
 }
 

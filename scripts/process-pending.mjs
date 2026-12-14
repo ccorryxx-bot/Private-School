@@ -18,7 +18,9 @@
  *   ENCODE_MODE=auto|always|never (default auto), ENCODE_PRESET (default medium),
  *   ENCODE_CRF (default 23), ENCODE_MAXRATE_KBPS (default 1800),
  *   ENCODE_MAX_SHORT_SIDE (default 720).
- * Flags: --once (one job then exit), --keep-outputs (keep temp dir so the blur
+ * Flags: --once (one job then exit), --drain (claim/process oldest-first until
+ * the queue is empty, capped at MAX_JOBS jobs per run — default 25 — and stops
+ * after 3 consecutive claim failures), --keep-outputs (keep temp dir so the blur
  * file can be watched locally for the blur-strength review).
  */
 import { spawn } from "node:child_process";
@@ -547,32 +549,97 @@ async function processJob(job, ctx) {
   }
 }
 
-function parseArgs(argv) {
+// ------------------------------------------------------------------- drain mode
+
+export const DRAIN_DEFAULT_MAX_JOBS = 25;
+export const DRAIN_MAX_CONSECUTIVE_CLAIM_FAILURES = 3;
+
+/** MAX_JOBS cap for --drain (default 25). Throws on a non-positive-integer. */
+export function readMaxJobs(env = process.env) {
+  const raw = env.MAX_JOBS;
+  if (raw === undefined || String(raw).trim() === "") return DRAIN_DEFAULT_MAX_JOBS;
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n < 1) {
+    throw new Error(`MAX_JOBS must be a positive integer (got ${JSON.stringify(raw)})`);
+  }
+  return n;
+}
+
+/**
+ * Claims and processes jobs oldest-first until the queue is empty.
+ * Stops early at `maxJobs` attempted jobs, or after
+ * `maxConsecutiveClaimFailures` claim errors in a row (a successful claim —
+ * job or empty — resets the counter), so a broken API cannot loop forever.
+ * Returns { processed, reason }: "empty" | "max_jobs" | "claim_failures" | "stopped".
+ */
+export async function drainQueue(
+  { claim, process: processOne },
+  {
+    maxJobs = DRAIN_DEFAULT_MAX_JOBS,
+    maxConsecutiveClaimFailures = DRAIN_MAX_CONSECUTIVE_CLAIM_FAILURES,
+    shouldStop = () => false,
+    onClaimError = () => {},
+  } = {},
+) {
+  let processed = 0;
+  let consecutiveClaimFailures = 0;
+  while (processed < maxJobs) {
+    if (shouldStop()) return { processed, reason: "stopped" };
+    let job;
+    try {
+      job = await claim();
+    } catch (err) {
+      consecutiveClaimFailures += 1;
+      onClaimError(err, consecutiveClaimFailures);
+      if (consecutiveClaimFailures >= maxConsecutiveClaimFailures) {
+        return { processed, reason: "claim_failures", consecutiveClaimFailures };
+      }
+      continue;
+    }
+    consecutiveClaimFailures = 0;
+    if (!job) return { processed, reason: "empty" };
+    await processOne(job);
+    processed += 1;
+  }
+  return { processed, reason: "max_jobs", maxJobs };
+}
+
+export function parseArgs(argv) {
   const flags = new Set();
   let pollSec = Number(process.env.POLL_SEC ?? "10");
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--once" || arg === "--keep-outputs") {
+    if (arg === "--once" || arg === "--drain" || arg === "--keep-outputs") {
       flags.add(arg);
     } else if (arg === "--poll-sec" && argv[i + 1]) {
       pollSec = Number(argv[++i]);
     } else if (arg.startsWith("--poll-sec=")) {
       pollSec = Number(arg.slice("--poll-sec=".length));
     } else if (arg === "--help" || arg === "-h") {
-      console.log("Usage: node scripts/process-pending.mjs [--once] [--keep-outputs] [--poll-sec N]");
+      console.log("Usage: node scripts/process-pending.mjs [--once|--drain] [--keep-outputs] [--poll-sec N]");
       console.log("Env: API_BASE, PROCESSOR_TOKEN, RCLONE_REMOTE (e.g. cf:private-school-media)");
+      console.log("Optional: MAX_JOBS (drain cap per run, default 25)");
       console.log("Optional: ENCODE_MODE, ENCODE_PRESET, ENCODE_CRF, ENCODE_MAXRATE_KBPS, ENCODE_MAX_SHORT_SIDE");
       process.exit(0);
     } else {
       throw new Error(`unknown argument: ${arg}`);
     }
   }
+  if (flags.has("--once") && flags.has("--drain")) {
+    throw new Error("--once and --drain are mutually exclusive");
+  }
   if (!Number.isFinite(pollSec) || pollSec < 1) pollSec = 10;
-  return { once: flags.has("--once"), keepOutputs: flags.has("--keep-outputs"), pollSec };
+  return {
+    once: flags.has("--once"),
+    drain: flags.has("--drain"),
+    keepOutputs: flags.has("--keep-outputs"),
+    pollSec,
+  };
 }
 
 async function main() {
-  const { once, keepOutputs, pollSec } = parseArgs(process.argv.slice(2));
+  const { once, drain, keepOutputs, pollSec } = parseArgs(process.argv.slice(2));
+  const maxJobs = drain ? readMaxJobs(process.env) : DRAIN_DEFAULT_MAX_JOBS;
 
   const apiBase = process.env.API_BASE?.trim();
   const processorToken = process.env.PROCESSOR_TOKEN?.trim();
@@ -598,11 +665,32 @@ async function main() {
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
 
-  console.log(`processor ready (remote=${remote}, mode=${once ? "once" : `poll ${pollSec}s`})`);
+  const modeLabel = once ? "once" : drain ? `drain (max ${maxJobs} jobs)` : `poll ${pollSec}s`;
+  console.log(`processor ready (remote=${remote}, mode=${modeLabel})`);
   console.log(
     `encode: mode=${encodeConfig.mode} preset=${encodeConfig.preset} crf=${encodeConfig.crf} ` +
       `maxrate=${encodeConfig.maxrateKbps}k short<=${encodeConfig.maxShortSide}`,
   );
+  if (drain) {
+    const result = await drainQueue(
+      {
+        claim: async () => (await api("/admin/jobs/next"))?.job ?? null,
+        process: (job) => processJob(job, ctx),
+      },
+      {
+        maxJobs,
+        shouldStop: () => stopping,
+        onClaimError: (err, n) =>
+          console.error(
+            `claim failed (${n}/${DRAIN_MAX_CONSECUTIVE_CLAIM_FAILURES}): ${err.message}`,
+          ),
+      },
+    );
+    console.log(`drain finished: processed=${result.processed} reason=${result.reason}`);
+    // Queue empty / cap reached are normal exits; repeated claim failures mean
+    // the API is unreachable — surface it instead of a green no-op run.
+    if (result.reason === "claim_failures") process.exitCode = 1;
+  } else {
   do {
     let job = null;
     try {
@@ -625,6 +713,7 @@ async function main() {
     await processJob(job, ctx);
     if (once) break;
   } while (!stopping);
+  }
 
   console.log("processor stopped");
 }

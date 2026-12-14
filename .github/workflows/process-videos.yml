@@ -67,7 +67,7 @@ jobs:
           EOF
           chmod 600 "$RUNNER_TEMP/rclone.conf"
 
-      - name: Process pending video
+      - name: Process pending videos
         env:
           API_BASE: https://private-school-api.ccorryxx.workers.dev
           PROCESSOR_TOKEN: ${{ secrets.PROCESSOR_TOKEN }}
@@ -75,4 +75,4 @@ jobs:
           RCLONE_CONFIG: ${{ runner.temp }}/rclone.conf
           # D24 delivery encode. veryfast keeps long videos well inside the job limit.
           ENCODE_PRESET: veryfast
-        run: node scripts/process-pending.mjs --once
+        run: node scripts/process-pending.mjs --drain

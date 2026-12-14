@@ -15,6 +15,10 @@ export interface Env {
   MINI_APP_URL?: string;
   /** Bearer token the local processor script presents to /admin/jobs/* (secret). */
   PROCESSOR_TOKEN?: string;
+  /** Fine-grained PAT (secret) used to fire the process-videos workflow_dispatch
+   *  after a queued job is created. Absent = dispatch silently skipped (the 2h
+   *  cron backstop still picks the job up). Never logged or returned. */
+  GITHUB_DISPATCH_TOKEN?: string;
   /** Raw upload size cap in bytes for the multipart flow. Defaults to 2 GiB. */
   MAX_UPLOAD_BYTES?: string;
   /** R2 S3 endpoint (var), e.g. https://<account>.r2.cloudflarestorage.com. */

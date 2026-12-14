@@ -4,15 +4,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+  DRAIN_DEFAULT_MAX_JOBS,
+  DRAIN_MAX_CONSECUTIVE_CLAIM_FAILURES,
   ENCODE_DEFAULTS,
   assertDurationClose,
   blurDimensions,
   buildBlurArgs,
   buildEncodeArgs,
   chooseEncodePlan,
+  drainQueue,
+  parseArgs,
   parseDurationSec,
   previewBytesFromPackets,
   readEncodeConfig,
+  readMaxJobs,
   remotePath,
   runCommand,
   summarizeSource,
@@ -388,4 +393,111 @@ test("real ffmpeg: smooth blur keeps aspect, no audio, even dims", { skip: ffSki
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+// ------------------------------------------------------------ drain mode (--drain)
+
+/** Fake claim: pops scripted outcomes (job object, null = empty, Error = throw). */
+function fakeClaim(outcomes) {
+  const queue = [...outcomes];
+  const claim = async () => {
+    claim.calls += 1;
+    const next = queue.length > 0 ? queue.shift() : null;
+    if (next instanceof Error) throw next;
+    return next;
+  };
+  claim.calls = 0;
+  return claim;
+}
+
+const fakeProcess = () => {
+  const processOne = async (job) => {
+    processOne.seen.push(job.id);
+    return true;
+  };
+  processOne.seen = [];
+  return processOne;
+};
+
+test("drainQueue processes oldest-first until the queue is empty", async () => {
+  const claim = fakeClaim([{ id: "a" }, { id: "b" }, { id: "c" }, null]);
+  const processOne = fakeProcess();
+  const result = await drainQueue({ claim, process: processOne });
+  assert.deepEqual(processOne.seen, ["a", "b", "c"]);
+  assert.equal(result.processed, 3);
+  assert.equal(result.reason, "empty");
+  assert.equal(claim.calls, 4); // 3 jobs + the empty claim that ends the drain
+});
+
+test("drainQueue on an empty queue processes nothing and exits empty", async () => {
+  const claim = fakeClaim([null]);
+  const processOne = fakeProcess();
+  const result = await drainQueue({ claim, process: processOne });
+  assert.equal(result.processed, 0);
+  assert.equal(result.reason, "empty");
+  assert.deepEqual(processOne.seen, []);
+  assert.equal(claim.calls, 1);
+});
+
+test("drainQueue stops at the MAX_JOBS cap", async () => {
+  const claim = fakeClaim([{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }]);
+  const processOne = fakeProcess();
+  const result = await drainQueue(
+    { claim, process: processOne },
+    { maxJobs: readMaxJobs({ MAX_JOBS: "2" }) },
+  );
+  assert.equal(result.processed, 2);
+  assert.equal(result.reason, "max_jobs");
+  assert.deepEqual(processOne.seen, ["a", "b"]);
+  assert.equal(claim.calls, 2); // capped before claiming a third job
+});
+
+test("drainQueue breaks after 3 consecutive claim failures", async () => {
+  const err = new Error("claim boom");
+  const claim = fakeClaim([err, err, err, { id: "never" }]);
+  const processOne = fakeProcess();
+  const failures = [];
+  const result = await drainQueue(
+    { claim, process: processOne },
+    { onClaimError: (e, n) => failures.push(n) },
+  );
+  assert.equal(result.processed, 0);
+  assert.equal(result.reason, "claim_failures");
+  assert.equal(claim.calls, DRAIN_MAX_CONSECUTIVE_CLAIM_FAILURES);
+  assert.deepEqual(failures, [1, 2, 3]);
+  assert.deepEqual(processOne.seen, []);
+});
+
+test("drainQueue resets the claim-failure counter on a successful claim", async () => {
+  const err = new Error("claim boom");
+  const claim = fakeClaim([err, err, { id: "a" }, err, err, { id: "b" }, null]);
+  const processOne = fakeProcess();
+  const result = await drainQueue({ claim, process: processOne });
+  assert.equal(result.processed, 2);
+  assert.equal(result.reason, "empty");
+  assert.deepEqual(processOne.seen, ["a", "b"]);
+});
+
+test("readMaxJobs defaults to 25 and rejects bad values", () => {
+  assert.equal(readMaxJobs({}), DRAIN_DEFAULT_MAX_JOBS);
+  assert.equal(readMaxJobs({ MAX_JOBS: "  " }), DRAIN_DEFAULT_MAX_JOBS);
+  assert.equal(readMaxJobs({ MAX_JOBS: "7" }), 7);
+  assert.throws(() => readMaxJobs({ MAX_JOBS: "0" }), /MAX_JOBS/);
+  assert.throws(() => readMaxJobs({ MAX_JOBS: "-1" }), /MAX_JOBS/);
+  assert.throws(() => readMaxJobs({ MAX_JOBS: "2.5" }), /MAX_JOBS/);
+  assert.throws(() => readMaxJobs({ MAX_JOBS: "abc" }), /MAX_JOBS/);
+});
+
+test("parseArgs: --drain flag, --once untouched, both together rejected", () => {
+  assert.equal(parseArgs([]).drain, false);
+  assert.equal(parseArgs([]).once, false);
+  assert.deepEqual(
+    { once: parseArgs(["--once"]).once, drain: parseArgs(["--once"]).drain },
+    { once: true, drain: false },
+  );
+  assert.deepEqual(
+    { once: parseArgs(["--drain"]).once, drain: parseArgs(["--drain"]).drain },
+    { once: false, drain: true },
+  );
+  assert.throws(() => parseArgs(["--once", "--drain"]), /mutually exclusive/);
 });

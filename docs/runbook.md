@@ -168,9 +168,37 @@ npx wrangler d1 execute private-school --remote --command "<SQL>"
    owner PC router DNS က `r2.cloudflarestorage.com` lookup မှာ flaky ဖြစ်သောကြောင့်
    GitHub Actions Ubuntu runner က primary ဖြစ်သည်):
 
-   - Repo **Actions** tab → **Process pending video** → **Run workflow**။
-     Logs ကိုလည်း အဲ့ဒီမှာပဲ ကြည့်ပါ။
-   - ဒါမှမဟုတ် ၂ နာရီတစ်ကြိမ် auto-run ဖြစ်သည် (`17 */2 * * *` cron — safety net)။
+   - **Event-triggered pickup (primary)**: upload-complete ဖြင့် queued job
+     တစ်ခု ဖန်တီးပြီးတိုင်း Worker က `process-videos.yml` ကို
+     `workflow_dispatch` ဖြင့် ချက်ချင်း (စက္ကန့်အနည်းငယ်အတွင်း) စတင်ပေးသည်။
+     Workflow run တစ်ခု = `--drain`: oldest queued job မှ စပြီး queue
+     အကုန်သည်အထိ ဆက်တိုက် process လုပ်သည် (run တစ်ခု `MAX_JOBS` —
+     default ၂၅ job — ထက် မကျော်ပါ; claim ၃ ကြိမ်ဆက် fail လျှင် ရပ်သည်)။
+     Job တစ်ခု queued အကြာကြီး ကျန်နေလျှင် Actions tab တွင် run ရှိမရှိ အရင် စစ်ပါ။
+   - **Cron backstop**: ၂ နာရီတစ်ကြိမ် `17 */2 * * *` auto-run ဖြစ်သည်
+     (safety net — GitHub schedule သည် မိနစ် ၃၀ အထိ နောက်ကျနိုင်ပြီး
+     tick လုံးဝ ပျောက်သွားတာလည်း ရှိသောကြောင့် event trigger က primary ဖြစ်သည်)။
+     Dispatch fail လျှင်လည်း upload-complete က အောင်မြင်၍သာ ပြန်သည်
+     (status ကို log သာ လုပ်သည်) — job ကို cron backstop က ဆက်ယူမည်။
+   - **Manual run လည်း ရသေးသည်**: Repo **Actions** tab →
+     **Process pending video** → **Run workflow**။ Logs ကိုလည်း အဲ့ဒီမှာပဲ ကြည့်ပါ။
+   - **`GITHUB_DISPATCH_TOKEN` (Worker secret — အခုမှ ထည့်ရမည့် PAT)**: Token
+     မရှိသေးလျှင် dispatch ကို silent skip လုပ်ပြီး cron backstop သာ အလုပ်လုပ်မည်
+     (code ကို token မတိုင်မီ deploy လုပ်လည်း လုံခြုံသည်)။ Token တည်ဆောက်ရန်:
+     1. GitHub → **Settings** → **Developer settings** →
+        **Fine-grained personal access tokens** → **Generate new token**။
+     2. **Owner = `ccorryxx-bot`**; **Repository access = Private-School only**
+        (Only select repositories ဖြင့် repo တစ်ခုတည်းကိုသာ ရွေးပါ)။
+     3. **Permissions → Repository permissions → Actions = Read and write**။
+     4. **Expiration = 1 year** (recommended; သက်တမ်းကုန်လျှင် အသစ် ထုတ်၍
+        အောက်ပါ secret ကို ပြန် update လုပ်ပါ)။
+     5. Token တန်ဖိုးကို ထုတ်ပြီးသည်နှင့် `apps/worker` မှ အောက်ပါ command
+        ဖြင့် Worker secret အဖြစ် ထည့်ပါ (value ကို prompt တွင်သာ ရိုက်ပါ —
+        git/chat/doc/log တွင် မည်သည့်နေရာမှာမှ မထည့်ပါနှင့်):
+
+        ```
+        npx wrangler secret put GITHUB_DISPATCH_TOKEN
+        ```
    - Secrets များကို repo **Secrets** တွင်သာ ထားသည် — အမည်များမှာ
      `PROCESSOR_TOKEN`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`
      (တန်ဖိုးများကို git/chat/log တွင် မထည့်ပါ)။
@@ -183,6 +211,9 @@ npx wrangler d1 execute private-school --remote --command "<SQL>"
    ```
    node scripts/process-pending.mjs --once
    ```
+
+   Local တွင်လည်း queue အကုန်ကို တစ်ခါတည်း process လုပ်ချင်လျှင် `--once`
+   အစား `--drain` ကို သုံးနိုင်သည် (`MAX_JOBS` cap default ၂၅/run)။
 
    Script သည် raw file ကို download လုပ်၍ source ကို probe လုပ်ပြီး **delivery profile
    သို့ re-encode** လုပ်သည် (D24 — အောက် 6b ကြည့်ပါ၊ source က profile နှင့် ကိုက်ပြီးသား

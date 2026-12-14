@@ -20,6 +20,23 @@ interface S3Call {
 let s3Calls: S3Call[] = [];
 let s3CompleteStatus = 200;
 
+const GITHUB_DISPATCH_TOKEN = "test-github-dispatch-token";
+const GITHUB_DISPATCH_URL =
+  "https://api.github.com/repos/ccorryxx-bot/Private-School/actions/workflows/process-videos.yml/dispatches";
+
+interface GithubDispatchCall {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  body: string | null;
+  /** upload_jobs row count observed at dispatch time (proves ordering). */
+  jobsAtDispatch: number;
+}
+
+let githubDispatchCalls: GithubDispatchCall[] = [];
+let githubDispatchStatus = 204;
+let githubDispatchThrows = false;
+
 /** Stands in for the R2 S3 API: Create returns a fixed upload id, Complete
  *  answers 200 (or s3CompleteStatus), Abort answers 204. */
 function installS3Mock(): void {
@@ -29,6 +46,23 @@ function installS3Mock(): void {
       const url = String(input);
       const method = init?.method ?? "GET";
       s3Calls.push({ url, method });
+      if (url === GITHUB_DISPATCH_URL) {
+        const headers = init?.headers;
+        const headerRecord: Record<string, string> =
+          headers instanceof Headers
+            ? Object.fromEntries(headers.entries())
+            : ((headers as Record<string, string> | undefined) ?? {});
+        githubDispatchCalls.push({
+          url,
+          method,
+          headers: headerRecord,
+          body: typeof init?.body === "string" ? init.body : null,
+          jobsAtDispatch:
+            db.row<{ n: number }>("SELECT COUNT(*) AS n FROM upload_jobs")?.n ?? -1,
+        });
+        if (githubDispatchThrows) throw new Error("network down");
+        return new Response(null, { status: githubDispatchStatus });
+      }
       if (method === "POST" && /[?&]uploads=(&|$)/.test(url)) {
         return new Response(
           "<InitiateMultipartUploadResult><Bucket>private-school-media</Bucket>" +
@@ -61,6 +95,9 @@ beforeEach(async () => {
   r2 = new FakeR2();
   s3Calls = [];
   s3CompleteStatus = 200;
+  githubDispatchCalls = [];
+  githubDispatchStatus = 204;
+  githubDispatchThrows = false;
   installS3Mock();
   adminToken = await loginToken();
 });
@@ -652,6 +689,77 @@ describe("multipart upload endpoints", () => {
     expect(res.status).toBe(404);
     await expect(res.json()).resolves.toEqual({ error: "not_found" });
     expect(db.row<{ n: number }>("SELECT COUNT(*) AS n FROM upload_jobs")?.n).toBe(0);
+  });
+});
+
+describe("github workflow dispatch on upload complete", () => {
+  const dispatchEnv = () => adminEnv({ GITHUB_DISPATCH_TOKEN });
+
+  async function seedAndComplete(env: Env) {
+    const videoId = await createVideo();
+    r2.objects.set(`raw/${videoId}/source.mp4`, new TextEncoder().encode("hello!!"));
+    const res = await completeUpload(
+      videoId,
+      { uploadId: "up-1", parts: [{ partNumber: 1, etag: '"e1"' }], size: 7 },
+      { env },
+    );
+    return { videoId, res };
+  }
+
+  const queuedJobs = () =>
+    db.row<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM upload_jobs WHERE status = 'queued'",
+    )?.n;
+
+  it("dispatches process-videos exactly once, after the job is created", async () => {
+    const { videoId, res } = await seedAndComplete(dispatchEnv());
+    expect(res.status).toBe(201);
+    const body = await res.clone().json();
+    expect(JSON.stringify(body)).not.toContain(GITHUB_DISPATCH_TOKEN);
+
+    expect(githubDispatchCalls).toHaveLength(1);
+    const call = githubDispatchCalls[0]!;
+    expect(call.url).toBe(GITHUB_DISPATCH_URL);
+    expect(call.method).toBe("POST");
+    expect(call.headers.Authorization).toBe(`Bearer ${GITHUB_DISPATCH_TOKEN}`);
+    expect(call.headers.Accept).toBe("application/vnd.github+json");
+    expect(call.body).not.toBeNull();
+    expect(JSON.parse(call.body!)).toEqual({ ref: "main" });
+    // The queued job row already existed when the dispatch fired.
+    expect(call.jobsAtDispatch).toBe(1);
+    expect(queuedJobs()).toBe(1);
+
+    // Idempotent retry returns the existing job and must not dispatch again.
+    const retry = await completeUpload(
+      videoId,
+      { uploadId: "up-1", parts: [{ partNumber: 1, etag: '"e1"' }], size: 7 },
+      { env: dispatchEnv() },
+    );
+    expect(retry.status).toBe(200);
+    expect(githubDispatchCalls).toHaveLength(1);
+  });
+
+  it("skips the dispatch silently when GITHUB_DISPATCH_TOKEN is unset", async () => {
+    const { res } = await seedAndComplete(adminEnv({ GITHUB_DISPATCH_TOKEN: undefined }));
+    expect(res.status).toBe(201);
+    expect(githubDispatchCalls).toHaveLength(0);
+    expect(queuedJobs()).toBe(1);
+  });
+
+  it("still succeeds when the dispatch fetch rejects", async () => {
+    githubDispatchThrows = true;
+    const { res } = await seedAndComplete(dispatchEnv());
+    expect(res.status).toBe(201);
+    expect(githubDispatchCalls).toHaveLength(1);
+    expect(queuedJobs()).toBe(1);
+  });
+
+  it("still succeeds when the dispatch answers non-204", async () => {
+    githubDispatchStatus = 500;
+    const { res } = await seedAndComplete(dispatchEnv());
+    expect(res.status).toBe(201);
+    expect(githubDispatchCalls).toHaveLength(1);
+    expect(queuedJobs()).toBe(1);
   });
 });
 
