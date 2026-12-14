@@ -60,6 +60,10 @@ export interface CatalogVideo {
   startedAt: number | null;
   expiresAt: number | null;
   positionSec: number;
+  /** Per-video AV-LIVE glass logo size (% of player stage, 0010); absent on older workers. */
+  logoWidthPct?: number;
+  logoHeightPct?: number;
+  logoOpacity?: number;
   /** Owning profile id, or null for unassigned videos (server-side grouping, D15). */
   profileId: string | null;
   /** Content label (0009); absent on older workers. Effective = label ?? profile label. */
@@ -111,6 +115,10 @@ export interface PlayInfo {
   resumePositionSec: number;
   previewSec: number;
   durationSec: number;
+  /** Per-video glass logo size (0010); mirrors the catalog payload. */
+  logoWidthPct?: number;
+  logoHeightPct?: number;
+  logoOpacity?: number;
   window: { startedAt: number | null; expiresAt: number | null };
 }
 

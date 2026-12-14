@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import Icon from "./Icon.vue";
 import AppButton from "./AppButton.vue";
+import GlassLogo from "./GlassLogo.vue";
 import {
   absUrl,
   ApiError,
@@ -75,6 +76,15 @@ const stallLong = ref(false);
 /** A stalled player must not show the pause icon as if it were playing. */
 const showPauseIcon = computed(() => playing.value && !buffering.value);
 const posterSrc = props.video.posterUrl ? absUrl(props.video.posterUrl) : null;
+/** Per-video glass logo size (0010): catalog values clamped to the server
+ * bounds, mockup defaults when an older worker omits them. */
+function clampLogo(value: number | undefined, fallback: number, min: number, max: number): number {
+  const n = value !== undefined && Number.isFinite(value) ? value : fallback;
+  return Math.min(max, Math.max(min, n));
+}
+const logoWidthPct = computed(() => clampLogo(props.video.logoWidthPct, 28, 10, 50));
+const logoHeightPct = computed(() => clampLogo(props.video.logoHeightPct, 13, 5, 25));
+const logoOpacity = computed(() => clampLogo(props.video.logoOpacity, 1, 0.4, 1));
 const rootEl = ref<HTMLDivElement | null>(null);
 const fsMode = ref<"none" | "full" | "theatre">("none");
 
@@ -979,6 +989,15 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
+      <!-- AV-LIVE glass logo: UI overlay on the stage (never burned into the
+           video), bottom-right ABOVE the below-stage seek bar and controls.
+           Shown in full/blur/theatre modes; hidden while loading/error. -->
+      <GlassLogo
+        v-if="mode === 'full' || mode === 'blur'"
+        :width-pct="logoWidthPct"
+        :height-pct="logoHeightPct"
+        :opacity="logoOpacity"
+      />
     </div>
 
     <div class="player-bar">
