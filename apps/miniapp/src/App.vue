@@ -651,6 +651,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     v-else-if="screen === 'catalog'"
     :videos="profileVideos"
     :balance-mmk="balanceMmk"
+    :profile-label="selectedProfile?.label ?? null"
     :title="selectedProfile?.name ?? 'ဗီဒီယိုအားလုံး'"
     show-back
     @open="openVideo"

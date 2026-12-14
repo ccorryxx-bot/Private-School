@@ -12,6 +12,14 @@ export const PROFILE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 export const ALL_VIDEOS_PROFILE_ID = "__all__";
 export const ALL_VIDEOS_PROFILE_NAME = "ဗီဒီယိုအားလုံး";
 
+/** Content labels (0009): one optional label per profile/video, NULL = unlabeled. */
+export type ContentLabel = "ai-generation" | "classic" | "honors";
+export const CONTENT_LABELS: ContentLabel[] = ["ai-generation", "classic", "honors"];
+
+export function isContentLabel(value: unknown): value is ContentLabel {
+  return value === "ai-generation" || value === "classic" || value === "honors";
+}
+
 interface CatalogRow {
   id: string;
   title: string;
@@ -21,6 +29,8 @@ interface CatalogRow {
   preview_sec: number;
   poster_key: string | null;
   profile_id: string | null;
+  label: string | null;
+  created_at: number;
   position_sec: number | null;
 }
 
@@ -33,6 +43,8 @@ interface CatalogVideo {
   previewSec: number;
   posterUrl: string | null;
   profileId: string | null;
+  label: ContentLabel | null;
+  createdAt: number;
   state: string;
   startedAt: number | null;
   expiresAt: number | null;
@@ -52,7 +64,7 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
 
   const videos = await env.DB.prepare(
     `SELECT v.id, v.title, v.price, v.currency, v.duration_sec, v.preview_sec, v.poster_key,
-            v.profile_id, p.position_sec
+            v.profile_id, v.label, v.created_at, p.position_sec
        FROM videos v
        LEFT JOIN progress p ON p.video_id = v.id AND p.tg_id = ?1
       WHERE v.is_published = 1
@@ -63,8 +75,8 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
 
   const [{ results: profileRows }, states, paymentInfo] = await Promise.all([
     env.DB.prepare(
-      "SELECT id, name, pic_key FROM profiles ORDER BY sort_order ASC, created_at ASC, id ASC",
-    ).all<{ id: string; name: string; pic_key: string | null }>(),
+      "SELECT id, name, pic_key, label FROM profiles ORDER BY sort_order ASC, created_at ASC, id ASC",
+    ).all<{ id: string; name: string; pic_key: string | null; label: string | null }>(),
     listUserEntitlementStates(env.DB, user.tg_id, now),
     getPaymentInfo(env.DB),
   ]);
@@ -80,6 +92,8 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
       previewSec: v.preview_sec,
       posterUrl: v.poster_key ? `/poster/${v.id}` : null,
       profileId: v.profile_id ?? null,
+      label: isContentLabel(v.label) ? v.label : null,
+      createdAt: v.created_at,
       state: st?.state ?? "locked",
       startedAt: st?.startedAt ?? null,
       expiresAt: st?.expiresAt ?? null,
@@ -90,12 +104,16 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
   // D15 grouping: profiles with at least one published video, plus a synthetic
   // "All Videos" group holding every published video without a (matched)
   // profile — published videos must never be silently hidden.
-  const groups = new Map<string, { id: string; name: string; picUrl: string | null; videos: CatalogVideo[] }>();
+  const groups = new Map<
+    string,
+    { id: string; name: string; picUrl: string | null; label: ContentLabel | null; videos: CatalogVideo[] }
+  >();
   for (const p of profileRows) {
     groups.set(p.id, {
       id: p.id,
       name: p.name,
       picUrl: p.pic_key ? `/profile-pic/${p.id}` : null,
+      label: isContentLabel(p.label) ? p.label : null,
       videos: [],
     });
   }
@@ -107,12 +125,20 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
   }
   const profiles = [...groups.values()]
     .filter((g) => g.videos.length > 0)
-    .map((g) => ({ id: g.id, name: g.name, picUrl: g.picUrl, videoCount: g.videos.length, videos: g.videos }));
+    .map((g) => ({
+      id: g.id,
+      name: g.name,
+      picUrl: g.picUrl,
+      label: g.label,
+      videoCount: g.videos.length,
+      videos: g.videos,
+    }));
   if (unassigned.length > 0) {
     profiles.push({
       id: ALL_VIDEOS_PROFILE_ID,
       name: ALL_VIDEOS_PROFILE_NAME,
       picUrl: null,
+      label: null,
       videoCount: unassigned.length,
       videos: unassigned,
     });

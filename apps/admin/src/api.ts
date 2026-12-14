@@ -1,3 +1,6 @@
+/** Content labels (worker 0009). */
+export type ContentLabel = "ai-generation" | "classic" | "honors";
+
 export interface AdminJob {
   id: string;
   videoId: string;
@@ -23,6 +26,7 @@ export interface AdminVideo {
   blurKey: string;
   posterKey: string | null;
   profileId: string | null;
+  label: ContentLabel | null;
   isPublished: boolean;
   createdAt: number;
   displayStatus: string;
@@ -35,6 +39,7 @@ export interface AdminProfile {
   picKey: string | null;
   /** Relative path served by the worker (`/profile-pic/:id`), or null. */
   picUrl: string | null;
+  label: ContentLabel | null;
   sortOrder: number;
   createdAt: number;
 }
@@ -146,6 +151,8 @@ export function createVideo(input: {
   previewSec: number;
   /** Owning profile id; omitted/null = unassigned (All Videos). */
   profileId?: string | null;
+  /** Content label (0009); omitted/null = unlabeled. */
+  label?: ContentLabel | null;
 }): Promise<{ video: AdminVideo }> {
   return apiJson<{ video: AdminVideo }>("/admin/videos", {
     method: "POST",
@@ -155,6 +162,7 @@ export function createVideo(input: {
       currency: input.currency ?? "MMK",
       preview_sec: input.previewSec,
       ...(input.profileId ? { profile_id: input.profileId } : {}),
+      ...(input.label ? { label: input.label } : {}),
     }),
   });
 }
@@ -168,10 +176,13 @@ export function listProfiles(): Promise<{ profiles: AdminProfile[] }> {
   return apiJson<{ profiles: AdminProfile[] }>("/admin/profiles");
 }
 
-export function createProfile(name: string): Promise<{ profile: AdminProfile }> {
+export function createProfile(
+  name: string,
+  label?: ContentLabel | null,
+): Promise<{ profile: AdminProfile }> {
   return apiJson<{ profile: AdminProfile }>("/admin/profiles", {
     method: "POST",
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({ name, ...(label ? { label } : {}) }),
   });
 }
 

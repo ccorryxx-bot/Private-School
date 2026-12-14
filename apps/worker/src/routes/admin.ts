@@ -21,7 +21,7 @@ import {
 } from "../lib/s3";
 import { adminSessionSecret } from "../lib/secrets";
 import { getPaymentInfo, parsePaymentInfoInput, updatePaymentInfo } from "../lib/settings";
-import { PROFILE_ID_RE } from "./videos";
+import { isContentLabel, PROFILE_ID_RE, type ContentLabel } from "./videos";
 
 /**
  * Phase 2 admin dashboard API (/admin/*).
@@ -57,6 +57,7 @@ interface VideoRow {
   blur_key: string;
   poster_key: string | null;
   profile_id: string | null;
+  label: string | null;
   is_published: number;
   created_at: number;
 }
@@ -65,6 +66,7 @@ interface ProfileRow {
   id: string;
   name: string;
   pic_key: string | null;
+  label: string | null;
   sort_order: number;
   created_at: number;
 }
@@ -83,8 +85,16 @@ interface JobRow {
 }
 
 const VIDEO_COLS =
-  "id, title, price, currency, duration_sec, preview_sec, preview_bytes, full_key, blur_key, poster_key, profile_id, is_published, created_at";
-const PROFILE_COLS = "id, name, pic_key, sort_order, created_at";
+  "id, title, price, currency, duration_sec, preview_sec, preview_bytes, full_key, blur_key, poster_key, profile_id, label, is_published, created_at";
+const PROFILE_COLS = "id, name, pic_key, label, sort_order, created_at";
+
+/** Optional `label` body field (0009): absent/empty = NULL, anything else must be a known label. */
+function parseLabelInput(body: Record<string, unknown>): ContentLabel | null {
+  const raw = typeof body.label === "string" ? body.label.trim() : "";
+  if (raw === "") return null;
+  if (!isContentLabel(raw)) throw new HttpError(400, "bad_label");
+  return raw;
+}
 const JOB_COLS =
   "id, video_id, raw_key, status, error_text, created_by, created_at, updated_at, started_at, finished_at";
 
@@ -117,6 +127,7 @@ function toVideoDto(video: VideoRow, job: JobRow | null): Record<string, unknown
     blurKey: video.blur_key,
     posterKey: video.poster_key,
     profileId: video.profile_id ?? null,
+    label: isContentLabel(video.label) ? video.label : null,
     isPublished: video.is_published === 1,
     createdAt: video.created_at,
     displayStatus,
@@ -134,6 +145,7 @@ function toProfileDto(profile: ProfileRow): Record<string, unknown> {
     name: profile.name,
     picKey: profile.pic_key,
     picUrl: profile.pic_key ? `/profile-pic/${profile.id}` : null,
+    label: isContentLabel(profile.label) ? profile.label : null,
     sortOrder: profile.sort_order,
     createdAt: profile.created_at,
   };
@@ -246,7 +258,7 @@ async function handleListVideos(req: Request, env: Env, now: number): Promise<Re
   };
   const { results } = await env.DB.prepare(
     `SELECT v.id, v.title, v.price, v.currency, v.duration_sec, v.preview_sec,
-            v.preview_bytes, v.full_key, v.blur_key, v.poster_key, v.profile_id, v.is_published, v.created_at,
+            v.preview_bytes, v.full_key, v.blur_key, v.poster_key, v.profile_id, v.label, v.is_published, v.created_at,
             j.id AS job_id, j.video_id AS job_video_id, j.raw_key AS job_raw_key,
             j.status AS job_status, j.error_text AS job_error_text,
             j.created_by AS job_created_by, j.created_at AS job_created_at,
@@ -280,7 +292,7 @@ async function handleListVideos(req: Request, env: Env, now: number): Promise<Re
   return json({ videos });
 }
 
-/** POST /admin/videos {title, price, currency?, preview_sec, profileId?, id?} — creates the draft row. */
+/** POST /admin/videos {title, price, currency?, preview_sec, profileId?, label?, id?} — creates the draft row. */
 async function handleCreateVideo(req: Request, env: Env, now: number): Promise<Response> {
   const admin = await requireAdmin(req, env, now);
   const body = await readJson(req);
@@ -310,6 +322,9 @@ async function handleCreateVideo(req: Request, env: Env, now: number): Promise<R
     if (!(await getProfile(env, profileIdRaw))) throw new HttpError(400, "bad_profile_id");
     profileId = profileIdRaw;
   }
+  // Optional content label (0009). Absent = NULL; the processor's complete-job
+  // UPDATE never touches this column, so the draft value survives processing.
+  const label = parseLabelInput(body);
   let id: string;
   if (requestedId) {
     if (!VIDEO_ID_RE.test(requestedId)) throw new HttpError(400, "bad_id");
@@ -328,11 +343,11 @@ async function handleCreateVideo(req: Request, env: Env, now: number): Promise<R
   // fills the real values. Publish is gated on a ready job, so placeholders never ship.
   const video = await env.DB.prepare(
     `INSERT INTO videos (id, title, price, currency, duration_sec, preview_sec,
-                         preview_bytes, full_key, blur_key, poster_key, profile_id, is_published, created_at)
-     VALUES (?1, ?2, ?3, ?4, 1, ?5, 0, '', '', NULL, ?6, 0, ?7)
+                         preview_bytes, full_key, blur_key, poster_key, profile_id, is_published, created_at, label)
+     VALUES (?1, ?2, ?3, ?4, 1, ?5, 0, '', '', NULL, ?6, 0, ?7, ?8)
      RETURNING ${VIDEO_COLS}`,
   )
-    .bind(id, title, price, currency, previewSec, profileId, now)
+    .bind(id, title, price, currency, previewSec, profileId, now, label)
     .first<VideoRow>();
   if (!video) throw new HttpError(500, "video_create_failed");
 
@@ -779,7 +794,7 @@ async function handleListProfiles(req: Request, env: Env, now: number): Promise<
   return json({ profiles: results.map(toProfileDto) });
 }
 
-/** POST /admin/profiles {name, sortOrder?} — creates a profile (pic uploaded separately). */
+/** POST /admin/profiles {name, sortOrder?, label?} — creates a profile (pic uploaded separately). */
 async function handleCreateProfile(req: Request, env: Env, now: number): Promise<Response> {
   await requireAdmin(req, env, now);
   const body = await readJson(req);
@@ -800,12 +815,14 @@ async function handleCreateProfile(req: Request, env: Env, now: number): Promise
   }
   if (await getProfile(env, id)) throw new HttpError(409, "profile_exists");
 
+  const label = parseLabelInput(body);
+
   const profile = await env.DB.prepare(
-    `INSERT INTO profiles (id, name, pic_key, sort_order, created_at)
-     VALUES (?1, ?2, NULL, ?3, ?4)
+    `INSERT INTO profiles (id, name, pic_key, sort_order, created_at, label)
+     VALUES (?1, ?2, NULL, ?3, ?4, ?5)
      RETURNING ${PROFILE_COLS}`,
   )
-    .bind(id, name, sortOrder, now)
+    .bind(id, name, sortOrder, now, label)
     .first<ProfileRow>();
   if (!profile) throw new HttpError(500, "profile_create_failed");
   return json({ profile: toProfileDto(profile) }, 201);

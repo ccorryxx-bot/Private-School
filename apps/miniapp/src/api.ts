@@ -45,6 +45,9 @@ export interface VideoReactions {
   wow: number;
 }
 
+/** Content labels (worker 0009): one optional label per profile/video, null = unlabeled. */
+export type ContentLabel = "ai-generation" | "classic" | "honors";
+
 export interface CatalogVideo {
   id: string;
   title: string;
@@ -59,6 +62,10 @@ export interface CatalogVideo {
   positionSec: number;
   /** Owning profile id, or null for unassigned videos (server-side grouping, D15). */
   profileId: string | null;
+  /** Content label (0009); absent on older workers. Effective = label ?? profile label. */
+  label?: ContentLabel | null;
+  /** Epoch seconds when the video row was created; absent on older workers. */
+  createdAt?: number;
   /** Social-proof stats (optional; older workers omit them and the client seeds baselines). */
   views?: number;
   boughtCount?: number;
@@ -73,6 +80,8 @@ export interface ProfileGroup {
   id: string;
   name: string;
   picUrl: string | null;
+  /** Content label (0009); absent on older workers. Effective label falls back to videos. */
+  label?: ContentLabel | null;
   videoCount: number;
   videos: CatalogVideo[];
 }

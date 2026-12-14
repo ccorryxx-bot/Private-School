@@ -7,7 +7,8 @@ import StatsStrip from "./StatsStrip.vue";
 import ActivityTicker from "./ActivityTicker.vue";
 import PromoSpotlight from "./PromoSpotlight.vue";
 import MoreLikeThis from "./MoreLikeThis.vue";
-import { absUrl, type CatalogVideo } from "../api";
+import { absUrl, type CatalogVideo, type ContentLabel } from "../api";
+import { LABEL_META, effectiveVideoLabel } from "../labels";
 import {
   SOCIAL_PROOF_CONFIG,
   buildActivityItems,
@@ -15,8 +16,15 @@ import {
 } from "../socialSeed";
 
 const props = withDefaults(
-  defineProps<{ videos: CatalogVideo[]; balanceMmk: number; title?: string; showBack?: boolean }>(),
-  { title: "ဗီဒီယိုများ", showBack: false },
+  defineProps<{
+    videos: CatalogVideo[];
+    balanceMmk: number;
+    title?: string;
+    showBack?: boolean;
+    /** Owning profile label (0009); card chip falls back to it per video. */
+    profileLabel?: ContentLabel | null;
+  }>(),
+  { title: "ဗီဒီယိုများ", showBack: false, profileLabel: null },
 );
 const emit = defineEmits<{ open: [video: CatalogVideo]; topup: []; back: [] }>();
 
@@ -29,6 +37,10 @@ function fmtDuration(sec: number): string {
 
 function fmtPrice(v: CatalogVideo): string {
   return `${v.price.toLocaleString("en-US")} ${v.currency}`;
+}
+
+function labelOf(v: CatalogVideo): ContentLabel | null {
+  return effectiveVideoLabel(v, props.profileLabel);
 }
 
 function remainingHours(expiresAt: number | null): number | null {
@@ -129,6 +141,14 @@ const ctaLabel = computed(() => {
             <Icon name="play" :size="40" />
             <span class="card-poster-title">{{ v.title }}</span>
           </div>
+          <span
+            v-if="labelOf(v)"
+            class="chip card-label-chip"
+            :style="{
+              color: LABEL_META[labelOf(v)!].color,
+              borderColor: LABEL_META[labelOf(v)!].color,
+            }"
+          ><Icon :name="LABEL_META[labelOf(v)!].icon" :size="12" />{{ LABEL_META[labelOf(v)!].chipText }}</span>
           <span v-if="idx === 0 && social.enabled" class="poster-float" aria-hidden="true">❤️</span>
           <span v-if="idx === 0 && social.enabled" class="poster-float f2" aria-hidden="true">🔥</span>
           <span v-if="idx === 0 && social.enabled" class="poster-float f3" aria-hidden="true">😮</span>
@@ -307,6 +327,25 @@ const ctaLabel = computed(() => {
   position: absolute;
   left: 10px;
   bottom: 10px;
+}
+
+.card-label-chip {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  padding: 4px 7px;
+  white-space: nowrap;
+  border: 2px solid;
+  background: rgba(10, 11, 14, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
 .card-progress {

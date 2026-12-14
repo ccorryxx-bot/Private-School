@@ -76,19 +76,19 @@ async function createProfile(name: string, extra: Record<string, unknown> = {}):
   return ((await res.json()) as { profile: ProfileDto }).profile;
 }
 
-function seedProfile(id: string, name: string, opts: { picKey?: string | null; sortOrder?: number; createdAt?: number } = {}): void {
+function seedProfile(id: string, name: string, opts: { picKey?: string | null; sortOrder?: number; createdAt?: number; label?: string | null } = {}): void {
   db.exec(
-    `INSERT INTO profiles (id, name, pic_key, sort_order, created_at)
-     VALUES ('${id}', '${name}', ${opts.picKey ? `'${opts.picKey}'` : "NULL"}, ${opts.sortOrder ?? 0}, ${opts.createdAt ?? NOW})`,
+    `INSERT INTO profiles (id, name, pic_key, sort_order, created_at, label)
+     VALUES ('${id}', '${name}', ${opts.picKey ? `'${opts.picKey}'` : "NULL"}, ${opts.sortOrder ?? 0}, ${opts.createdAt ?? NOW}, ${opts.label ? `'${opts.label}'` : "NULL"})`,
   );
 }
 
-function seedVideo(id: string, opts: { profileId?: string | null; published?: number } = {}): void {
+function seedVideo(id: string, opts: { profileId?: string | null; published?: number; label?: string | null; createdAt?: number } = {}): void {
   db.exec(
     `INSERT INTO videos (id, title, price, currency, duration_sec, preview_sec, preview_bytes,
-                         full_key, blur_key, poster_key, profile_id, is_published, created_at)
+                         full_key, blur_key, poster_key, profile_id, label, is_published, created_at)
      VALUES ('${id}', 'Video ${id}', 5000, 'MMK', 100, 10, 100,
-             'full/${id}.mp4', 'blur/${id}.mp4', NULL, ${opts.profileId ? `'${opts.profileId}'` : "NULL"}, ${opts.published ?? 1}, ${NOW})`,
+             'full/${id}.mp4', 'blur/${id}.mp4', NULL, ${opts.profileId ? `'${opts.profileId}'` : "NULL"}, ${opts.label ? `'${opts.label}'` : "NULL"}, ${opts.published ?? 1}, ${opts.createdAt ?? NOW})`,
   );
 }
 
@@ -406,5 +406,85 @@ describe("catalog profile grouping", () => {
     const token = await userToken(77);
     db.exec("UPDATE users SET is_banned = 1 WHERE tg_id = 77");
     expect((await call("GET", "/api/videos", { token })).status).toBe(403);
+  });
+});
+
+describe("content labels (0009)", () => {
+  const base = { title: "Clip", price: 5000, preview_sec: 30 };
+
+  it("stores a profile label at creation and exposes it on the DTO", async () => {
+    const res = await call("POST", "/admin/profiles", {
+      token: adminToken,
+      json: { name: "Kate", label: "ai-generation" },
+    });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { profile: { id: string; label: string | null } };
+    expect(body.profile.label).toBe("ai-generation");
+    expect(db.row<{ label: string | null }>("SELECT label FROM profiles")?.label).toBe("ai-generation");
+  });
+
+  it("defaults profile and video labels to null when omitted", async () => {
+    const profile = await createProfile("Kate");
+    const res = await call("POST", "/admin/videos", {
+      token: adminToken,
+      json: { ...base, profileId: profile.id },
+    });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { video: { label: string | null } };
+    expect(body.video.label).toBeNull();
+  });
+
+  it("stores a video label at draft creation", async () => {
+    const res = await call("POST", "/admin/videos", {
+      token: adminToken,
+      json: { ...base, label: "honors" },
+    });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { video: { label: string | null } };
+    expect(body.video.label).toBe("honors");
+    expect(db.row<{ label: string | null }>("SELECT label FROM videos")?.label).toBe("honors");
+  });
+
+  it("rejects invalid labels on profile and video create with 400 bad_label", async () => {
+    const badProfile = await call("POST", "/admin/profiles", {
+      token: adminToken,
+      json: { name: "Kate", label: "vip" },
+    });
+    expect(badProfile.status).toBe(400);
+    await expect(badProfile.json()).resolves.toEqual({ error: "bad_label" });
+
+    const badVideo = await call("POST", "/admin/videos", {
+      token: adminToken,
+      json: { ...base, label: "VIP" },
+    });
+    expect(badVideo.status).toBe(400);
+    await expect(badVideo.json()).resolves.toEqual({ error: "bad_label" });
+
+    expect(db.row<{ n: number }>("SELECT COUNT(*) AS n FROM profiles")?.n).toBe(0);
+    expect(db.row<{ n: number }>("SELECT COUNT(*) AS n FROM videos")?.n).toBe(0);
+  });
+
+  it("exposes per-profile and per-video labels plus createdAt in the catalog", async () => {
+    const token = await userToken();
+    seedProfile("p1", "First", { label: "classic" });
+    seedVideo("v-p1", { profileId: "p1", label: "ai-generation", createdAt: NOW - 100 });
+    seedVideo("v-free", { createdAt: NOW - 50 });
+
+    const res = await call("GET", "/api/videos", { token });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      videos: { id: string; label: string | null; createdAt: number }[];
+      profiles: { id: string; label: string | null; videos: { id: string }[] }[];
+    };
+    const flat = body.videos.find((v) => v.id === "v-p1");
+    expect(flat?.label).toBe("ai-generation");
+    expect(flat?.createdAt).toBe(NOW - 100);
+    expect(body.videos.find((v) => v.id === "v-free")?.label).toBeNull();
+
+    const [grouped, all] = body.profiles;
+    expect(grouped?.id).toBe("p1");
+    expect(grouped?.label).toBe("classic");
+    expect(all?.id).toBe("__all__");
+    expect(all?.label).toBeNull();
   });
 });

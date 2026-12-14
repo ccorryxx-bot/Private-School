@@ -1,10 +1,81 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import BrandLogo from "./BrandLogo.vue";
 import Icon from "./Icon.vue";
-import { absUrl, type ProfileGroup } from "../api";
+import { absUrl, type ContentLabel, type ProfileGroup } from "../api";
+import { LABEL_META, effectiveProfileLabel } from "../labels";
 
 const props = defineProps<{ profiles: ProfileGroup[]; balanceMmk: number }>();
 const emit = defineEmits<{ open: [profile: ProfileGroup]; topup: [] }>();
+
+const LABEL_ORDER: (ContentLabel | null)[] = ["ai-generation", "classic", "honors", null];
+const NEW_WINDOW_SEC = 7 * 86400;
+
+interface LabelSection {
+  key: ContentLabel | null;
+  title: string;
+  profiles: ProfileGroup[];
+  videoCount: number;
+  isNew: boolean;
+}
+
+function labelOf(p: ProfileGroup): ContentLabel | null {
+  return effectiveProfileLabel(p);
+}
+
+function plural(n: number, one: string, many: string): string {
+  return n === 1 ? one : many;
+}
+
+const sections = computed<LabelSection[]>(() => {
+  const byLabel = new Map<ContentLabel | null, ProfileGroup[]>(
+    LABEL_ORDER.map((key) => [key, []]),
+  );
+  for (const p of props.profiles) {
+    const key = effectiveProfileLabel(p);
+    byLabel.get(key)?.push(p);
+  }
+
+  // NEW badge: the section holding the most recently added video overall,
+  // only when that video is within the last 7 days (createdAt from payload).
+  const nowSec = Math.floor(Date.now() / 1000);
+  let newestAt = -1;
+  let newestLabel: ContentLabel | null = null;
+  for (const p of props.profiles) {
+    const key = effectiveProfileLabel(p);
+    for (const v of p.videos) {
+      const ca = v.createdAt ?? 0;
+      if (ca > newestAt) {
+        newestAt = ca;
+        newestLabel = key;
+      }
+    }
+  }
+  const newLabel: ContentLabel | null =
+    newestAt > 0 && nowSec - newestAt <= NEW_WINDOW_SEC ? newestLabel : null;
+  const hasNew = newestAt > 0 && nowSec - newestAt <= NEW_WINDOW_SEC;
+
+  const result: LabelSection[] = [];
+  for (const key of LABEL_ORDER) {
+    const list = byLabel.get(key) ?? [];
+    // Empty sections hidden, except Honors which shows its placeholder note.
+    if (list.length === 0 && key !== "honors") continue;
+    result.push({
+      key,
+      title: key ? LABEL_META[key].sectionTitle : "Others",
+      profiles: list,
+      videoCount: list.reduce((sum, p) => sum + (p.videoCount ?? p.videos.length), 0),
+      isNew: hasNew && key === newLabel,
+    });
+  }
+  return result;
+});
+
+function countText(s: LabelSection): string {
+  const pn = s.profiles.length;
+  const vn = s.videoCount;
+  return `${pn} ${plural(pn, "profile", "profiles")} · ${vn} ${plural(vn, "video", "videos")}`;
+}
 
 function initial(name: string): string {
   return [...name][0] ?? "?";
@@ -30,26 +101,61 @@ function onKeydown(event: KeyboardEvent, p: ProfileGroup): void {
 
     <p v-if="props.profiles.length === 0" class="state-text">ဗီဒီယို မရှိသေးဘူး</p>
 
-    <div v-else class="profiles-grid">
-      <button
-        v-for="p in props.profiles"
-        :key="p.id"
-        type="button"
-        class="profile-card"
-        @click="emit('open', p)"
-        @keydown="onKeydown($event, p)"
-      >
-        <img
-          v-if="p.picUrl"
-          :src="absUrl(p.picUrl)"
-          :alt="p.name"
-          class="profile-pic"
-          loading="lazy"
-        />
-        <span v-else class="profile-pic-fallback" aria-hidden="true">{{ initial(p.name) }}</span>
-        <span class="chip profile-count-chip">{{ p.videoCount }} ဗီဒီယို</span>
-        <span class="chip profile-name-chip">{{ p.name }}</span>
-      </button>
+    <div v-else class="label-sections">
+      <section v-for="s in sections" :key="s.key ?? 'others'" class="label-section">
+        <div class="section-head">
+          <span
+            class="section-badge"
+            :style="{
+              color: s.key ? LABEL_META[s.key].color : '#d1d5db',
+              borderColor: s.key ? LABEL_META[s.key].color : 'rgba(255, 255, 255, 0.35)',
+            }"
+            aria-hidden="true"
+          >
+            <Icon :name="s.key ? LABEL_META[s.key].icon : 'tag'" :size="18" />
+          </span>
+          <h2 class="section-title">{{ s.title }}</h2>
+          <span v-if="s.isNew" class="new-badge">NEW</span>
+          <span v-if="s.profiles.length > 0" class="section-count">{{ countText(s) }}</span>
+        </div>
+
+        <div v-if="s.key === 'honors' && s.profiles.length === 0" class="honors-placeholder">
+          <span class="honors-badge" aria-hidden="true"><Icon name="trophy" :size="26" /></span>
+          <div class="honors-text">
+            <div class="honors-title">Honors</div>
+            <div class="honors-sub">Premium curated collection</div>
+          </div>
+        </div>
+
+        <div v-if="s.profiles.length > 0" class="profiles-grid">
+          <button
+            v-for="p in s.profiles"
+            :key="p.id"
+            type="button"
+            class="profile-card"
+            @click="emit('open', p)"
+            @keydown="onKeydown($event, p)"
+          >
+            <img
+              v-if="p.picUrl"
+              :src="absUrl(p.picUrl)"
+              :alt="p.name"
+              class="profile-pic"
+              loading="lazy"
+            />
+            <span v-else class="profile-pic-fallback" aria-hidden="true">{{ initial(p.name) }}</span>
+            <span
+              v-if="labelOf(p)"
+              class="chip profile-label-chip"
+              :style="{
+                color: LABEL_META[labelOf(p)!].color,
+                borderColor: LABEL_META[labelOf(p)!].color,
+              }"
+            ><Icon :name="LABEL_META[labelOf(p)!].icon" :size="11" />{{ LABEL_META[labelOf(p)!].chipText }}</span>
+            <span class="chip profile-count-chip">{{ p.videoCount }} {{ plural(p.videoCount, "Video", "Videos") }}</span>
+          </button>
+        </div>
+      </section>
     </div>
   </div>
 </template>
@@ -87,6 +193,96 @@ function onKeydown(event: KeyboardEvent, p: ProfileGroup): void {
 
 .balance-chip:active {
   transform: scale(0.97);
+}
+
+.label-section {
+  margin-top: 26px;
+}
+
+.label-section:first-child {
+  margin-top: 0;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.section-badge {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  border: 2px solid;
+  background: rgba(255, 255, 255, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.section-title {
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--text);
+  margin: 0;
+  letter-spacing: 0.01em;
+}
+
+.new-badge {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #0a0f05;
+  background: var(--lime);
+  padding: 3px 8px;
+  border-radius: 999px;
+  flex: none;
+}
+
+.section-count {
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.62);
+  white-space: nowrap;
+}
+
+.honors-placeholder {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border: 2px solid rgba(227, 179, 65, 0.35);
+  background: rgba(227, 179, 65, 0.07);
+  border-radius: var(--radius-card);
+  padding: 18px;
+}
+
+.honors-badge {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(227, 179, 65, 0.14);
+  border: 2px solid rgba(227, 179, 65, 0.45);
+  color: #e3b341;
+  flex: none;
+}
+
+.honors-title {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.honors-sub {
+  font-size: 14px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.72);
+  margin-top: 2px;
 }
 
 .profiles-grid {
@@ -135,23 +331,31 @@ function onKeydown(event: KeyboardEvent, p: ProfileGroup): void {
   line-height: 1.4;
 }
 
-.profile-count-chip {
+.profile-label-chip {
   position: absolute;
-  top: 10px;
-  right: 10px;
-  font-size: 14px;
-  font-weight: 700;
+  top: 8px;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  padding: 4px 6px;
+  border: 2px solid;
+  background: rgba(10, 11, 14, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  white-space: nowrap;
 }
 
-.profile-name-chip {
+.profile-count-chip {
   position: absolute;
-  left: 10px;
-  bottom: 10px;
-  max-width: calc(100% - 20px);
-  font-size: 15px;
+  top: 8px;
+  right: 8px;
+  font-size: 11.5px;
   font-weight: 700;
+  padding: 4px 7px;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 </style>

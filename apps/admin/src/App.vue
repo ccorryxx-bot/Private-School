@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   ApiError,
   createProfile,
@@ -17,6 +17,7 @@ import {
   uploadFileMultipart,
   uploadProfilePic,
   type AdminMe,
+  type ContentLabel,
   type AdminProfile,
   type AdminVideo,
   type PaymentInfo,
@@ -45,6 +46,8 @@ const title = ref("");
 const price = ref<number | string>("");
 const currency = ref("MMK");
 const previewSec = ref<number | string>(30);
+/** Tag for the next video upload; follows the selected profile's label (else Classic). */
+const videoLabel = ref<ContentLabel>("classic");
 const file = ref<File | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const uploading = ref(false);
@@ -58,6 +61,8 @@ const busyIds = ref<string[]>([]);
 const profiles = ref<AdminProfile[]>([]);
 /** Selected profile for the next video upload; "" = Unassigned (All Videos). */
 const selectedProfileId = ref<string>("");
+/** Label for a new profile; "" = unlabeled. */
+const newProfileLabel = ref<ContentLabel | "">("");
 const newProfileName = ref("");
 const newProfilePic = ref<File | null>(null);
 const newProfilePicInput = ref<HTMLInputElement | null>(null);
@@ -124,6 +129,8 @@ function humanError(err: unknown): string {
         return "Currency ကို 3–5 letters ထည့်ပါ";
       case "bad_profile_id":
         return "Profile မမှန်ဘူး — profile ပြန်ရွေးပါ";
+      case "bad_label":
+        return "Label မမှန်ဘူး — AI-Generation / Classic / Honors ထဲက ရွေးပါ";
       case "bad_name":
         return "Profile အမည် ထည့်ပါ (1–100)";
       case "bad_file":
@@ -174,6 +181,11 @@ const previewOverSlider = computed(() => {
 const selectedProfile = computed<AdminProfile | null>(
   () => profiles.value.find((p) => p.id === selectedProfileId.value) ?? null,
 );
+
+// Upload tag follows the selected profile: its label when set, else Classic.
+watch(selectedProfile, (p) => {
+  videoLabel.value = p?.label ?? "classic";
+});
 
 const priceLabel = computed(() => {
   const p = toInt(price.value);
@@ -290,7 +302,7 @@ async function submitNewProfile() {
   }
   profileBusy.value = true;
   try {
-    let profile = (await createProfile(name)).profile;
+    let profile = (await createProfile(name, newProfileLabel.value || null)).profile;
     mergeProfile(profile);
     if (newProfilePic.value) {
       profile = (await uploadProfilePic(profile.id, newProfilePic.value)).profile;
@@ -390,6 +402,7 @@ async function submit() {
         currency: currency.value,
         previewSec: toInt(previewSec.value) as number,
         profileId: selectedProfileId.value || null,
+        label: videoLabel.value,
       });
       videoId = created.video.id;
       pendingDraftId.value = videoId;
@@ -562,7 +575,18 @@ onUnmounted(() => {
           </span>
           <div class="profile-selected-info">
             <strong>{{ selectedProfile.name }}</strong>
-            <span class="hint">ဒီ profile အောက်မှာ video upload လုပ်မယ်</span>
+            <span class="hint"
+              >ဒီ profile အောက်မှာ video upload လုပ်မယ်<span v-if="selectedProfile.label">
+                ·
+                {{
+                  selectedProfile.label === "ai-generation"
+                    ? "AI-Generation"
+                    : selectedProfile.label === "honors"
+                      ? "Honors"
+                      : "Classic"
+                }}</span
+              ></span
+            >
           </div>
           <button
             type="button"
@@ -588,6 +612,21 @@ onUnmounted(() => {
             :disabled="profileBusy"
             @keyup.enter.prevent="submitNewProfile"
           />
+        </div>
+
+        <div class="field">
+          <label for="new-profile-label">Label</label>
+          <select
+            id="new-profile-label"
+            v-model="newProfileLabel"
+            class="input"
+            :disabled="profileBusy"
+          >
+            <option value="">Unlabeled</option>
+            <option value="ai-generation">AI-Generation</option>
+            <option value="classic">Classic</option>
+            <option value="honors">Honors</option>
+          </select>
         </div>
 
         <div class="field">
@@ -705,6 +744,15 @@ onUnmounted(() => {
               {{ p }}s
             </button>
           </div>
+        </div>
+
+        <div class="field">
+          <label for="video-label">Label</label>
+          <select id="video-label" v-model="videoLabel" class="input" :disabled="uploading">
+            <option value="ai-generation">AI-Generation</option>
+            <option value="classic">Classic</option>
+            <option value="honors">Honors</option>
+          </select>
         </div>
 
         <div class="field">
