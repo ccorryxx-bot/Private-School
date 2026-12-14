@@ -185,8 +185,9 @@ node scripts\process-pending.mjs --once --keep-outputs
 
 `--keep-outputs` prints a temp folder path — open `blur.mp4` there and watch
 it to judge blur strength. Blur parameters per roadmap §8 live in the script
-(`scale=-2:160,boxblur=8:2`, crf 32); edit the script to try stronger/weaker
-blur, then re-run. Without `--once` the script polls every 10s forever.
+(`buildBlurArgs`: 80px crush → ≤480px, `gblur=sigma=18`, darkened/desaturated,
+crf 30); edit the script to try stronger/weaker blur, then re-run. Without
+`--once` the script polls every 10s forever.
 
 ffmpeg/ffprobe (`winget install Gyan.FFmpeg`) and rclone must be on PATH —
 the script fails loudly listing anything missing.

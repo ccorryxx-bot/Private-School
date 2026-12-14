@@ -211,7 +211,7 @@ CREATE TABLE progress (
 ### 5.1 Files per video
 
 - `full/{id}.mp4`: original, remuxed with `+faststart` so `moov` sits at the start
-- `blur/{id}.mp4`: 160p, boxblur, **no audio**, same duration and fps as the full file
+- `blur/{id}.mp4`: smooth blur proxy (Option A) — crush to 80px short side, back out to ≤480px short side, `gblur=sigma=18`, slightly darkened/desaturated, **no audio**, same duration/fps/aspect as the full file (processor `buildBlurArgs`)
 
 ### 5.2 Token
 
@@ -341,9 +341,10 @@ ffmpeg -i source.mp4 -map 0:v:0 -map 0:a:0? \
   -profile:v high -level 4.1 -pix_fmt yuv420p -g 60 -keyint_min 60 -sc_threshold 0 \
   -force_key_frames N -c:a aac -b:a 96k -ac 2 -movflags +faststart full.mp4
 
-# 2. blurred proxy (no audio, low-res)
-ffmpeg -i full.mp4 -an -vf "scale=-2:160,boxblur=8:2" \
-  -c:v libx264 -crf 32 -preset veryfast -movflags +faststart blur.mp4
+# 2. smooth blur proxy (no audio) — dims computed from the probed full file
+#    (crush short side 80px, output short side <=480px; shown for 1280x720)
+ffmpeg -i full.mp4 -an -vf "scale=142:80:flags=lanczos,scale=852:480:flags=lanczos,gblur=sigma=18,eq=brightness=-0.10:saturation=0.75,format=yuv420p" \
+  -c:v libx264 -crf 30 -preset veryfast -pix_fmt yuv420p -movflags +faststart blur.mp4
 ```
 
 Then upload both to R2 with `rclone` (S3 API, multipart), compute `duration_sec`

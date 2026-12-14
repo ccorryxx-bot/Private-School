@@ -6,6 +6,8 @@ import { test } from "node:test";
 import {
   ENCODE_DEFAULTS,
   assertDurationClose,
+  blurDimensions,
+  buildBlurArgs,
   buildEncodeArgs,
   chooseEncodePlan,
   parseDurationSec,
@@ -222,6 +224,44 @@ test("buildEncodeArgs: no forced keyframe at 0, fps cap only when needed", () =>
   assert.equal(args[args.indexOf("-g") + 1], "60"); // GOP follows the capped 30 fps
 });
 
+test("blurDimensions: 80px crush, <=480px output, aspect kept, even sizes", () => {
+  // portrait 720x1280: short side 720 -> crush 80x142, output 480x852
+  assert.deepEqual(blurDimensions(720, 1280), {
+    crush: { width: 80, height: 142 },
+    output: { width: 480, height: 852 },
+  });
+  // landscape 1280x720 mirrors it
+  assert.deepEqual(blurDimensions(1280, 720), {
+    crush: { width: 142, height: 80 },
+    output: { width: 852, height: 480 },
+  });
+  // small source: output never upscales past the source short side
+  assert.deepEqual(blurDimensions(640, 360).output, { width: 640, height: 360 });
+  assert.deepEqual(blurDimensions(640, 360).crush, { width: 142, height: 80 });
+  // odd sizes floor to even, never above the proportional target
+  const odd = blurDimensions(719, 1279);
+  assert.equal(odd.output.width % 2, 0);
+  assert.equal(odd.output.height % 2, 0);
+  assert.ok(odd.output.width <= 719 && odd.output.height <= 1279);
+  assert.ok(Math.min(odd.output.width, odd.output.height) <= 480);
+});
+
+test("buildBlurArgs: smooth crush+gblur chain, CRF 30, no audio", () => {
+  const args = buildBlurArgs("full.mp4", "blur.mp4", { width: 1280, height: 720 });
+  const at = (flag) => args[args.indexOf(flag) + 1];
+  assert.equal(at("-i"), "full.mp4");
+  assert.equal(args.at(-1), "blur.mp4");
+  assert.ok(args.includes("-an"));
+  assert.equal(
+    at("-vf"),
+    "scale=142:80:flags=lanczos,scale=852:480:flags=lanczos,gblur=sigma=18,eq=brightness=-0.10:saturation=0.75,format=yuv420p",
+  );
+  assert.equal(at("-crf"), "30");
+  assert.equal(at("-preset"), "veryfast");
+  assert.equal(at("-pix_fmt"), "yuv420p");
+  assert.equal(at("-movflags"), "+faststart");
+});
+
 test("assertDurationClose tolerates tiny drift, rejects truncation", () => {
   assertDurationClose(5400.5, 5401);
   assertDurationClose(null, 123);
@@ -324,6 +364,27 @@ test("real ffmpeg: small clean 640x360 source is planned as copy, never upscaled
     const v = probed.streams.find((s) => s.codec_type === "video");
     assert.equal(v.height, 360);
     assert.equal(v.width, 640);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("real ffmpeg: smooth blur keeps aspect, no audio, even dims", { skip: ffSkip }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pschool-blur-"));
+  try {
+    const src = await makeClip(dir, "land.mp4", { size: "1280x720", kbps: 4000, seconds: 3 });
+    const summary = summarizeSource(await probeFile(src));
+    const blur = join(dir, "blur.mp4");
+    await runCommand("ffmpeg", buildBlurArgs(src, blur, summary));
+    const probed = await probeFile(blur);
+    const v = probed.streams.find((s) => s.codec_type === "video");
+    const a = probed.streams.find((s) => s.codec_type === "audio");
+    assert.equal(a, undefined); // blur proxy carries no audio
+    assert.equal(v.codec_name, "h264");
+    assert.equal(v.pix_fmt, "yuv420p");
+    assert.equal(v.width, 852);
+    assert.equal(v.height, 480);
+    assert.ok(Math.abs(Number(probed.format.duration) - 3) < 0.5);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

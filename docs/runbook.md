@@ -186,7 +186,7 @@ npx wrangler d1 execute private-school --remote --command "<SQL>"
 
    Script သည် raw file ကို download လုပ်၍ source ကို probe လုပ်ပြီး **delivery profile
    သို့ re-encode** လုပ်သည် (D24 — အောက် 6b ကြည့်ပါ၊ source က profile နှင့် ကိုက်ပြီးသား
-   ဆိုလျှင်သာ faststart remux)။ ထို့နောက် blurred (160p, အသံမပါ) + poster ကို ထုတ်ပြီး
+   ဆိုလျှင်သာ faststart remux)။ ထို့နောက် smooth blur (80px crush → ≤480px gblur, အသံမပါ) + poster ကို ထုတ်ပြီး
    ffprobe ဖြင့် duration နှင့် **exact `preview_bytes`** (preview_sec တွင် keyframe
    အတင်းထည့်ထားသဖြင့် ကွက်တိ) ကို တိုင်းကာ R2 သို့ ပြန် upload လုပ်သည်။
    Encoded duration သည် source နှင့် မကိုက်လျှင် (truncate ဖြစ်လျှင်) job fail ဖြစ်မည်။

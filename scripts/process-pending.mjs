@@ -6,7 +6,8 @@
  * ffprobe the source -> plan (D24): re-encode to the delivery profile
  * (H.264 yuv420p, short side <= 720, capped bitrate, 2s GOP, keyframe forced at
  * preview_sec, AAC 96k, faststart) UNLESS the source already fits, then
- * faststart remux only -> 160p boxblur proxy (no audio) + poster at preview_sec ->
+ * faststart remux only -> smooth blur proxy (80px crush -> <=480px gblur,
+ * darkened/desaturated, no audio) + poster at preview_sec ->
  * ffprobe duration/preview_bytes (+ duration sanity check vs source) ->
  * rclone upload full/blur/poster -> POST complete (or fail with the stderr tail).
  * Raw original stays in R2, so any video can be re-processed with new settings.
@@ -231,6 +232,49 @@ export function buildEncodeArgs(input, output, summary, cfg, previewSec) {
   return args;
 }
 
+// Smooth blur proxy (Option A): crush to a tiny core (short side 80px) so all
+// detail melts away, upscale back out (short side capped at 480px, never past
+// the source short side), then a strong Gaussian blur + slight darken/desat.
+// Result: moving color fields with no readable shapes; the gold wall + sharp
+// foreground UI stay fully legible on top. Dimensions are computed from the
+// probed source (the delivery encode preserves aspect, so proportions match).
+export const BLUR_CRUSH_SHORT_SIDE = 80;
+export const BLUR_MAX_SHORT_SIDE = 480;
+
+/** Largest even dimension <= value (min 2) — encoders need even sizes. */
+function evenFloor(value) {
+  return Math.max(2, Math.floor(value / 2) * 2);
+}
+
+/** Crush/output sizes for the smooth blur, aspect preserved, never upscaled. */
+export function blurDimensions(width, height) {
+  const shortSide = Math.min(width, height);
+  const crushScale = BLUR_CRUSH_SHORT_SIDE / shortSide;
+  const outScale = Math.min(BLUR_MAX_SHORT_SIDE, shortSide) / shortSide;
+  return {
+    crush: { width: evenFloor(width * crushScale), height: evenFloor(height * crushScale) },
+    output: { width: evenFloor(width * outScale), height: evenFloor(height * outScale) },
+  };
+}
+
+/** ffmpeg args for the smooth blur proxy (no audio, same duration/fps/aspect). */
+export function buildBlurArgs(input, output, summary) {
+  const { crush, output: out } = blurDimensions(summary.width, summary.height);
+  const vf = [
+    `scale=${crush.width}:${crush.height}:flags=lanczos`,
+    `scale=${out.width}:${out.height}:flags=lanczos`,
+    "gblur=sigma=18",
+    "eq=brightness=-0.10:saturation=0.75",
+    "format=yuv420p",
+  ].join(",");
+  return [
+    "-y", "-i", input, "-an",
+    "-vf", vf,
+    "-c:v", "libx264", "-crf", "30", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+    "-movflags", "+faststart", output,
+  ];
+}
+
 /** Guards against a silently truncated encode (corrupt source, killed ffmpeg). */
 export function assertDurationClose(sourceSec, outputSec) {
   if (sourceSec === null || sourceSec === undefined) return;
@@ -451,14 +495,9 @@ async function processJob(job, ctx) {
     console.log(`[job ${job.id}] duration_sec=${durationSec} preview_bytes=${previewBytes}`);
     await rm(probePath, { force: true });
 
-    // 2) blurred proxy: 160p, boxblur, no audio (roadmap section 8)
+    // 2) smooth blur proxy: 80px crush -> <=480px gblur, darkened, no audio
     console.log(`[job ${job.id}] ffmpeg blur proxy`);
-    await runCommand("ffmpeg", [
-      "-y", "-i", full, "-an",
-      "-vf", "scale=-2:160,boxblur=8:2",
-      "-c:v", "libx264", "-crf", "32", "-preset", "veryfast",
-      "-movflags", "+faststart", blur,
-    ]);
+    await runCommand("ffmpeg", buildBlurArgs(full, blur, summary));
 
     // poster frame at the preview boundary
     console.log(`[job ${job.id}] ffmpeg poster`);
