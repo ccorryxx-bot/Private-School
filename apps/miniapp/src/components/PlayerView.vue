@@ -14,6 +14,7 @@ import {
   type PlayInfo,
 } from "../api";
 import { hapticSuccess } from "../telegram";
+import { computeContainRect, computeLogoBoxPx } from "../logoGeometry";
 
 /**
  * Roadmap 5.4 player: blurred proxy underneath, full video on top.
@@ -85,12 +86,59 @@ function clampLogo(value: number | undefined, fallback: number, min: number, max
 const logoWidthPct = computed(() => clampLogo(props.video.logoWidthPct, 28, 10, 50));
 const logoHeightPct = computed(() => clampLogo(props.video.logoHeightPct, 13, 5, 25));
 const logoOpacity = computed(() => clampLogo(props.video.logoOpacity, 1, 0.4, 1));
-/** Vertical offset (0011): % of stage height above its bottom edge;
+/** Vertical offset (0011): % of FRAME height above its bottom edge;
  *  0 = flush with the frame bottom. Fallback 4 = pre-0011 position. */
 const logoBottomPct = computed(() => clampLogo(props.video.logoBottomPct, 4, 0, 45));
 const rootEl = ref<HTMLDivElement | null>(null);
+/**
+ * Frame-relative logo placement: the stage is a fixed 16/9 box inline
+ * (flex-sized in theatre/fullscreen) and both videos render
+ * `object-fit: contain`, so the saved percentages must anchor to the
+ * RENDERED VIDEO FRAME rect inside the stage — stage-relative anchoring
+ * put the logo in the letterbox bars for non-16/9 sources. Stage size
+ * comes from a ResizeObserver; intrinsic size from loadedmetadata/canplay
+ * on either layer (both share dims). Unknown intrinsic size -> no logo.
+ */
+const stageEl = ref<HTMLDivElement | null>(null);
+const stageSize = ref<{ w: number; h: number } | null>(null);
+const videoSize = ref<{ w: number; h: number } | null>(null);
+function refreshStageSize(): void {
+  const el = stageEl.value;
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  if (r.width > 0 && r.height > 0) stageSize.value = { w: r.width, h: r.height };
+}
+function refreshVideoSize(): void {
+  const ordered =
+    mode.value === "blur" ? [blurEl.value, fullEl.value] : [fullEl.value, blurEl.value];
+  for (const el of ordered) {
+    if (el && el.videoWidth > 0 && el.videoHeight > 0) {
+      videoSize.value = { w: el.videoWidth, h: el.videoHeight };
+      return;
+    }
+  }
+}
+const logoBoxStyle = computed(() => {
+  const s = stageSize.value;
+  const v = videoSize.value;
+  if (!s || !v) return null;
+  const frame = computeContainRect(s.w, s.h, v.w, v.h);
+  if (!frame) return null;
+  const box = computeLogoBoxPx(frame, s.w, s.h, {
+    widthPct: logoWidthPct.value,
+    heightPct: logoHeightPct.value,
+    bottomPct: logoBottomPct.value,
+  });
+  return {
+    left: `${box.x}px`,
+    top: `${box.y}px`,
+    width: `${box.width}px`,
+    height: `${box.height}px`,
+  };
+});
 const fsMode = ref<"none" | "full" | "theatre">("none");
 
+let stageObserver: ResizeObserver | null = null;
 let tokenTimer: number | null = null;
 let progressTimer: number | null = null;
 let heartbeatTimer: number | null = null;
@@ -698,6 +746,9 @@ function syncFs(): void {
   } else if (fsMode.value === "full") {
     fsMode.value = "none";
   }
+  // Stage geometry changes with fullscreen; the ResizeObserver refreshes
+  // again once layout settles, this primes the common case.
+  refreshStageSize();
 }
 
 /**
@@ -818,9 +869,11 @@ function onBlurPlaying(): void {
   perfLog("play", { kind: "blur", ahead: bufferedAheadSec(blurEl.value) });
 }
 function onFullCanPlay(): void {
+  refreshVideoSize();
   if (buffering.value && mode.value === "full") endStall("full");
 }
 function onBlurCanPlay(): void {
+  refreshVideoSize();
   if (buffering.value && mode.value === "blur") endStall("blur");
 }
 
@@ -869,6 +922,14 @@ onMounted(() => {
   void loadInitial();
   document.addEventListener("fullscreenchange", syncFs);
   document.addEventListener("webkitfullscreenchange", syncFs);
+  if (stageEl.value && typeof ResizeObserver !== "undefined") {
+    stageObserver = new ResizeObserver(() => refreshStageSize());
+    stageObserver.observe(stageEl.value);
+  }
+  refreshStageSize();
+  refreshVideoSize();
+  window.addEventListener("resize", refreshStageSize);
+  window.addEventListener("orientationchange", refreshStageSize);
   progressTimer = window.setInterval(() => saveNow(), 10_000);
   heartbeatTimer = window.setInterval(() => {
     void beatSession();
@@ -889,6 +950,10 @@ onBeforeUnmount(() => {
   }
   document.removeEventListener("fullscreenchange", syncFs);
   document.removeEventListener("webkitfullscreenchange", syncFs);
+  stageObserver?.disconnect();
+  stageObserver = null;
+  window.removeEventListener("resize", refreshStageSize);
+  window.removeEventListener("orientationchange", refreshStageSize);
   saveNow(true);
   releaseStreamSession(props.video.id, sessionId);
   fullEl.value?.pause();
@@ -898,7 +963,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="rootEl" class="screen player-screen" :class="{ theatre: fsMode === 'theatre' }">
-    <div class="player-stage" :class="{ unlocking }">
+    <div ref="stageEl" class="player-stage" :class="{ unlocking }">
       <!-- Poster skeleton (D20): catalog poster, blurred with a shimmer
            sweep, sits behind the videos until the first frame presents —
            the stage is never a black void at 0:00. -->
@@ -921,6 +986,7 @@ onBeforeUnmount(() => {
         @stalled="onBlurWaiting"
         @seeking="onBlurWaiting"
         @canplay="onBlurCanPlay"
+        @loadedmetadata="refreshVideoSize"
         @playing="onBlurPlaying"
         @click="togglePlay"
       />
@@ -938,6 +1004,7 @@ onBeforeUnmount(() => {
         @stalled="onFullWaiting"
         @seeking="onFullWaiting"
         @canplay="onFullCanPlay"
+        @loadedmetadata="refreshVideoSize"
         @playing="onFullPlaying"
         @ended="onFullEnded"
         @error="onFullError"
@@ -992,15 +1059,16 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <!-- AV-LIVE glass logo: UI overlay on the stage (never burned into the
-           video), bottom-right ABOVE the below-stage seek bar and controls.
-           Shown in full/blur/theatre modes; hidden while loading/error. -->
+      <!-- AV-LIVE glass logo: UI overlay anchored to the VIDEO FRAME's
+           bottom-right corner (never burned into the video), ABOVE the
+           below-stage seek bar and controls. Percentages are
+           frame-relative (logoGeometry), matching the admin preview.
+           Shown in full/blur/theatre modes once the frame geometry is
+           known; hidden while loading/error or before metadata. -->
       <GlassLogo
-        v-if="mode === 'full' || mode === 'blur'"
-        :width-pct="logoWidthPct"
-        :height-pct="logoHeightPct"
+        v-if="(mode === 'full' || mode === 'blur') && logoBoxStyle !== null"
+        :box-style="logoBoxStyle"
         :opacity="logoOpacity"
-        :bottom-pct="logoBottomPct"
       />
     </div>
 

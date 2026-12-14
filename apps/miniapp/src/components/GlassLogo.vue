@@ -2,18 +2,19 @@
 /**
  * AV-LIVE glass logo overlay (Option B "Dark Glass Minimal", owner-approved
  * 2026-12-15). A pure UI overlay rendered by PlayerView over the video
- * stage — never burned into the video file. The box is sized as a
- * percentage of the stage from the per-video logo values (migration 0010);
- * lettering matches the header BrandLogo. backdrop-filter degrades to the
- * semi-opaque fill on WebViews without support, so the mark stays readable
- * either way. Glass variant only — the header keeps the pink SVG BrandLogo.
+ * stage — never burned into the video file. PlayerView owns positioning:
+ * it passes an explicit px box (left/top/width/height) computed from the
+ * RENDERED VIDEO FRAME rect (logoGeometry.ts), so the saved per-video
+ * percentages (migrations 0010/0011) are frame-relative exactly as the
+ * admin preview shows them. Lettering matches the header BrandLogo.
+ * backdrop-filter degrades to the semi-opaque fill on WebViews without
+ * support, so the mark stays readable either way. Glass variant only —
+ * the header keeps the pink SVG BrandLogo.
  */
 const props = defineProps<{
-  widthPct: number;
-  heightPct: number;
+  /** Absolute px box inside the stage, from the frame-relative geometry. */
+  boxStyle: { left: string; top: string; width: string; height: string };
   opacity: number;
-  /** Distance from the stage bottom edge, % of stage height (0011); 0 = flush. */
-  bottomPct: number;
 }>();
 </script>
 
@@ -21,12 +22,7 @@ const props = defineProps<{
   <div
     class="glass-logo"
     aria-hidden="true"
-    :style="{
-      width: `${props.widthPct}%`,
-      height: `${props.heightPct}%`,
-      opacity: props.opacity,
-      bottom: `${props.bottomPct}%`,
-    }"
+    :style="{ ...props.boxStyle, opacity: props.opacity }"
   >
     <div class="glass-logo-inner">
       <span class="glass-dot" />
@@ -37,9 +33,8 @@ const props = defineProps<{
 
 <style scoped>
 .glass-logo {
+  /* left/top/width/height come from the boxStyle prop (frame-relative px). */
   position: absolute;
-  right: 3.5%;
-  /* bottom comes from the per-video prop (0% = flush with the stage bottom). */
   z-index: 4;
   display: flex;
   overflow: hidden;
