@@ -48,7 +48,7 @@ async function readOptionalJson(req: Request): Promise<Record<string, unknown>> 
 async function publishedPlayableVideo(env: Env, videoId: string): Promise<PlayableVideoRow | null> {
   return env.DB.prepare(
     `SELECT id, duration_sec, preview_sec, preview_bytes,
-            logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct
+            logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct
        FROM videos
       WHERE id = ?1 AND is_published = 1`,
   )
@@ -61,11 +61,12 @@ interface PlayableVideoRow {
   duration_sec: number;
   preview_sec: number;
   preview_bytes: number;
-  /** Per-video glass logo overlay (0010/0011); ?? defaults at the /play response. */
+  /** Per-video glass logo overlay (0010/0011/0012); ?? defaults at the /play response. */
   logo_width_pct: number;
   logo_height_pct: number;
   logo_opacity: number;
   logo_bottom_pct: number;
+  logo_right_pct: number;
 }
 
 interface StreamVideoRow {
@@ -184,6 +185,7 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
     logoHeightPct: video.logo_height_pct ?? 13,
     logoOpacity: video.logo_opacity ?? 1,
     logoBottomPct: video.logo_bottom_pct ?? 4,
+    logoRightPct: video.logo_right_pct ?? 3.5,
     window: { startedAt: windowStartedAt, expiresAt: windowExpiresAt },
   });
 }

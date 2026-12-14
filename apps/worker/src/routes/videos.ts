@@ -32,11 +32,12 @@ interface CatalogRow {
   label: string | null;
   created_at: number;
   position_sec: number | null;
-  /** Per-video glass logo overlay (0010/0011), sized as % of the player stage. */
+  /** Per-video glass logo overlay (0010/0011/0012), sized as % of the video frame. */
   logo_width_pct: number;
   logo_height_pct: number;
   logo_opacity: number;
   logo_bottom_pct: number;
+  logo_right_pct: number;
 }
 
 interface CatalogVideo {
@@ -58,6 +59,7 @@ interface CatalogVideo {
   logoHeightPct: number;
   logoOpacity: number;
   logoBottomPct: number;
+  logoRightPct: number;
 }
 
 /**
@@ -74,7 +76,7 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
   const videos = await env.DB.prepare(
     `SELECT v.id, v.title, v.price, v.currency, v.duration_sec, v.preview_sec, v.poster_key,
             v.profile_id, v.label, v.created_at, p.position_sec,
-            v.logo_width_pct, v.logo_height_pct, v.logo_opacity, v.logo_bottom_pct
+            v.logo_width_pct, v.logo_height_pct, v.logo_opacity, v.logo_bottom_pct, v.logo_right_pct
        FROM videos v
        LEFT JOIN progress p ON p.video_id = v.id AND p.tg_id = ?1
       WHERE v.is_published = 1
@@ -112,6 +114,7 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
       logoHeightPct: v.logo_height_pct ?? 13,
       logoOpacity: v.logo_opacity ?? 1,
       logoBottomPct: v.logo_bottom_pct ?? 4,
+      logoRightPct: v.logo_right_pct ?? 3.5,
     };
   });
 
