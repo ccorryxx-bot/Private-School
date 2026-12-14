@@ -28,6 +28,10 @@ export interface AdminVideo {
   profileId: string | null;
   label: ContentLabel | null;
   isPublished: boolean;
+  /** Per-video AV-LIVE glass logo size (% of player stage, worker 0010). */
+  logoWidthPct: number;
+  logoHeightPct: number;
+  logoOpacity: number;
   createdAt: number;
   displayStatus: string;
   job: AdminJob | null;
@@ -454,6 +458,33 @@ export function setPublished(videoId: string, isPublished: boolean): Promise<{ v
     method: "PATCH",
     body: JSON.stringify({ is_published: isPublished }),
   });
+}
+
+/** Saves the per-video glass logo overlay size (worker 0010 bounds: width 10–50, height 5–25, opacity 0.4–1). */
+export function patchLogoOverlay(
+  videoId: string,
+  input: { widthPct: number; heightPct: number; opacity: number },
+): Promise<{ video: AdminVideo }> {
+  return apiJson<{ video: AdminVideo }>(`/admin/videos/${encodeURIComponent(videoId)}/logo-overlay`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+/**
+ * Fetches the admin-only poster preview (works for unpublished drafts) as a
+ * blob URL for an <img src> — the bearer token cannot ride on an <img> tag.
+ * Returns null when the video has no poster yet (processing unfinished).
+ * Callers own the object URL and must revoke it when done.
+ */
+export async function fetchVideoPosterObjectUrl(videoId: string): Promise<string | null> {
+  const headers: Record<string, string> = {};
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${API_BASE}/admin/videos/${encodeURIComponent(videoId)}/poster`, { headers });
+  if (res.status === 404) return null;
+  if (!res.ok) throw await toApiError(res);
+  return URL.createObjectURL(await res.blob());
 }
 
 export interface PaymentInfo {

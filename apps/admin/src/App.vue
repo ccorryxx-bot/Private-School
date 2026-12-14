@@ -4,12 +4,14 @@ import {
   ApiError,
   createProfile,
   createVideo,
+  fetchVideoPosterObjectUrl,
   getMe,
   getPaymentSettings,
   listProfiles,
   listVideos,
   login as apiLogin,
   logout as clearSession,
+  patchLogoOverlay,
   profilePicAbsUrl,
   retryJob,
   setPublished,
@@ -127,6 +129,8 @@ function humanError(err: unknown): string {
         return "Preview စက္ကန့် မှန်မှန်ထည့်ပါ (0–86400)";
       case "bad_currency":
         return "Currency ကို 3–5 letters ထည့်ပါ";
+      case "bad_logo_overlay":
+        return "Logo size က ရွေးချယ်နိုင်တဲ့ range ပြင်ပ ရောက်နေတယ် (width 10–50, height 5–25, opacity 0.4–1)";
       case "bad_profile_id":
         return "Profile မမှန်ဘူး — profile ပြန်ရွေးပါ";
       case "bad_label":
@@ -252,6 +256,8 @@ function doLogout() {
   loginErr.value = "";
   me.value = null;
   meState.value = "login";
+  expandedLogoId.value = null;
+  for (const id of Object.keys(logoPosterUrls.value)) revokeLogoPoster(id);
 }
 
 async function loadVideos(silent = false) {
@@ -470,6 +476,91 @@ function durationLabel(video: AdminVideo): string {
   return video.previewBytes > 0 ? `${video.durationSec}s` : "—";
 }
 
+// ----- per-video glass logo overlay (0010) -----
+interface LogoDraft {
+  widthPct: number;
+  heightPct: number;
+  opacity: number;
+}
+interface LogoFeedback {
+  text: string;
+  ok: boolean;
+}
+
+/** Video id whose logo panel is open (one at a time). */
+const expandedLogoId = ref<string | null>(null);
+/** Slider drafts keyed by video id — the 10s list poll never touches these. */
+const logoDrafts = ref<Record<string, LogoDraft>>({});
+/** Poster blob URLs keyed by video id; null = fetched, no poster yet. */
+const logoPosterUrls = ref<Record<string, string | null>>({});
+const logoPosterBusy = ref<string | null>(null);
+const logoSaving = ref<string | null>(null);
+const logoFeedbacks = ref<Record<string, LogoFeedback>>({});
+
+function draftFromVideo(video: AdminVideo): LogoDraft {
+  return {
+    widthPct: video.logoWidthPct ?? 28,
+    heightPct: video.logoHeightPct ?? 13,
+    opacity: video.logoOpacity ?? 1,
+  };
+}
+
+function logoDraftOf(video: AdminVideo): LogoDraft {
+  return logoDrafts.value[video.id] ?? draftFromVideo(video);
+}
+
+function logoFeedbackOf(video: AdminVideo): LogoFeedback | null {
+  return logoFeedbacks.value[video.id] ?? null;
+}
+
+async function toggleLogoPanel(video: AdminVideo) {
+  if (expandedLogoId.value === video.id) {
+    expandedLogoId.value = null;
+    return;
+  }
+  expandedLogoId.value = video.id;
+  if (!logoDrafts.value[video.id]) {
+    logoDrafts.value = { ...logoDrafts.value, [video.id]: draftFromVideo(video) };
+  }
+  if (logoPosterUrls.value[video.id] === undefined && logoPosterBusy.value !== video.id) {
+    logoPosterBusy.value = video.id;
+    try {
+      const url = await fetchVideoPosterObjectUrl(video.id);
+      logoPosterUrls.value = { ...logoPosterUrls.value, [video.id]: url };
+    } catch (err) {
+      if (!handle401(err)) actionError.value = humanError(err);
+    } finally {
+      logoPosterBusy.value = null;
+    }
+  }
+}
+
+async function saveLogo(video: AdminVideo) {
+  const draft = logoDrafts.value[video.id];
+  if (!draft || logoSaving.value === video.id) return;
+  logoSaving.value = video.id;
+  delete logoFeedbacks.value[video.id];
+  try {
+    const { video: saved } = await patchLogoOverlay(video.id, { ...draft });
+    const i = videos.value.findIndex((v) => v.id === saved.id);
+    if (i >= 0) videos.value[i] = saved;
+    logoDrafts.value = { ...logoDrafts.value, [saved.id]: draftFromVideo(saved) };
+    logoFeedbacks.value = {
+      ...logoFeedbacks.value,
+      [saved.id]: { text: "သိမ်းပြီးပြီ", ok: true },
+    };
+  } catch (err) {
+    if (!handle401(err)) {
+      logoFeedbacks.value = {
+        ...logoFeedbacks.value,
+        [video.id]: { text: humanError(err), ok: false },
+      };
+    }
+  } finally {
+    logoSaving.value = null;
+  }
+}
+
 onMounted(() => {
   void loadMe();
   pollTimer = window.setInterval(() => {
@@ -479,6 +570,9 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (pollTimer !== undefined) window.clearInterval(pollTimer);
+  for (const url of Object.values(logoPosterUrls.value)) {
+    if (url) URL.revokeObjectURL(url);
+  }
 });
 </script>
 
@@ -973,6 +1067,104 @@ onUnmounted(() => {
             <span v-if="isBusy(video.id)" class="spinner" aria-hidden="true"></span>
             Unpublish
           </button>
+          <button
+            type="button"
+            class="btn btn-secondary btn-small"
+            @click="toggleLogoPanel(video)"
+          >
+            {{ expandedLogoId === video.id ? "Logo ပိတ်ရန်" : "Logo Size" }}
+          </button>
+        </div>
+
+        <div v-if="expandedLogoId === video.id && logoDrafts[video.id]" class="logo-panel">
+          <div class="logo-preview">
+            <img
+              v-if="logoPosterUrls[video.id]"
+              class="logo-preview-img"
+              :src="logoPosterUrls[video.id] as string"
+              alt=""
+            />
+            <div v-else class="logo-preview-empty">
+              {{
+                logoPosterBusy === video.id
+                  ? "Poster တင်နေသည်…"
+                  : "Poster မရှိသေးဘူး — processing ပြီးမှ poster လာမယ်"
+              }}
+            </div>
+            <div
+              class="logo-dashed"
+              :style="{
+                width: `${logoDraftOf(video).widthPct}%`,
+                height: `${logoDraftOf(video).heightPct}%`,
+              }"
+            >
+              <div class="glass-logo-mini" :style="{ opacity: logoDraftOf(video).opacity }">
+                <span class="glass-dot" />
+                <span class="glass-av">AV</span><span class="glass-live">-LIVE</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="logo-fields">
+            <div class="logo-field">
+              <label :for="`logo-w-${video.id}`">Width %</label>
+              <input
+                :id="`logo-w-${video.id}`"
+                v-model.number="logoDrafts[video.id]!.widthPct"
+                type="range"
+                min="10"
+                max="50"
+                step="1"
+              />
+              <span class="logo-value">{{ logoDraftOf(video).widthPct }}%</span>
+            </div>
+            <div class="logo-field">
+              <label :for="`logo-h-${video.id}`">Height %</label>
+              <input
+                :id="`logo-h-${video.id}`"
+                v-model.number="logoDrafts[video.id]!.heightPct"
+                type="range"
+                min="5"
+                max="25"
+                step="1"
+              />
+              <span class="logo-value">{{ logoDraftOf(video).heightPct }}%</span>
+            </div>
+            <div class="logo-field">
+              <label :for="`logo-o-${video.id}`">Opacity</label>
+              <input
+                :id="`logo-o-${video.id}`"
+                v-model.number="logoDrafts[video.id]!.opacity"
+                type="range"
+                min="0.4"
+                max="1"
+                step="0.05"
+              />
+              <span class="logo-value">{{ logoDraftOf(video).opacity.toFixed(2) }}</span>
+            </div>
+          </div>
+
+          <div class="row-actions">
+            <button
+              type="button"
+              class="btn btn-primary btn-small"
+              :disabled="logoSaving === video.id"
+              @click="saveLogo(video)"
+            >
+              <span v-if="logoSaving === video.id" class="spinner" aria-hidden="true"></span>
+              {{ logoSaving === video.id ? "သိမ်းနေသည်…" : "Logo သိမ်းမည်" }}
+            </button>
+            <span
+              v-if="logoFeedbackOf(video)"
+              class="logo-feedback"
+              :class="{ 'logo-feedback-error': !logoFeedbackOf(video)!.ok }"
+            >
+              {{ logoFeedbackOf(video)!.text }}
+            </span>
+          </div>
+          <p class="hint" style="margin-top: 10px">
+            Player မှာ အောက်ညာထောင့်မှာ ပြမယ့် AV-LIVE logo size ကို ဒီမှာ ချိန်ညှိပြီး သိမ်းပါ — ပြီးမှ Publish လုပ်ပါ။
+          </p>
         </div>
       </article>
 
