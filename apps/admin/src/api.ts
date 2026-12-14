@@ -28,10 +28,11 @@ export interface AdminVideo {
   profileId: string | null;
   label: ContentLabel | null;
   isPublished: boolean;
-  /** Per-video AV-LIVE glass logo size (% of player stage, worker 0010). */
+  /** Per-video AV-LIVE glass logo size (% of player stage, worker 0010/0011). */
   logoWidthPct: number;
   logoHeightPct: number;
   logoOpacity: number;
+  logoBottomPct: number;
   createdAt: number;
   displayStatus: string;
   job: AdminJob | null;
@@ -460,10 +461,10 @@ export function setPublished(videoId: string, isPublished: boolean): Promise<{ v
   });
 }
 
-/** Saves the per-video glass logo overlay size (worker 0010 bounds: width 10–50, height 5–25, opacity 0.4–1). */
+/** Saves the per-video glass logo overlay (worker bounds: width 10–50, height 5–25, opacity 0.4–1, bottom 0–45). */
 export function patchLogoOverlay(
   videoId: string,
-  input: { widthPct: number; heightPct: number; opacity: number },
+  input: { widthPct: number; heightPct: number; opacity: number; bottomPct: number },
 ): Promise<{ video: AdminVideo }> {
   return apiJson<{ video: AdminVideo }>(`/admin/videos/${encodeURIComponent(videoId)}/logo-overlay`, {
     method: "PATCH",

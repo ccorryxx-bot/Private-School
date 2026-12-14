@@ -484,6 +484,9 @@ select.input {
   margin-top: 14px;
 }
 
+/* Box aspect comes from the poster itself (set inline from its natural
+   size on load) so the whole frame is visible; 16/9 is the pre-load and
+   poster-less fallback. Height is capped inline so tall posters fit. */
 .logo-preview {
   position: relative;
   aspect-ratio: 16 / 9;
@@ -496,7 +499,9 @@ select.input {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  /* contain, never cover: the poster is the full native frame — cropping
+     would size the logo against a center band that is not the frame. */
+  object-fit: contain;
 }
 
 .logo-preview-empty {
@@ -517,7 +522,8 @@ select.input {
 .logo-dashed {
   position: absolute;
   right: 3.5%;
-  bottom: 4%;
+  /* bottom set inline from the Vertical % slider (0 = flush with the
+     frame bottom edge, no empty gap below the logo). */
   border: 2px dashed var(--amber);
   border-radius: 10px;
   container-type: size;

@@ -130,7 +130,7 @@ function humanError(err: unknown): string {
       case "bad_currency":
         return "Currency ကို 3–5 letters ထည့်ပါ";
       case "bad_logo_overlay":
-        return "Logo size က ရွေးချယ်နိုင်တဲ့ range ပြင်ပ ရောက်နေတယ် (width 10–50, height 5–25, opacity 0.4–1)";
+        return "Logo size က ရွေးချယ်နိုင်တဲ့ range ပြင်ပ ရောက်နေတယ် (width 10–50, height 5–25, opacity 0.4–1, vertical 0–45)";
       case "bad_profile_id":
         return "Profile မမှန်ဘူး — profile ပြန်ရွေးပါ";
       case "bad_label":
@@ -481,6 +481,7 @@ interface LogoDraft {
   widthPct: number;
   heightPct: number;
   opacity: number;
+  bottomPct: number;
 }
 interface LogoFeedback {
   text: string;
@@ -493,6 +494,9 @@ const expandedLogoId = ref<string | null>(null);
 const logoDrafts = ref<Record<string, LogoDraft>>({});
 /** Poster blob URLs keyed by video id; null = fetched, no poster yet. */
 const logoPosterUrls = ref<Record<string, string | null>>({});
+/** Natural poster dimensions keyed by video id, captured on img load so the
+ *  preview box can take the poster's true aspect ratio (full frame, no crop). */
+const logoPosterDims = ref<Record<string, { w: number; h: number }>>({});
 const logoPosterBusy = ref<string | null>(null);
 const logoSaving = ref<string | null>(null);
 const logoFeedbacks = ref<Record<string, LogoFeedback>>({});
@@ -502,6 +506,32 @@ function draftFromVideo(video: AdminVideo): LogoDraft {
     widthPct: video.logoWidthPct ?? 28,
     heightPct: video.logoHeightPct ?? 13,
     opacity: video.logoOpacity ?? 1,
+    bottomPct: video.logoBottomPct ?? 4,
+  };
+}
+
+function onPosterLoad(videoId: string, event: Event) {
+  const img = event.target as HTMLImageElement;
+  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+    logoPosterDims.value = {
+      ...logoPosterDims.value,
+      [videoId]: { w: img.naturalWidth, h: img.naturalHeight },
+    };
+  }
+}
+
+/** Preview box = the poster's true frame (processor posters are the full
+ *  native frame, never cropped): natural aspect ratio, height capped at
+ *  430px with centered width so very tall posters stay usable. Falls back
+ *  to 16/9 before the poster loads / when there is none yet. */
+function logoPreviewStyle(video: AdminVideo) {
+  const dims = logoPosterDims.value[video.id];
+  if (!dims) return { aspectRatio: "16 / 9" };
+  return {
+    aspectRatio: `${dims.w} / ${dims.h}`,
+    width: `min(100%, ${Math.round(430 * (dims.w / dims.h))}px)`,
+    maxHeight: "430px",
+    marginInline: "auto",
   };
 }
 
@@ -1077,12 +1107,13 @@ onUnmounted(() => {
         </div>
 
         <div v-if="expandedLogoId === video.id && logoDrafts[video.id]" class="logo-panel">
-          <div class="logo-preview">
+          <div class="logo-preview" :style="logoPreviewStyle(video)">
             <img
               v-if="logoPosterUrls[video.id]"
               class="logo-preview-img"
               :src="logoPosterUrls[video.id] as string"
               alt=""
+              @load="onPosterLoad(video.id, $event)"
             />
             <div v-else class="logo-preview-empty">
               {{
@@ -1096,6 +1127,7 @@ onUnmounted(() => {
               :style="{
                 width: `${logoDraftOf(video).widthPct}%`,
                 height: `${logoDraftOf(video).heightPct}%`,
+                bottom: `${logoDraftOf(video).bottomPct}%`,
               }"
             >
               <div class="glass-logo-mini" :style="{ opacity: logoDraftOf(video).opacity }">
@@ -1141,6 +1173,18 @@ onUnmounted(() => {
                 step="0.05"
               />
               <span class="logo-value">{{ logoDraftOf(video).opacity.toFixed(2) }}</span>
+            </div>
+            <div class="logo-field">
+              <label :for="`logo-b-${video.id}`">Vertical %</label>
+              <input
+                :id="`logo-b-${video.id}`"
+                v-model.number="logoDrafts[video.id]!.bottomPct"
+                type="range"
+                min="0"
+                max="45"
+                step="1"
+              />
+              <span class="logo-value">{{ logoDraftOf(video).bottomPct }}%</span>
             </div>
           </div>
 
