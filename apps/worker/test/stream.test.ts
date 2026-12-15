@@ -650,3 +650,83 @@ describe("stream token rejection at the endpoint", () => {
     expect((await streamGet(`/stream/empty1/full?t=${empty}`)).status).toBe(404);
   });
 });
+
+describe("stream route memo and timing (D34)", () => {
+  function spyReads(): { dbReads: () => number; heads: () => number } {
+    let dbReads = 0;
+    let heads = 0;
+    const prepare = env.DB.prepare.bind(env.DB);
+    env.DB.prepare = ((sql: string) => {
+      if (sql.includes("full_key, blur_key, is_published")) dbReads++;
+      return prepare(sql);
+    }) as typeof env.DB.prepare;
+    const head = media.head.bind(media);
+    media.head = (async (key: string) => {
+      heads++;
+      return head(key);
+    }) as typeof media.head;
+    return { dbReads: () => dbReads, heads: () => heads };
+  }
+
+  it("reads D1 and R2 head once for several Range requests inside the TTL", async () => {
+    await seedVideo();
+    const token = await login(42);
+    const { fullUrl, blurUrl } = await playOk(token);
+    const reads = spyReads();
+
+    for (const range of ["bytes=0-9", "bytes=10-19", "bytes=20-29", undefined]) {
+      const res = await streamGet(fullUrl, range);
+      expect(res.status).toBe(range ? 206 : 206);
+    }
+    expect(reads.dbReads()).toBe(1);
+    expect(reads.heads()).toBe(1);
+
+    // Blur is a different object: one more head, the videos row is reused.
+    const blur = await streamGet(blurUrl, "bytes=0-9");
+    expect(blur.status).toBe(206);
+    expect(reads.dbReads()).toBe(1);
+    expect(reads.heads()).toBe(2);
+  });
+
+  it("goes back to D1 and R2 after the TTL, so an unpublish takes effect", async () => {
+    await seedVideo();
+    const token = await login(42);
+    const { fullUrl } = await playOk(token);
+
+    expect((await streamGet(fullUrl, "bytes=0-9")).status).toBe(206);
+    db.exec("UPDATE videos SET is_published = 0 WHERE id = 'v1'");
+    // Inside the TTL the memo still answers (documented trade-off).
+    expect((await streamGet(fullUrl, "bytes=0-9")).status).toBe(206);
+    // Past the TTL (and still inside the 180s token) the unpublish wins.
+    expect((await streamGet(fullUrl, "bytes=0-9", NOW + 31)).status).toBe(404);
+  });
+
+  it("keeps the byte limit on memo hits (the limit comes from the token)", async () => {
+    await seedVideo();
+    const token = await login(42);
+    const { fullUrl } = await playOk(token);
+    await streamGet(fullUrl, "bytes=0-9"); // primes the memo
+    const res = await streamGet(fullUrl, "bytes=90-9999");
+    expect(res.status).toBe(206);
+    expect(res.headers.get("Content-Range")).toBe(`bytes 90-99/${FULL_SIZE}`);
+    const over = await streamGet(fullUrl, "bytes=100-");
+    expect(over.status).toBe(416);
+  });
+
+  it("exposes Server-Timing (ms only) and marks the second request as a memo hit", async () => {
+    await seedVideo();
+    const token = await login(42);
+    const { fullUrl } = await playOk(token);
+
+    const first = await streamGet(fullUrl, "bytes=0-9");
+    expect(first.headers.get("Server-Timing")).toMatch(
+      /^db;desc="d1";dur=\d+, head;desc="r2";dur=\d+, get;desc="r2";dur=\d+$/,
+    );
+    const second = await streamGet(fullUrl, "bytes=10-19");
+    expect(second.headers.get("Server-Timing")).toMatch(
+      /^db;desc="memo";dur=\d+, head;desc="memo";dur=\d+, get;desc="r2";dur=\d+$/,
+    );
+    expect(second.headers.get("Timing-Allow-Origin")).toBe("*");
+    expect(second.headers.get("Server-Timing")).not.toContain("v1");
+  });
+});

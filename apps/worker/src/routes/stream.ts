@@ -175,6 +175,101 @@ export async function handleStreamRelease(
 }
 
 /**
+ * Per-isolate memo for the two lookups that sat in front of every Range request
+ * (the videos row in D1, the object size from R2 head). From Myanmar both the
+ * database and the bucket are in ENAM, so every request paid a D1 -> R2 head ->
+ * R2 get chain of long round trips before the first byte (D34). A hot video now
+ * pays only the R2 get. Keyed per binding object in a WeakMap, so isolates and
+ * tests never share entries. The TTL is short on purpose: an unpublish or a
+ * re-process shows up within MEMO_TTL_SEC. Only a published row is memoized, and
+ * the byte limit comes from the signed token, never from this memo.
+ */
+const MEMO_TTL_SEC = 30;
+const MEMO_MAX_ENTRIES = 256;
+type MemoEntry = { exp: number; v: unknown };
+const memos = new WeakMap<object, Map<string, MemoEntry>>();
+
+function memoOf(owner: object): Map<string, MemoEntry> {
+  let m = memos.get(owner);
+  if (!m) {
+    m = new Map();
+    memos.set(owner, m);
+  }
+  return m;
+}
+
+function memoGet<T>(owner: object, key: string, now: number): T | undefined {
+  const m = memoOf(owner);
+  const e = m.get(key);
+  if (!e) return undefined;
+  if (e.exp <= now) {
+    m.delete(key);
+    return undefined;
+  }
+  return e.v as T;
+}
+
+function memoSet(owner: object, key: string, v: unknown, now: number): void {
+  const m = memoOf(owner);
+  if (m.size >= MEMO_MAX_ENTRIES) m.clear();
+  m.set(key, { exp: now + MEMO_TTL_SEC, v });
+}
+
+interface StreamTiming {
+  dbMs: number;
+  dbHit: boolean;
+  headMs: number;
+  headHit: boolean;
+  getMs?: number;
+}
+
+/** Server-Timing for the stream response: milliseconds only, no ids, no tokens. */
+function serverTiming(t: StreamTiming): string {
+  const parts = [
+    `db;desc="${t.dbHit ? "memo" : "d1"}";dur=${t.dbMs}`,
+    `head;desc="${t.headHit ? "memo" : "r2"}";dur=${t.headMs}`,
+  ];
+  if (t.getMs !== undefined) parts.push(`get;desc="r2";dur=${t.getMs}`);
+  return parts.join(", ");
+}
+
+const SLOW_STREAM_MS = 1500;
+const STREAM_LOG_SAMPLE = 0.05;
+
+/**
+ * Phase 0 measurement (D34): one JSON line for ~5% of stream requests and for
+ * every slow one, readable in Workers Logs. Carries the serving colo and the
+ * viewer's country so the real path (Myanmar -> which edge -> which region) is
+ * visible. Never logs a video id, a token or a user id.
+ */
+function logStream(
+  req: Request,
+  kind: StreamKind,
+  status: number,
+  bytes: number,
+  t: StreamTiming,
+  totalMs: number,
+): void {
+  if (totalMs < SLOW_STREAM_MS && Math.random() >= STREAM_LOG_SAMPLE) return;
+  console.log(
+    JSON.stringify({
+      ev: "stream",
+      kind,
+      status,
+      colo: req.cf?.colo,
+      country: req.cf?.country,
+      dbHit: t.dbHit,
+      headHit: t.headHit,
+      dbMs: t.dbMs,
+      headMs: t.headMs,
+      getMs: t.getMs,
+      totalMs,
+      bytes,
+    }),
+  );
+}
+
+/**
  * GET /stream/:id/full?t= and /stream/:id/blur?t=
  * The token carries the byte limit, so no entitlement or session lookup happens
  * here (a <video> element sends no credentials). The Range end is clamped to
@@ -188,6 +283,7 @@ export async function handleStream(
   kind: StreamKind,
   videoId: string,
 ): Promise<Response> {
+  const t0 = Date.now();
   if (!VIDEO_ID_RE.test(videoId)) throw new HttpError(404, "not_found");
 
   const token = new URL(req.url).searchParams.get("t");
@@ -199,22 +295,40 @@ export async function handleStream(
   if (!claims) throw new HttpError(401, "unauthorized");
 
   if (!env.MEDIA) throw new HttpError(500, "storage_not_configured");
-  const video = await env.DB.prepare(
-    "SELECT full_key, blur_key, is_published FROM videos WHERE id = ?1",
-  )
-    .bind(videoId)
-    .first<StreamVideoRow>();
-  if (!video || video.is_published !== 1) throw new HttpError(404, "not_found");
+
+  const dbStart = Date.now();
+  let video = memoGet<StreamVideoRow>(env.DB, `row:${videoId}`, now);
+  const dbHit = video !== undefined;
+  if (video === undefined) {
+    const row = await env.DB.prepare(
+      "SELECT full_key, blur_key, is_published FROM videos WHERE id = ?1",
+    )
+      .bind(videoId)
+      .first<StreamVideoRow>();
+    if (!row || row.is_published !== 1) throw new HttpError(404, "not_found");
+    video = row;
+    memoSet(env.DB, `row:${videoId}`, row, now);
+  }
+  const dbMs = Date.now() - dbStart;
 
   const key = kind === "full" ? video.full_key : video.blur_key;
-  const head = await env.MEDIA.head(key);
-  if (!head) throw new HttpError(404, "not_found");
-  const size = head.size;
+  const headStart = Date.now();
+  let size = memoGet<number>(env.MEDIA, `size:${key}`, now);
+  const headHit = size !== undefined;
+  if (size === undefined) {
+    const head = await env.MEDIA.head(key);
+    if (!head) throw new HttpError(404, "not_found");
+    size = head.size;
+    memoSet(env.MEDIA, `size:${key}`, size, now);
+  }
+  const headMs = Date.now() - headStart;
+  const timing: StreamTiming = { dbMs, dbHit, headMs, headHit };
 
   const lim = kind === "blur" ? null : claims.lim;
   const rangeHeader = req.headers.get("Range");
   const resolved = resolveRange(rangeHeader, size, lim);
   if (!resolved.ok) {
+    logStream(req, kind, 416, 0, timing, Date.now() - t0);
     return new Response(null, {
       status: 416,
       headers: {
@@ -223,25 +337,36 @@ export async function handleStream(
         "Accept-Ranges": "bytes",
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
+        "Server-Timing": serverTiming(timing),
+        "Timing-Allow-Origin": "*",
       },
     });
   }
 
+  const getStart = Date.now();
   const obj = await env.MEDIA.get(key, {
     range: { offset: resolved.start, length: resolved.end - resolved.start + 1 },
   });
-  if (!obj) throw new HttpError(404, "not_found");
+  if (!obj) {
+    memoOf(env.MEDIA).delete(`size:${key}`);
+    throw new HttpError(404, "not_found");
+  }
+  timing.getMs = Date.now() - getStart;
 
+  const length = resolved.end - resolved.start + 1;
   const partial = rangeHeader !== null || resolved.end < size - 1;
   const headers: Record<string, string> = {
     "Content-Type": "video/mp4",
-    "Content-Length": String(resolved.end - resolved.start + 1),
+    "Content-Length": String(length),
     "Accept-Ranges": "bytes",
     "Cache-Control": "private, no-store",
     "X-Content-Type-Options": "nosniff",
+    "Server-Timing": serverTiming(timing),
+    "Timing-Allow-Origin": "*",
   };
   if (partial) {
     headers["Content-Range"] = `bytes ${resolved.start}-${resolved.end}/${size}`;
   }
+  logStream(req, kind, partial ? 206 : 200, length, timing, Date.now() - t0);
   return new Response(obj.body, { status: partial ? 206 : 200, headers });
 }
