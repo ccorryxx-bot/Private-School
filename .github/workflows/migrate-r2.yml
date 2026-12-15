@@ -1,0 +1,102 @@
+name: Migrate R2 bucket (copy)
+
+# One-off, manual. Additive copy src -> dst with the SAME R2 token the processor
+# uses; it never deletes anything and never touches the source. Used for the
+# APAC move (D35). Re-running it copies only what changed (delta), so run it once
+# for the bulk and once more right after the binding switch.
+
+on:
+  workflow_dispatch:
+    inputs:
+      src:
+        description: "Source bucket"
+        required: true
+        default: private-school-media
+      dst:
+        description: "Destination bucket (must already exist)"
+        required: true
+        default: private-school-media-apac
+
+concurrency:
+  group: migrate-r2
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Validate bucket names
+        shell: bash
+        env:
+          SRC: ${{ inputs.src }}
+          DST: ${{ inputs.dst }}
+        run: |
+          for n in "$SRC" "$DST"; do
+            [[ "$n" =~ ^[a-z0-9][a-z0-9-]{1,62}$ ]] || { echo "bad bucket name"; exit 1; }
+          done
+          [[ "$SRC" != "$DST" ]] || { echo "src and dst must differ"; exit 1; }
+
+      - name: Install rclone
+        shell: bash
+        run: |
+          if ! command -v rclone >/dev/null 2>&1; then
+            curl -fsSL https://rclone.org/install.sh -o "$RUNNER_TEMP/rclone-install.sh"
+            sudo bash "$RUNNER_TEMP/rclone-install.sh"
+          fi
+          rclone version | head -n 1
+
+      - name: Write rclone config
+        shell: bash
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          cat > "$RUNNER_TEMP/rclone.conf" <<EOF
+          [cf]
+          type = s3
+          provider = Cloudflare
+          access_key_id = ${R2_ACCESS_KEY_ID}
+          secret_access_key = ${R2_SECRET_ACCESS_KEY}
+          endpoint = https://ac7c5ee1bbfb2b5f18d214c4e3834325.r2.cloudflarestorage.com
+          region = auto
+          force_path_style = true
+          EOF
+          chmod 600 "$RUNNER_TEMP/rclone.conf"
+
+      - name: Probe destination access
+        shell: bash
+        env:
+          RCLONE_CONFIG: ${{ runner.temp }}/rclone.conf
+          DST: ${{ inputs.dst }}
+        run: |
+          # A bucket-scoped token that excludes dst fails here, before any copy.
+          rclone lsf "cf:${DST}" --max-depth 1 --s3-no-check-bucket | head -n 5 || {
+            echo "::error::token cannot reach ${DST} (extend the R2 token to this bucket)"; exit 1; }
+          echo probe-ok
+
+      - name: Copy src to dst
+        shell: bash
+        env:
+          RCLONE_CONFIG: ${{ runner.temp }}/rclone.conf
+          SRC: ${{ inputs.src }}
+          DST: ${{ inputs.dst }}
+        run: |
+          rclone copy "cf:${SRC}" "cf:${DST}" \
+            --transfers 6 --checkers 16 --s3-no-check-bucket \
+            --stats 20s --stats-one-line -v
+
+      - name: Verify
+        shell: bash
+        env:
+          RCLONE_CONFIG: ${{ runner.temp }}/rclone.conf
+          SRC: ${{ inputs.src }}
+          DST: ${{ inputs.dst }}
+        run: |
+          echo "source:";      rclone size "cf:${SRC}" --s3-no-check-bucket
+          echo "destination:"; rclone size "cf:${DST}" --s3-no-check-bucket
+          # every src object must exist in dst with the same size
+          rclone check "cf:${SRC}" "cf:${DST}" --one-way --size-only --s3-no-check-bucket
