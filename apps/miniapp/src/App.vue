@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import CatalogView from "./components/CatalogView.vue";
 import PlayerView from "./components/PlayerView.vue";
 import ProfilesHome from "./components/ProfilesHome.vue";
+import AgeGate from "./components/AgeGate.vue";
 import AppButton from "./components/AppButton.vue";
 import TopupView from "./components/TopupView.vue";
 import Icon from "./components/Icon.vue";
@@ -25,6 +26,7 @@ import {
 } from "./api";
 import {
   botIdFromUrl,
+  closeApp,
   hapticError,
   initDataString,
   setupTelegram,
@@ -76,8 +78,11 @@ const catalogError = ref<string | null>(null);
 const selected = ref<CatalogVideo | null>(null);
 const sheetOpen = ref(false);
 
-const ageLoading = ref(false);
 const ageError = ref<string | null>(null);
+// The gate overlay outlives the 'age' screen so its reveal can play over
+// the freshly mounted profiles home.
+const gateOpen = ref(false);
+const gateReady = ref(false);
 
 const payLoading = ref(false);
 const payError = ref<string | null>(null);
@@ -193,12 +198,11 @@ async function boot(auto = 0): Promise<void> {
     } catch (err) {
       if (err instanceof ApiError && err.code === "auth_expired") throw err;
     }
-    if (!auth.user.ageConfirmed) {
-      screen.value = "age";
-      return;
-    }
-    await loadCatalog();
-    screen.value = "profiles";
+    // The age gate shows on every load (owner decision, D30). The server
+    // flag only decides whether onAgeConfirm still has to write it.
+    gateReady.value = false;
+    gateOpen.value = true;
+    screen.value = "age";
   } catch (err) {
     if (err instanceof ApiError && err.code === "banned") {
       screen.value = "banned";
@@ -215,24 +219,33 @@ async function boot(auto = 0): Promise<void> {
 }
 
 async function onAgeConfirm(): Promise<void> {
-  ageLoading.value = true;
   ageError.value = null;
   try {
-    await confirmAge();
-    if (user.value) user.value = { ...user.value, ageConfirmed: true };
+    // age_confirmed_at is written once per account (COALESCE server-side), so
+    // a returning person's repeat confirmation is UI-only and skips the write.
+    if (!user.value?.ageConfirmed) {
+      await confirmAge();
+      if (user.value) user.value = { ...user.value, ageConfirmed: true };
+    }
     await loadCatalog();
     screen.value = "profiles";
+    gateReady.value = true; // AgeGate plays its reveal over the mounted catalog
   } catch (err) {
     if (err instanceof ApiError && err.code === "auth_expired") {
+      gateOpen.value = false;
       goReopen();
     } else if (err instanceof ApiError && err.code === "banned") {
+      gateOpen.value = false;
       screen.value = "banned";
     } else {
       ageError.value = "မဖြစ်မြောက်ဘူး။ ပြန်ကြိုးစားပါ";
     }
-  } finally {
-    ageLoading.value = false;
   }
+}
+
+function onGateDone(): void {
+  gateOpen.value = false;
+  gateReady.value = false;
 }
 
 async function onCatalogRetry(): Promise<void> {
@@ -611,21 +624,8 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     </div>
   </div>
 
-  <!-- age gate (UI-only, locked decision) -->
-  <div v-else-if="screen === 'age'" class="screen">
-    <div class="center-col">
-      <div class="state-icon-pill age-pill">18+</div>
-      <h2 class="state-title">အသက် ၁၈ နှစ် ပြည့်ပြီ?</h2>
-      <p class="state-text">ဒီဗီဒီယိုတွေက အရွယ်ရောက်ပြီးသူများအတွက်ပါ။
-အသက် ပြည့်ပြီဆိုတာကို အတည်ပြုပါ။</p>
-      <div class="stack">
-        <p v-if="ageError" class="error-text">{{ ageError }}</p>
-        <AppButton variant="primary" block :loading="ageLoading" @click="onAgeConfirm">
-          အတည်ပြုမည်
-        </AppButton>
-      </div>
-    </div>
-  </div>
+  <!-- age gate: the AgeGate overlay (end of template) carries the UI -->
+  <div v-else-if="screen === 'age'" class="screen" />
 
   <!-- profiles home -->
   <ProfilesHome
@@ -765,6 +765,16 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       </div>
     </div>
   </div>
+
+  <!-- age gate overlay (every load; stays mounted through its reveal) -->
+  <AgeGate
+    v-if="gateOpen"
+    :error="ageError"
+    :ready="gateReady"
+    @confirm="onAgeConfirm"
+    @decline="closeApp"
+    @done="onGateDone"
+  />
 </template>
 
 <style scoped>

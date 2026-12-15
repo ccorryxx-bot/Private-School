@@ -10,6 +10,7 @@ interface TelegramWebAppLike {
   expand?: () => void;
   setHeaderColor?: (color: string) => void;
   setBackgroundColor?: (color: string) => void;
+  close?: () => void;
   showAlert?: (message: string, callback?: () => void) => void;
   HapticFeedback?: {
     impactOccurred?: (style: string) => void;
@@ -66,6 +67,15 @@ export function setupTelegram(): void {
   }
   try {
     wa.setBackgroundColor?.("#000000");
+  } catch {
+    // ignore
+  }
+}
+
+/** Closes the mini app (the 'under 18' exit). No-op outside Telegram. */
+export function closeApp(): void {
+  try {
+    webApp()?.close?.();
   } catch {
     // ignore
   }
