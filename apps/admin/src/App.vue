@@ -24,6 +24,7 @@ import {
   type AdminVideo,
   type PaymentInfo,
 } from "./api";
+import PaymentsQueue from "./components/PaymentsQueue.vue";
 
 const PRESETS = [15, 30, 60, 90];
 const CURRENCIES = ["MMK", "USD", "THB", "SGD"];
@@ -672,6 +673,9 @@ onUnmounted(() => {
 
     <template v-else>
       <div v-if="me?.dev" class="chip chip-lime" style="margin-bottom: 8px">Dev mode — login bypass</div>
+
+      <!-- Pending payments: confirm / reject (D33) -->
+      <PaymentsQueue @unauthorized="handle401(new ApiError(401, 'unauthorized', ''))" />
 
       <!-- STEP 1: profile -->
       <h2 class="section-title">၁ · Profile</h2>

@@ -41,12 +41,30 @@ legacy pending payment များသာ ဖြစ်သည်။
    top-up credit သည် တစ်ကြိမ်တည်း ဖြစ်သည်)။
 6. User ကို bot message ပို့သည် — သို့သော် မပို့မိလျှင်လည်း mini app က state poll လုပ်ပြီး
    balance/entitlement ကို မှန်ကန်စွာ ပြပေးသည်။
-7. Top Up ကို player ထဲမှ စတင်ခဲ့လျှင် admin confirm ပြီးသည်နှင့် mini app က ကျန်ငွေဖြင့်
-   auto-buy လုပ်ပေးသည် (user ထပ်နှိပ်စရာ မလိုပါ)။
+7. Player ၏ Pay ခလုတ်မှ စသော Video pay ကို admin confirm လုပ်လျှင် ဗီဒီယိုကို အလိုအလျောက် ဝယ်ပေးသည်
+   (အောက်က D33 အပိုင်း ကြည့်ပါ)။ Top Up ကိုမူ balance ထဲ ထည့်ပေးရုံသာ ဖြစ်သည်။
 
-မှတ်ချက်: Reject လုပ်လိုက်သော txn id/ref ကို **ပြန် submit လုပ်၍မရပါ** (database တွင်
-UNIQUE ဖြစ်ပြီး rejected ဖြစ်ပြီးနောက်လည်း burned ဖြစ်သည် — topup နှင့် legacy
-entitlement txn နှစ်ခုစလုံး)။ User ကို အသစ် txn id ဖြင့် ပြန် top up လုပ်ခိုင်းပါ။
+မှတ်ချက် (D33): Reject သို့မဟုတ် auto-cancel ဖြစ်သော request ၏ txn id ကို user က **ပြန် submit လုပ်နိုင်သည်**
+(txn id တစ်ခုကို pending/confirmed row တစ်ခုတည်းတွင်သာ သုံးခွင့်ရှိသည်၊ legacy entitlement txn နှင့်လည်း မထပ်ရ)။
+
+### Admin dashboard queue + auto-cancel (D33)
+
+- Dashboard (`/admin` app) ၏ထိပ်တွင် **ငွေလွှဲ အတည်ပြုရန်** စာရင်း ရှိသည်။ Card တစ်ခုချင်းတွင်
+  Account name (+ @username/id), Provider (KBZ Pay / Wave Money), Txn id, Amount,
+  Video pay ဖြစ်လျှင် Video အမည် + Tier (Classic/Honors/AI Generation) + Profile photo နှင့်
+  ကျန်ချိန် (mm:ss) ပါသည်။ ၅ စက္ကန့်တစ်ကြိမ် refresh လုပ်သည်။ **Confirm / Reject** သည် bot ၏ `tc:`/`tr:` နှင့်
+  တူညီသော exactly-once decision ကို သုံးသည် (`decided_by = 0` = dashboard)။
+- **Layer နှစ်ခု**: (1) Balance ခလုတ်မှ ဝင်လာသော **Top Up** — Confirm လုပ်လျှင် balance ထဲ ထည့်ပေးသည်။
+  (2) Player ၏ ဝါဝါ Pay ခလုတ်မှ ဝင်လာသော **Video pay** — ပမာဏသည် ဗီဒီယိုဈေး (server က ဖတ်သည်)၊
+  Confirm လုပ်လျှင် ထည့်ပေးပြီး **ထိုနေရာတွင်ပင် ဗီဒီယိုကို ဝယ်ယူပေးသည်** (ledger: topup +N, purchase −N,
+  balance မပြောင်း)၊ user ၏ mini app က ထို ဗီဒီယိုသို့ ပြန်ရောက်ပြီး blur ပျောက်ကာ ဆက်ကြည့်သည်။
+  ဝယ်လို့မရလျှင် (ဥပမာ ဗီဒီယို ပွင့်နေပြီးသား) ငွေကို balance အဖြစ်သာ ထားသည် — ငွေမပျောက်ပါ။
+- **10 မိနစ်အတွင်း ဆုံးဖြတ်ခြင်းမရှိလျှင် auto-cancel** (`status = 'cancelled'`, `decided_by` NULL)။
+  Cron မလို — user poll၊ admin queue ဖတ်ချိန်၊ decide ခေါ်ချိန်တို့တွင် sweep လုပ်သည်။ Cancel ပြီးသော row ကို
+  admin က Confirm လုပ်၍မရတော့ပါ (\"auto-cancelled\" ဟုပြသည်)။ User ၏ mini app တွင် Reject/auto-cancel နှစ်ခုလုံး
+  **Declined Your Request** alert ကို ၅ စက္ကန့်ပြပြီး auto ပျောက်သည်။
+- Deploy: `db/migrations/0013_direct_pay.sql` သည် `deploy-worker.yml` ဖြင့် production D1 သို့ အလိုအလျောက် apply
+  ဖြစ်သည် (topups table ကို rebuild လုပ်သည်၊ row အားလုံး ကူးယူသည်)။ Deploy မတိုင်မီ D1 export/backup ယူထားပါ။
 
 ## 2. Ban / unban
 

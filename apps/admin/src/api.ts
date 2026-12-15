@@ -507,3 +507,41 @@ export function updatePaymentSettings(info: PaymentInfo): Promise<{ paymentInfo:
     body: JSON.stringify(info),
   });
 }
+
+/** D33 admin payment queue: one pending wallet top-up or direct video payment. */
+export interface PendingPayment {
+  id: number;
+  kind: "video" | "wallet";
+  amountMmk: number;
+  provider: "kbz" | "wave" | null;
+  txnRef: string;
+  account: { tgId: number; username: string | null; firstName: string | null };
+  video: {
+    id: string;
+    title: string | null;
+    label: ContentLabel | null;
+    profileName: string | null;
+    profilePicUrl: string | null;
+  } | null;
+  createdAt: number;
+  expiresAt: number;
+  secondsLeft: number;
+}
+
+export function listPendingPayments(): Promise<{ payments: PendingPayment[]; serverNow: number }> {
+  return apiJson("/admin/topups");
+}
+
+export function decidePayment(
+  id: number,
+  decision: "confirmed" | "rejected",
+): Promise<{ id: number; status: string; videoUnlocked: boolean; balanceMmk: number | null }> {
+  return apiJson(`/admin/topups/${id}/decision`, {
+    method: "POST",
+    body: JSON.stringify({ decision }),
+  });
+}
+
+export function absUrl(path: string | null): string | null {
+  return path ? `${API_BASE}${path}` : null;
+}

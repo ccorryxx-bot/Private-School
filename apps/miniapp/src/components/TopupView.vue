@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref } from "vue";
 import AppButton from "./AppButton.vue";
 import Icon from "./Icon.vue";
 import { copyText, hapticError, hapticSelection, hapticSuccess } from "../telegram";
-import type { PaymentInfo } from "../api";
+import type { PaymentInfo, TopupProvider } from "../api";
 import kbzLogo from "../assets/pay/kbz.webp";
 import waveLogo from "../assets/pay/wave.webp";
 
@@ -13,15 +13,19 @@ import waveLogo from "../assets/pay/wave.webp";
  * Account names are deliberately never shown. Pure presentation: validation
  * and the API call stay in App.vue (the Worker remains the only authority).
  */
-type Method = "kbz" | "wave";
+type Method = TopupProvider;
 
 const props = defineProps<{
   balanceText: string;
   paymentInfo: PaymentInfo;
   loading: boolean;
   error: string | null;
+  /** "wallet" = Top Up (editable amount); "video" = Pay (fixed price, buys that video). */
+  mode: "wallet" | "video";
+  fixedAmount: number | null;
+  videoTitle: string | null;
 }>();
-const emit = defineEmits<{ back: []; submit: [] }>();
+const emit = defineEmits<{ back: []; submit: [provider: TopupProvider] }>();
 const amount = defineModel<string>("amount", { required: true });
 const txn = defineModel<string>("txn", { required: true });
 
@@ -40,6 +44,10 @@ const number = computed(() => {
   if (method.value === "wave") return props.paymentInfo.waveNumber;
   return "";
 });
+
+function onFormSubmit(): void {
+  if (method.value) emit("submit", method.value);
+}
 
 function pick(id: Method): void {
   if (method.value === id) return;
@@ -75,9 +83,11 @@ onBeforeUnmount(() => {
       <button type="button" class="back-circle" aria-label="Back" @click="emit('back')">
         <Icon name="back" :size="26" />
       </button>
-      <h2 class="topup-title">Top Up</h2>
+      <h2 class="topup-title">{{ mode === "video" ? "Pay" : "Top Up" }}</h2>
       <span class="balance-chip" :aria-label="`လက်ကျန် ${balanceText}`">{{ balanceText }}</span>
     </header>
+
+    <p v-if="mode === 'video' && videoTitle" class="video-line">{{ videoTitle }}</p>
 
     <div class="method-switch" role="group" aria-label="Payment method">
       <button
@@ -96,7 +106,7 @@ onBeforeUnmount(() => {
 
     <p v-if="!current" class="topup-hint">Select a payment method to continue</p>
 
-    <form v-else :key="method" class="topup-steps" @submit.prevent="emit('submit')">
+    <form v-else :key="method" class="topup-steps" @submit.prevent="onFormSubmit">
       <div class="step">
         <div class="step-rail" aria-hidden="true">
           <span class="step-dot pop">1</span>
@@ -133,7 +143,11 @@ onBeforeUnmount(() => {
         </div>
         <div class="step-body">
           <h3 class="step-title rise d3">Confirm your payment</h3>
-          <div class="rise d4">
+          <div v-if="mode === 'video' && fixedAmount !== null" class="rise d4">
+            <span class="field-label">ပမာဏ (MMK)</span>
+            <div class="fixed-amount">{{ fixedAmount.toLocaleString("en-US") }} MMK</div>
+          </div>
+          <div v-else class="rise d4">
             <label class="field-label" for="topup-amount">ပမာဏ (MMK)</label>
             <input
               id="topup-amount"
@@ -230,6 +244,29 @@ onBeforeUnmount(() => {
   background: var(--surface);
   font-size: 14px;
   font-weight: 600;
+}
+
+.video-line {
+  margin: -4px 0 14px;
+  padding: 0 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.fixed-amount {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  padding: 0 20px;
+  border-radius: var(--radius-pill);
+  border: 2px solid rgba(255, 255, 255, 0.18);
+  background: var(--surface);
+  font-size: 17px;
+  font-weight: 700;
 }
 
 .method-switch {

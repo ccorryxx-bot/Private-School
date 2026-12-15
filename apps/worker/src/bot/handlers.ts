@@ -8,7 +8,12 @@ import {
   setBanned,
   type PendingRow,
 } from "../lib/entitlements";
-import { decideTopup, listPendingTopups, type PendingTopupRow } from "../lib/wallet";
+import {
+  decideTopup,
+  listPendingTopups,
+  type DecideTopupResult,
+  type PendingTopupRow,
+} from "../lib/wallet";
 import { addBots, listBotsText, removeBot, type BotDeps } from "./multi";
 import { syncMenus } from "./sync";
 import type { TgApi } from "./tg-api";
@@ -89,12 +94,24 @@ export async function notifyAdminsPending(api: TgApi, p: PendingRow): Promise<vo
   }
 }
 
+const PROVIDER_NAME = { kbz: "KBZ Pay", wave: "Wave Money" } as const;
+const LABEL_NAME = { "ai-generation": "AI Generation", classic: "Classic", honors: "Honors" } as const;
+
 export function formatPendingTopup(t: PendingTopupRow): string {
-  return [
-    `Top-up #${t.id}  ${who(t.username, t.tg_id)}`,
-    `Amount: ${t.amount_mmk} MMK`,
+  const name = t.first_name ? `${t.first_name} ` : "";
+  const lines = [
+    `${t.video_id ? "Video payment" : "Top-up"} #${t.id}`,
+    `Account: ${name}${who(t.username, t.tg_id)}`,
+    `Provider: ${t.provider ? PROVIDER_NAME[t.provider] : "-"}`,
     `Txn: ${t.txn_ref}`,
-  ].join("\n");
+    `Amount: ${t.amount_mmk} MMK`,
+  ];
+  if (t.video_id) {
+    const tier = t.label ? (LABEL_NAME[t.label as keyof typeof LABEL_NAME] ?? t.label) : "-";
+    lines.push(`Video: ${t.video_title ?? t.video_id}`, `Tier: ${tier}`);
+  }
+  lines.push("Auto-cancels in 10 min if nobody decides.");
+  return lines.join("\n");
 }
 
 export function topupButtons(id: number) {
@@ -152,6 +169,38 @@ async function decide(
   return decision === "active" ? `Confirmed #${id}.` : `Rejected #${id}.`;
 }
 
+/** Text the user gets in the bot chat after an admin decision (best effort; the mini app polls too). */
+export function topupDecisionMessage(
+  decision: "confirmed" | "rejected",
+  res: Extract<DecideTopupResult, { ok: true }>,
+): string {
+  if (decision === "rejected") {
+    return "Admin မှ တောင်းဆိုမှုကို ပယ်ဖျက်ထားပါသည်။ ငွေလွှဲပြီးပါက ထပ်မံတောင်းဆိုနိုင်ပါသည်။";
+  }
+  if (res.purchase?.ok) return "Payment confirmed. Video unlocked.";
+  if (res.purchase) {
+    return `Payment confirmed. ${res.row.amount_mmk} MMK added to your balance. Balance: ${res.balanceAfterMmk} MMK.`;
+  }
+  return `Top-up confirmed. Balance: ${res.balanceAfterMmk} MMK.`;
+}
+
+/** Sends the decision message to the paying user. Shared by the bot callbacks and the dashboard. */
+export async function notifyTopupDecided(
+  api: TgApi,
+  decision: "confirmed" | "rejected",
+  res: Extract<DecideTopupResult, { ok: true }>,
+): Promise<void> {
+  try {
+    await api.sendMessage(res.row.tg_id, topupDecisionMessage(decision, res));
+  } catch (err) {
+    // user never started the main bot, or blocked it
+    console.warn(
+      "notify_user_failed",
+      JSON.stringify({ tgId: res.row.tg_id, name: err instanceof Error ? err.name : "unknown" }),
+    );
+  }
+}
+
 async function applyTopupDecision(
   env: Env,
   deps: BotDeps,
@@ -162,15 +211,12 @@ async function applyTopupDecision(
 ): Promise<string> {
   const res = await decideTopup(env.DB, id, decision, adminId, now);
   if (!res.ok) {
-    return res.reason === "not_found" ? `Top-up #${id} not found.` : `Top-up #${id} already decided.`;
+    if (res.reason === "not_found") return `Top-up #${id} not found.`;
+    return res.status === "cancelled"
+      ? `Top-up #${id} was auto-cancelled (10 min without a decision).`
+      : `Top-up #${id} already decided.`;
   }
-  await notifyUser(
-    deps,
-    res.row.tg_id,
-    decision === "confirmed"
-      ? `Top-up confirmed. Balance: ${res.balanceAfterMmk} MMK.`
-      : "Top-up rejected.",
-  );
+  await notifyTopupDecided(deps.api, decision, res);
   return decision === "confirmed" ? `Top-up #${id} confirmed.` : `Top-up #${id} rejected.`;
 }
 
@@ -216,7 +262,7 @@ export async function handleUpdate(
 
     case "/pending": {
       const rows = await listPending(env.DB);
-      const topups = await listPendingTopups(env.DB);
+      const topups = await listPendingTopups(env.DB, now);
       if (rows.length === 0 && topups.length === 0) return reply("No pending payments.");
       for (const p of rows) {
         await api.sendMessage(chatId, formatPending(p), { buttons: pendingButtons(p.id) });

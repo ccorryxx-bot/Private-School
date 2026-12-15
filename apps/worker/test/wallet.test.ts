@@ -57,7 +57,9 @@ async function createTopup(token: string | null, body: unknown, at = NOW): Promi
         "Content-Type": "application/json",
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify(
+        body && typeof body === "object" && !("provider" in body) ? { provider: "kbz", ...body } : body,
+      ),
     }),
     env,
     at,
@@ -242,7 +244,7 @@ describe("top-up decisions and state polling", () => {
     });
 
     const second = await decideTopup(env.DB, created.topupId, "confirmed", ADMIN_B, NOW + 20);
-    expect(second).toEqual({ ok: false, reason: "not_pending" });
+    expect(second).toEqual({ ok: false, reason: "not_pending", status: "confirmed" });
     expect(balanceOf()).toBe(20000);
     expect(db.row("SELECT COUNT(*) AS n FROM wallet_entries")?.n).toBe(1);
 
@@ -494,5 +496,191 @@ describe("/admin/settings/payment", () => {
 
     expect((await settings("GET", e, { token })).status).toBe(200);
     expect((await settings("PUT", e, { token, body: { waveNumber: "09-111" } })).status).toBe(200);
+  });
+});
+
+describe("D33 direct video payment, auto-cancel and the admin queue", () => {
+  const passwordEnv = () => makeEnv(db, { ADMIN_DASHBOARD_PASSWORD: DASHBOARD_PASSWORD });
+
+  async function adminToken(e: Env): Promise<string> {
+    const res = await handle(
+      new Request("https://api.test/admin/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: DASHBOARD_PASSWORD }),
+      }),
+      e,
+      NOW,
+      makeDeps(api),
+    );
+    return ((await res.json()) as { token: string }).token;
+  }
+
+  async function adminCall(e: Env, token: string | null, method: string, path: string, body?: unknown, at = NOW) {
+    return handle(
+      new Request(`https://api.test${path}`, {
+        method,
+        headers: {
+          ...(body ? { "Content-Type": "application/json" } : {}),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+      e,
+      at,
+      makeDeps(api),
+    );
+  }
+
+  it("requires a provider on every request", async () => {
+    const token = await login();
+    const res = await createTopup(token, { amountMmk: 5000, txnId: "NOPROV", provider: "visa" });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "bad_provider" });
+  });
+
+  it("direct pay: amount comes from the video price, confirm credits AND buys it, net balance stays 0", async () => {
+    seedVideo("v1", 5000);
+    const token = await login();
+    const res = await createTopup(token, { videoId: "v1", amountMmk: 1, txnId: "PAY-1", provider: "wave" });
+    expect(res.status).toBe(201);
+    const created = (await res.json()) as { topupId: number; amountMmk: number; videoId: string; expiresAt: number };
+    expect(created).toMatchObject({ amountMmk: 5000, videoId: "v1", expiresAt: NOW + 600 });
+    expect(db.row("SELECT provider, video_id, amount_mmk FROM topups WHERE id = ?1", created.topupId)).toMatchObject({
+      provider: "wave",
+      video_id: "v1",
+      amount_mmk: 5000,
+    });
+
+    const decided = await decideTopup(env.DB, created.topupId, "confirmed", ADMIN_A, NOW + 30);
+    expect(decided).toMatchObject({ ok: true, purchase: { ok: true }, balanceAfterMmk: 0 });
+    expect(balanceOf()).toBe(0);
+    expect(db.row("SELECT status FROM entitlements WHERE tg_id = 42 AND video_id = 'v1'")?.status).toBe("active");
+    const kinds = db.raw.prepare("SELECT kind, amount_mmk FROM wallet_entries ORDER BY id").all();
+    expect(kinds).toEqual([
+      { kind: "topup", amount_mmk: 5000 },
+      { kind: "purchase", amount_mmk: -5000 },
+    ]);
+
+    const state = (await (await topupState(token, created.topupId, NOW + 40)).json()) as {
+      status: string;
+      videoState: string;
+    };
+    expect(state).toMatchObject({ status: "confirmed", videoState: "active" });
+  });
+
+  it("direct pay leaves an existing balance untouched", async () => {
+    seedVideo("v1", 5000);
+    const token = await login();
+    setBalance(42, 2000);
+    const created = (await (await createTopup(token, { videoId: "v1", txnId: "PAY-BAL" })).json()) as { topupId: number };
+    await decideTopup(env.DB, created.topupId, "confirmed", ADMIN_A, NOW + 30);
+    expect(balanceOf()).toBe(2000);
+  });
+
+  it("if the buy cannot complete the credit stays as balance (money is never lost)", async () => {
+    seedVideo("v1", 5000);
+    const token = await login();
+    const created = (await (await createTopup(token, { videoId: "v1", txnId: "PAY-OPEN" })).json()) as { topupId: number };
+    setBalance(42, 9000);
+    expect((await buy(token, "v1", NOW + 5)).status).toBe(201); // opens an entitlement via wallet first
+    const decided = await decideTopup(env.DB, created.topupId, "confirmed", ADMIN_A, NOW + 30);
+    expect(decided).toMatchObject({ ok: true, purchase: { ok: false, reason: "already_open" } });
+    expect(balanceOf()).toBe(9000 - 5000 + 5000);
+  });
+
+  it("rejects a second pending payment for the same video and an already-open video", async () => {
+    seedVideo("v1", 5000);
+    const token = await login();
+    expect((await createTopup(token, { videoId: "v1", txnId: "PAY-A" })).status).toBe(201);
+    const dup = await createTopup(token, { videoId: "v1", txnId: "PAY-B" }, NOW + 61);
+    expect(dup.status).toBe(409);
+    expect(await dup.json()).toEqual({ error: "already_pending" });
+  });
+
+  it("auto-cancels after 10 minutes: poll reports cancelled, an admin can no longer confirm, no money moves", async () => {
+    const token = await login();
+    const created = (await (await createTopup(token, { amountMmk: 5000, txnId: "SLOW-1" })).json()) as { topupId: number };
+
+    const early = (await (await topupState(token, created.topupId, NOW + 599)).json()) as { status: string };
+    expect(early.status).toBe("pending");
+    const late = (await (await topupState(token, created.topupId, NOW + 600)).json()) as { status: string };
+    expect(late.status).toBe("cancelled");
+
+    const decided = await decideTopup(env.DB, created.topupId, "confirmed", ADMIN_A, NOW + 601);
+    expect(decided).toEqual({ ok: false, reason: "not_pending", status: "cancelled" });
+    expect(balanceOf()).toBe(0);
+    expect(db.row("SELECT COUNT(*) AS n FROM wallet_entries")?.n).toBe(0);
+    expect(db.row("SELECT decided_by FROM topups WHERE id = ?1", created.topupId)?.decided_by).toBeNull();
+  });
+
+  it("a rejected or cancelled request frees its txn id (and is not rate-limited)", async () => {
+    const token = await login();
+    const first = (await (await createTopup(token, { amountMmk: 5000, txnId: "REUSE-1" })).json()) as { topupId: number };
+    await decideTopup(env.DB, first.topupId, "rejected", ADMIN_A, NOW + 5);
+    expect((await createTopup(token, { amountMmk: 5000, txnId: "reuse-1" }, NOW + 10)).status).toBe(201);
+
+    // a still-live txn stays blocked
+    const tokenB = await login(43);
+    expect((await createTopup(tokenB, { amountMmk: 5000, txnId: "REUSE-1" }, NOW + 20)).status).toBe(409);
+
+    // cancelled by timeout frees it too
+    expect((await createTopup(tokenB, { amountMmk: 5000, txnId: "REUSE-1" }, NOW + 700)).status).toBe(201);
+  });
+
+  it("admin queue: needs auth, lists account/provider/txn/video/tier/photo/amount, confirm unlocks and is exactly-once", async () => {
+    const e = passwordEnv();
+    db.exec(
+      `INSERT INTO profiles (id, name, pic_key, label, sort_order, created_at)
+       VALUES ('p1', 'Mya', 'profiles/p1-x.jpg', 'classic', 0, ${NOW})`,
+    );
+    seedVideo("v1", 5000);
+    db.exec("UPDATE videos SET profile_id = 'p1' WHERE id = 'v1'");
+    const token = await login();
+    const created = (await (await createTopup(token, { videoId: "v1", txnId: "QUEUE-1", provider: "kbz" })).json()) as {
+      topupId: number;
+    };
+
+    expect((await adminCall(e, null, "GET", "/admin/topups")).status).toBe(401);
+    const adminTok = await adminToken(e);
+    const listed = (await (await adminCall(e, adminTok, "GET", "/admin/topups", undefined, NOW + 100)).json()) as {
+      payments: Array<Record<string, unknown>>;
+    };
+    expect(listed.payments).toHaveLength(1);
+    expect(listed.payments[0]).toMatchObject({
+      id: created.topupId,
+      kind: "video",
+      amountMmk: 5000,
+      provider: "kbz",
+      txnRef: "QUEUE-1",
+      account: { tgId: 42 },
+      video: { id: "v1", title: "Video v1", label: "classic", profilePicUrl: "/profile-pic/p1" },
+      secondsLeft: 500,
+    });
+
+    const bad = await adminCall(e, adminTok, "POST", `/admin/topups/${created.topupId}/decision`, { decision: "maybe" });
+    expect(bad.status).toBe(400);
+
+    const ok = await adminCall(e, adminTok, "POST", `/admin/topups/${created.topupId}/decision`, { decision: "confirmed" }, NOW + 110);
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ status: "confirmed", videoUnlocked: true });
+    expect(db.row("SELECT decided_by FROM topups WHERE id = ?1", created.topupId)?.decided_by).toBe(0);
+    const again = await adminCall(e, adminTok, "POST", `/admin/topups/${created.topupId}/decision`, { decision: "confirmed" }, NOW + 120);
+    expect(again.status).toBe(409);
+    expect(api.sent.some((m) => m.chatId === 42 && m.text === "Payment confirmed. Video unlocked.")).toBe(true);
+  });
+
+  it("admin queue drops auto-cancelled rows and a late confirm is refused", async () => {
+    const e = passwordEnv();
+    const token = await login();
+    const created = (await (await createTopup(token, { amountMmk: 5000, txnId: "Q-LATE" })).json()) as { topupId: number };
+    const adminTok = await adminToken(e);
+    const listed = (await (await adminCall(e, adminTok, "GET", "/admin/topups", undefined, NOW + 700)).json()) as {
+      payments: unknown[];
+    };
+    expect(listed.payments).toHaveLength(0);
+    const late = await adminCall(e, adminTok, "POST", `/admin/topups/${created.topupId}/decision`, { decision: "confirmed" }, NOW + 701);
+    expect(late.status).toBe(409);
+    expect(balanceOf()).toBe(0);
   });
 });

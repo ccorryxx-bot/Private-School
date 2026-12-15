@@ -6,6 +6,7 @@ import ProfilesHome from "./components/ProfilesHome.vue";
 import AgeGate from "./components/AgeGate.vue";
 import AppButton from "./components/AppButton.vue";
 import TopupView from "./components/TopupView.vue";
+import AlertToast from "./components/AlertToast.vue";
 import Icon from "./components/Icon.vue";
 import {
   authenticate,
@@ -23,6 +24,7 @@ import {
   type ProfileGroup,
   type PaymentInfo,
   type PublicUser,
+  type TopupProvider,
 } from "./api";
 import {
   botIdFromUrl,
@@ -54,7 +56,6 @@ type Screen =
   | "player"
   | "topup"
   | "topup-waiting"
-  | "topup-rejected"
   | "waiting"
   | "rejected"
   | "expired";
@@ -97,6 +98,34 @@ const topupLoading = ref(false);
 const topupError = ref<string | null>(null);
 const pendingTopupId = ref<number | null>(null);
 let topupReturn: "player" | "catalog" | "profiles" = "catalog";
+/** "wallet" = Top Up (balance button); "video" = Pay (yellow wall button, buys that video). */
+const topupMode = ref<"wallet" | "video">("wallet");
+
+/** Transient "declined" alert: auto-hides after 5 s (admin reject or 10-minute auto-cancel). */
+const TOAST_MS = 5000;
+const toast = ref<{ title: string; body: string; seq: number } | null>(null);
+let toastTimer: number | null = null;
+let toastSeq = 0;
+
+function hideToast(): void {
+  if (toastTimer !== null) {
+    window.clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  toast.value = null;
+}
+
+function showDeclinedToast(): void {
+  hapticError();
+  hideToast();
+  toastSeq += 1;
+  toast.value = {
+    title: "Declined Your Request",
+    body: "Admin မှ တောင်းဆိုမှုကို ပယ်ဖျက်ထားပါသည်။ ငွေလွှဲပြီးပါက ထပ်မံတောင်းဆိုနိုင်ပါသည်။",
+    seq: toastSeq,
+  };
+  toastTimer = window.setTimeout(hideToast, TOAST_MS);
+}
 let topupTimer: number | null = null;
 
 const playerRef = ref<{ unlock: () => Promise<void> } | null>(null);
@@ -311,11 +340,12 @@ function openBuySheet(): void {
   screen.value = "player";
 }
 
-/** Gold ticket button: buy when the balance covers it, else the existing
- * top-up path (pre-filled with the shortfall, as the old sheet did). */
+/** Yellow wall button: buy from balance when it covers the price, else the direct Pay
+ * page (D33): pay by KBZ/Wave, admin confirms, the video unlocks and the amount is
+ * consumed by that purchase, so nothing is left on the account. */
 function onWallBuy(): void {
   if (canAffordSelected.value) void onSubmitBuy();
-  else openTopup("player");
+  else void openPay();
 }
 
 function goWaiting(): void {
@@ -448,15 +478,30 @@ function exitTopup(): void {
   }
 }
 
-async function openTopup(from: "player" | "catalog" | "profiles"): Promise<void> {
+/** Pay layer: fixed price of the selected video, returns to that video when confirmed. */
+async function openPay(): Promise<void> {
+  if (!selected.value) return;
+  topupMode.value = "video";
+  topupReturn = "player";
+  topupError.value = null;
+  hideToast();
+  sheetOpen.value = false;
+  screen.value = "topup";
+  await refreshWalletQuiet();
+}
+
+/** Top Up layer (balance button): editable amount, credits the wallet when confirmed. */
+async function openTopup(from: "catalog" | "profiles"): Promise<void> {
+  topupMode.value = "wallet";
   topupReturn = from;
   topupError.value = null;
+  hideToast();
   sheetOpen.value = false;
-  if (from === "player" && selected.value && balanceMmk.value < selected.value.price) {
-    const shortfall = selected.value.price - balanceMmk.value;
-    topupAmount.value = String(Math.max(shortfall, TOPUP_MIN_MMK));
-  }
   screen.value = "topup";
+  await refreshWalletQuiet();
+}
+
+async function refreshWalletQuiet(): Promise<void> {
   try {
     const wallet = await fetchWallet();
     balanceMmk.value = wallet.balanceMmk;
@@ -466,7 +511,7 @@ async function openTopup(from: "player" | "catalog" | "profiles"): Promise<void>
   }
 }
 
-async function onSubmitTopup(): Promise<void> {
+async function onSubmitTopup(provider: TopupProvider): Promise<void> {
   if (topupLoading.value) return;
   topupError.value = null;
   const txnId = topupTxn.value.trim();
@@ -475,18 +520,24 @@ async function onSubmitTopup(): Promise<void> {
     showAlert("ပြေစာ iD ထည့်သွင်းပါ");
     return;
   }
-  const amount = Number(topupAmount.value.replace(/[,\s]/g, ""));
-  if (!Number.isInteger(amount) || amount < TOPUP_MIN_MMK || amount > TOPUP_MAX_MMK) {
-    topupError.value = `${TOPUP_MIN_MMK.toLocaleString("en-US")} မှ ${TOPUP_MAX_MMK.toLocaleString("en-US")} MMK ကြား ထည့်ပါ`;
-    hapticError();
-    return;
+  const video = topupMode.value === "video" ? selected.value : null;
+  let amount = 0;
+  if (!video) {
+    amount = Number(topupAmount.value.replace(/[,\s]/g, ""));
+    if (!Number.isInteger(amount) || amount < TOPUP_MIN_MMK || amount > TOPUP_MAX_MMK) {
+      topupError.value = `${TOPUP_MIN_MMK.toLocaleString("en-US")} မှ ${TOPUP_MAX_MMK.toLocaleString("en-US")} MMK ကြား ထည့်ပါ`;
+      hapticError();
+      return;
+    }
   }
 
   topupLoading.value = true;
+  hideToast();
   try {
-    const res = await createTopup(amount, txnId);
+    const res = await createTopup(
+      video ? { provider, txnId, videoId: video.id } : { provider, txnId, amountMmk: amount },
+    );
     pendingTopupId.value = res.topupId;
-    topupTxn.value = "";
     screen.value = "topup-waiting";
     startTopupPolling();
   } catch (err) {
@@ -507,6 +558,19 @@ async function onSubmitTopup(): Promise<void> {
         break;
       case "rate_limited":
         topupError.value = "ခဏစောင့်ပြီး ပြန်ကြိုးစားပါ";
+        break;
+      case "already_pending":
+        topupError.value = "ဒီဗီဒီယိုအတွက် တောင်းဆိုမှု စစ်ဆေးနေဆဲပါ";
+        break;
+      case "already_open":
+        if (err.state === "active" && video) {
+          selected.value = { ...video, state: "active" };
+          screen.value = "player";
+          await nextTick();
+          await playerRef.value?.unlock();
+          return;
+        }
+        topupError.value = "ပေးချေမှု ပွင့်နေဆဲပါ";
         break;
       case "banned":
         screen.value = "banned";
@@ -530,19 +594,28 @@ async function pollTopupOnce(): Promise<void> {
     const st = await fetchTopupState(id);
     if (st.status === "confirmed") {
       stopTopupPolling();
+      topupTxn.value = "";
       balanceMmk.value = st.balanceMmk;
       await refreshCatalogQuiet();
-      if (topupReturn === "player" && selected.value) {
+      const video = selected.value;
+      if (topupMode.value === "video" && video && st.videoId === video.id) {
+        // Direct pay: straight back to the video, blur gone, playback continues.
         screen.value = "player";
         sheetOpen.value = false;
-        await nextTick();
-        await onSubmitBuy();
+        if (st.videoState === "active") {
+          selected.value = { ...video, state: "active" };
+          await nextTick();
+          await playerRef.value?.unlock();
+        }
       } else {
         screen.value = videosScreen();
       }
-    } else if (st.status === "rejected") {
+    } else if (st.status === "rejected" || st.status === "cancelled") {
+      // Admin declined OR 10 minutes passed with no decision: same alert, back to the form.
       stopTopupPolling();
-      screen.value = "topup-rejected";
+      pendingTopupId.value = null;
+      screen.value = "topup";
+      showDeclinedToast();
     }
   } catch (err) {
     if (err instanceof ApiError && err.code === "auth_expired") {
@@ -575,6 +648,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   stopPolling();
   stopTopupPolling();
+  hideToast();
 });
 </script>
 
@@ -712,6 +786,9 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     :payment-info="paymentInfo"
     :loading="topupLoading"
     :error="topupError"
+    :mode="topupMode"
+    :fixed-amount="selected?.price ?? null"
+    :video-title="selected?.title ?? null"
     @back="exitTopup"
     @submit="onSubmitTopup"
   />
@@ -721,26 +798,14 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     <div class="center-col">
       <div class="state-icon-pill"><Icon name="clock" :size="40" /></div>
       <h2 class="state-title">လက်ခံရရှိပြီ။ စစ်ဆေးနေသည်</h2>
-      <p class="state-text">admin အတည်ပြုပြီးရင် လက်ကျန်ထဲ ထည့်ပေးမည်</p>
+      <p class="state-text">
+        {{ topupMode === "video" ? "admin အတည်ပြုပြီးရင် ဗီဒီယိုကို ဆက်ကြည့်နိုင်မည်" : "admin အတည်ပြုပြီးရင် လက်ကျန်ထဲ ထည့်ပေးမည်" }}
+      </p>
       <div class="progress-pill waiting-pill">
         <div class="progress-pill-fill" />
         <div class="progress-pill-label">စစ်ဆေးနေသည်</div>
       </div>
       <AppButton variant="ghost" @click="exitTopup">နောက်သို့</AppButton>
-    </div>
-  </div>
-
-  <!-- top-up rejected -->
-  <div v-else-if="screen === 'topup-rejected'" class="screen">
-    <div class="center-col">
-      <div class="state-icon-pill"><Icon name="alert" :size="40" /></div>
-      <h2 class="state-title">Top Up ငြင်းပယ်ခံရသည်</h2>
-      <p class="state-text">txn id ကို စစ်ဆေးပြီး
-ထပ်ကြိုးစားနိုင်သည်</p>
-      <div class="stack">
-        <AppButton variant="primary" block @click="screen = 'topup'">ထပ်ကြိုးစားပါ</AppButton>
-        <AppButton variant="ghost" block @click="backToCatalog">နောက်သို့</AppButton>
-      </div>
     </div>
   </div>
 
@@ -780,6 +845,9 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     @decline="closeApp"
     @done="onGateDone"
   />
+
+  <!-- declined alert: admin reject or 10-minute auto-cancel, auto-hides after 5 s -->
+  <AlertToast v-if="toast" :key="toast.seq" :title="toast.title" :body="toast.body" @close="hideToast" />
 </template>
 
 <style scoped>

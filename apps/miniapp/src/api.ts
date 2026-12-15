@@ -390,11 +390,18 @@ export function submitBuy(
   });
 }
 
+export type TopupProvider = "kbz" | "wave";
+
 export interface TopupStateInfo {
   topupId: number;
-  status: "pending" | "confirmed" | "rejected";
+  /** "cancelled" = the server auto-cancelled it after 10 minutes without an admin decision. */
+  status: "pending" | "confirmed" | "rejected" | "cancelled";
   amountMmk: number;
   balanceMmk: number;
+  /** Set for a direct video payment; videoState is the video's state once confirmed. */
+  videoId: string | null;
+  videoState: string | null;
+  expiresAt: number;
 }
 
 export interface WalletInfo {
@@ -403,13 +410,19 @@ export interface WalletInfo {
   latestTopup: { id: number; status: string; amountMmk: number; createdAt: number } | null;
 }
 
-export function createTopup(
-  amountMmk: number,
-  txnId: string,
-): Promise<{ topupId: number; status: string; amountMmk: number; balanceMmk: number }> {
+/**
+ * Wallet top-up ({ amountMmk }) or direct video payment ({ videoId }: the server
+ * reads the price, the client never sends the amount for a video).
+ */
+export function createTopup(input: {
+  provider: TopupProvider;
+  txnId: string;
+  amountMmk?: number;
+  videoId?: string;
+}): Promise<{ topupId: number; status: string; amountMmk: number; balanceMmk: number; expiresAt: number }> {
   return apiJson("/api/topups", {
     method: "POST",
-    body: JSON.stringify({ amountMmk, txnId }),
+    body: JSON.stringify(input),
   });
 }
 

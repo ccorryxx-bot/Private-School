@@ -15,14 +15,32 @@ export const TOPUP_MAX_MMK = 1_000_000;
 
 const TOPUP_RATE_WINDOW_SEC = 60;
 
+/** A pending top-up/payment nobody decided within this long is auto-cancelled (D33). */
+export const TOPUP_EXPIRY_SEC = 10 * 60;
+
+export type TopupProvider = "kbz" | "wave";
+
+export function isTopupProvider(value: unknown): value is TopupProvider {
+  return value === "kbz" || value === "wave";
+}
+
+/** Everything an admin needs to decide one payment (dashboard card + bot message). */
 export interface PendingTopupRow {
   id: number;
   tg_id: number;
   username: string | null;
+  first_name: string | null;
   bot_id: number | null;
   amount_mmk: number;
   txn_ref: string;
   created_at: number;
+  provider: TopupProvider | null;
+  video_id: string | null;
+  video_title: string | null;
+  label: string | null;
+  profile_id: string | null;
+  profile_name: string | null;
+  profile_pic_key: string | null;
 }
 
 export interface DecidedTopupRow {
@@ -31,15 +49,27 @@ export interface DecidedTopupRow {
   amount_mmk: number;
   txn_ref: string;
   bot_id: number | null;
+  video_id: string | null;
 }
+
+/** Outcome of the buy step that follows confirming a direct video payment. */
+export type DirectPurchaseResult =
+  | { ok: true; entitlementId: number; balanceMmk: number }
+  | { ok: false; reason: "insufficient_balance" | "already_open" };
 
 export type CreateTopupResult =
   | { ok: true; id: number }
-  | { ok: false; reason: "duplicate_txn" | "rate_limited" };
+  | { ok: false; reason: "duplicate_txn" | "rate_limited" | "already_pending" };
 
 export type DecideTopupResult =
-  | { ok: true; row: DecidedTopupRow; balanceAfterMmk: number | null }
-  | { ok: false; reason: "not_found" | "not_pending" };
+  | {
+      ok: true;
+      row: DecidedTopupRow;
+      balanceAfterMmk: number | null;
+      /** null for wallet top-ups and rejections; set when a direct video payment was confirmed. */
+      purchase: DirectPurchaseResult | null;
+    }
+  | { ok: false; reason: "not_found" | "not_pending"; status?: string };
 
 export type BuyResult =
   | { ok: true; entitlementId: number; balanceMmk: number }
@@ -58,7 +88,7 @@ async function topupRateLimited(db: D1Database, tgId: number, now: number): Prom
   const row = await db
     .prepare(
       `SELECT COUNT(*) AS n FROM topups
-       WHERE tg_id = ?1 AND created_at > ?2`,
+       WHERE tg_id = ?1 AND created_at > ?2 AND status IN ('pending', 'confirmed')`,
     )
     .bind(tgId, now - TOPUP_RATE_WINDOW_SEC)
     .first<{ n: number }>();
@@ -66,16 +96,45 @@ async function topupRateLimited(db: D1Database, tgId: number, now: number): Prom
 }
 
 /**
- * Creates a pending top-up. The same normalized txn ref can never exist twice
- * across topups OR legacy entitlement purchases (global money trail). One
- * top-up per user per minute, mirroring the legacy pay rate limit.
+ * Cancels every pending top-up older than TOPUP_EXPIRY_SEC (system decision:
+ * decided_by stays NULL). Lazy by design — no cron: it runs wherever a
+ * pending row is read (user poll, admin queue) or decided, so a stale row can
+ * never be confirmed after the 10-minute window. Returns how many flipped.
+ */
+export async function expireStaleTopups(db: D1Database, now: number): Promise<number> {
+  const res = await db
+    .prepare(
+      `UPDATE topups SET status = 'cancelled', decided_at = ?1
+       WHERE status = 'pending' AND created_at <= ?2`,
+    )
+    .bind(now, now - TOPUP_EXPIRY_SEC)
+    .run();
+  return Number(res.meta?.changes ?? 0);
+}
+
+/**
+ * Creates a pending top-up or, with videoId, a direct video payment. A txn ref
+ * can exist only once among LIVE rows (pending/confirmed) and never alongside a
+ * legacy entitlement purchase (global money trail); a rejected/cancelled
+ * request frees its txn id for a re-request. One request per user per minute
+ * (rejected/cancelled rows do not count, so a declined user may retry at once).
  */
 export async function createTopup(
   db: D1Database,
-  input: { tgId: number; amountMmk: number; txnRef: string; botId: number | null; now: number },
+  input: {
+    tgId: number;
+    amountMmk: number;
+    txnRef: string;
+    botId: number | null;
+    now: number;
+    provider: TopupProvider;
+    videoId?: string | null;
+  },
 ): Promise<CreateTopupResult> {
+  await expireStaleTopups(db, input.now);
+
   const dupTopup = await db
-    .prepare(`SELECT id FROM topups WHERE txn_ref = ?1`)
+    .prepare(`SELECT id FROM topups WHERE txn_ref = ?1 AND status IN ('pending', 'confirmed')`)
     .bind(input.txnRef)
     .first<{ id: number }>();
   if (dupTopup) return { ok: false, reason: "duplicate_txn" };
@@ -90,28 +149,57 @@ export async function createTopup(
     return { ok: false, reason: "rate_limited" };
   }
 
+  if (input.videoId) {
+    const livePay = await db
+      .prepare(
+        `SELECT id FROM topups WHERE tg_id = ?1 AND video_id = ?2 AND status = 'pending'`,
+      )
+      .bind(input.tgId, input.videoId)
+      .first<{ id: number }>();
+    if (livePay) return { ok: false, reason: "already_pending" };
+  }
+
   try {
     const row = await db
       .prepare(
-        `INSERT INTO topups (tg_id, bot_id, amount_mmk, txn_ref, status, created_at)
-         VALUES (?1, ?2, ?3, ?4, 'pending', ?5)
+        `INSERT INTO topups (tg_id, bot_id, amount_mmk, txn_ref, status, created_at, provider, video_id)
+         VALUES (?1, ?2, ?3, ?4, 'pending', ?5, ?6, ?7)
          RETURNING id`,
       )
-      .bind(input.tgId, input.botId, input.amountMmk, input.txnRef, input.now)
+      .bind(
+        input.tgId,
+        input.botId,
+        input.amountMmk,
+        input.txnRef,
+        input.now,
+        input.provider,
+        input.videoId ?? null,
+      )
       .first<{ id: number }>();
     return { ok: true, id: row!.id };
   } catch (err) {
-    // A racing insert with the same txn_ref loses on the UNIQUE constraint.
+    // A racing insert with the same live txn_ref loses on the partial UNIQUE index.
     if (isUniqueViolation(err)) return { ok: false, reason: "duplicate_txn" };
     throw err;
   }
 }
 
 const PENDING_TOPUP_SELECT = `
-  SELECT t.id, t.tg_id, u.username, t.bot_id, t.amount_mmk, t.txn_ref, t.created_at
-  FROM topups t JOIN users u ON u.tg_id = t.tg_id`;
+  SELECT t.id, t.tg_id, u.username, u.first_name, t.bot_id, t.amount_mmk, t.txn_ref, t.created_at,
+         t.provider, t.video_id, v.title AS video_title, COALESCE(v.label, p.label) AS label,
+         p.id AS profile_id, p.name AS profile_name, p.pic_key AS profile_pic_key
+  FROM topups t
+  JOIN users u ON u.tg_id = t.tg_id
+  LEFT JOIN videos v ON v.id = t.video_id
+  LEFT JOIN profiles p ON p.id = v.profile_id`;
 
-export async function listPendingTopups(db: D1Database, limit = 10): Promise<PendingTopupRow[]> {
+/** Oldest first; sweeps expired rows before reading so the queue never shows a stale request. */
+export async function listPendingTopups(
+  db: D1Database,
+  now: number,
+  limit = 50,
+): Promise<PendingTopupRow[]> {
+  await expireStaleTopups(db, now);
   const res = await db
     .prepare(`${PENDING_TOPUP_SELECT} WHERE t.status = 'pending' ORDER BY t.created_at ASC, t.id ASC LIMIT ?1`)
     .bind(limit)
@@ -131,13 +219,27 @@ export async function findTopupState(
   db: D1Database,
   tgId: number,
   id: number,
-): Promise<{ id: number; status: string; amountMmk: number } | null> {
+): Promise<{
+  id: number;
+  status: string;
+  amountMmk: number;
+  videoId: string | null;
+  createdAt: number;
+} | null> {
   const row = await db
-    .prepare(`SELECT id, status, amount_mmk FROM topups WHERE id = ?1 AND tg_id = ?2`)
+    .prepare(
+      `SELECT id, status, amount_mmk, video_id, created_at FROM topups WHERE id = ?1 AND tg_id = ?2`,
+    )
     .bind(id, tgId)
-    .first<{ id: number; status: string; amount_mmk: number }>();
+    .first<{ id: number; status: string; amount_mmk: number; video_id: string | null; created_at: number }>();
   if (!row) return null;
-  return { id: row.id, status: row.status, amountMmk: row.amount_mmk };
+  return {
+    id: row.id,
+    status: row.status,
+    amountMmk: row.amount_mmk,
+    videoId: row.video_id,
+    createdAt: row.created_at,
+  };
 }
 
 export async function latestTopup(
@@ -167,21 +269,28 @@ export async function decideTopup(
   adminId: number,
   now: number,
 ): Promise<DecideTopupResult> {
+  // A row past the 10-minute window is cancelled first, so it can no longer be decided.
+  await expireStaleTopups(db, now);
   const row = await db
     .prepare(
       `UPDATE topups SET status = ?2, decided_at = ?3, decided_by = ?4
        WHERE id = ?1 AND status = 'pending'
-       RETURNING id, tg_id, amount_mmk, txn_ref, bot_id`,
+       RETURNING id, tg_id, amount_mmk, txn_ref, bot_id, video_id`,
     )
     .bind(id, decision, now, adminId)
     .first<DecidedTopupRow>();
   if (!row) {
-    const exists = await db.prepare(`SELECT id FROM topups WHERE id = ?1`).bind(id).first<{ id: number }>();
-    return exists ? { ok: false, reason: "not_pending" } : { ok: false, reason: "not_found" };
+    const exists = await db
+      .prepare(`SELECT status FROM topups WHERE id = ?1`)
+      .bind(id)
+      .first<{ status: string }>();
+    return exists
+      ? { ok: false, reason: "not_pending", status: exists.status }
+      : { ok: false, reason: "not_found" };
   }
 
   if (decision === "rejected") {
-    return { ok: true, row, balanceAfterMmk: null };
+    return { ok: true, row, balanceAfterMmk: null, purchase: null };
   }
 
   const credited = await db
@@ -198,7 +307,34 @@ export async function decideTopup(
     )
     .bind(row.tg_id, row.amount_mmk, balanceAfter, row.id, now)
     .run();
-  return { ok: true, row, balanceAfterMmk: balanceAfter };
+
+  if (!row.video_id) return { ok: true, row, balanceAfterMmk: balanceAfter, purchase: null };
+
+  // Direct video payment: spend exactly what was just credited (the amount the user
+  // agreed to at request time), so the net balance change is 0 and the video unlocks
+  // in the same decision. If the buy cannot complete (e.g. the user already holds an
+  // open entitlement) the credit simply stays as balance — money is never lost.
+  const buy = await debitForPurchase(db, {
+    tgId: row.tg_id,
+    videoId: row.video_id,
+    price: row.amount_mmk,
+    botId: row.bot_id,
+    now,
+  });
+  if (buy.ok) {
+    return {
+      ok: true,
+      row,
+      balanceAfterMmk: buy.balanceMmk,
+      purchase: { ok: true, entitlementId: buy.entitlementId, balanceMmk: buy.balanceMmk },
+    };
+  }
+  return {
+    ok: true,
+    row,
+    balanceAfterMmk: await getBalance(db, row.tg_id),
+    purchase: { ok: false, reason: buy.reason },
+  };
 }
 
 /** Synthetic entitlement txn id for balance buys (legacy column is NOT NULL UNIQUE). */

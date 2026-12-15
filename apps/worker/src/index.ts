@@ -68,7 +68,7 @@ export async function handle(
     if (req.method === "POST" && pathname.startsWith(WEBHOOK_PREFIX)) {
       res = await handleWebhook(req, env, now, resolved, pathname.slice(WEBHOOK_PREFIX.length));
     } else if (pathname === "/admin" || pathname.startsWith("/admin/")) {
-      res = await handleAdmin(req, env, now, pathname);
+      res = await handleAdmin(req, env, now, pathname, resolved);
     } else if (
       req.method === "POST" &&
       PLAY_ROUTE_RE.test(pathname)

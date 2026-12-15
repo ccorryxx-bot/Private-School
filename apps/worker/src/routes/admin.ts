@@ -20,8 +20,11 @@ import {
   s3ConfigFromEnv,
   type CompletedPart,
 } from "../lib/s3";
+import { notifyTopupDecided } from "../bot/handlers";
 import { adminSessionSecret } from "../lib/secrets";
 import { getPaymentInfo, parsePaymentInfoInput, updatePaymentInfo } from "../lib/settings";
+import { decideTopup, listPendingTopups, TOPUP_EXPIRY_SEC, type PendingTopupRow } from "../lib/wallet";
+import type { Deps } from "./telegram";
 import { isContentLabel, PROFILE_ID_RE, type ContentLabel } from "./videos";
 
 /**
@@ -1036,12 +1039,76 @@ async function handleUploadProfilePic(
   return json({ profile: updated ? toProfileDto(updated) : null });
 }
 
+/** One pending payment as the dashboard card needs it (D33). */
+function toPendingPaymentDto(r: PendingTopupRow, now: number) {
+  const expiresAt = r.created_at + TOPUP_EXPIRY_SEC;
+  return {
+    id: r.id,
+    kind: r.video_id ? "video" : "wallet",
+    amountMmk: r.amount_mmk,
+    provider: r.provider,
+    txnRef: r.txn_ref,
+    account: { tgId: r.tg_id, username: r.username, firstName: r.first_name },
+    video: r.video_id
+      ? {
+          id: r.video_id,
+          title: r.video_title,
+          label: r.label,
+          profileName: r.profile_name,
+          profilePicUrl: r.profile_id && r.profile_pic_key ? `/profile-pic/${r.profile_id}` : null,
+        }
+      : null,
+    createdAt: r.created_at,
+    expiresAt,
+    secondsLeft: Math.max(0, expiresAt - now),
+  };
+}
+
+/** GET /admin/topups — the pending payment queue (sweeps auto-cancelled rows first), oldest first. */
+async function handleListPayments(req: Request, env: Env, now: number): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const rows = await listPendingTopups(env.DB, now);
+  return json({ payments: rows.map((r) => toPendingPaymentDto(r, now)), serverNow: now });
+}
+
+/**
+ * POST /admin/topups/:id/decision { decision: "confirmed" | "rejected" }
+ * Same exactly-once decideTopup the bot uses. Dashboard password auth has no
+ * per-admin identity, so decided_by is 0 (bot decisions store the admin's tg id).
+ */
+async function handleDecidePayment(
+  req: Request,
+  env: Env,
+  now: number,
+  idRaw: string,
+  deps: Deps | undefined,
+): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const id = Number(idRaw);
+  if (!/^\d{1,12}$/.test(idRaw) || !Number.isSafeInteger(id) || id < 1) throw new HttpError(404, "not_found");
+  const body = await readJson(req);
+  const decision = body.decision;
+  if (decision !== "confirmed" && decision !== "rejected") throw new HttpError(400, "bad_decision");
+
+  const res = await decideTopup(env.DB, id, decision, 0, now);
+  if (!res.ok) throw new HttpError(res.reason === "not_found" ? 404 : 409, res.reason);
+
+  if (deps) await notifyTopupDecided(deps.api, decision, res);
+  return json({
+    id,
+    status: decision,
+    videoUnlocked: res.purchase?.ok === true,
+    balanceMmk: res.balanceAfterMmk,
+  });
+}
+
 /** Routes every /admin/* request. Unknown shapes fall through to 404. */
 export async function handleAdmin(
   req: Request,
   env: Env,
   now: number,
   pathname: string,
+  deps?: Deps,
 ): Promise<Response> {
   const seg = pathname.split("/").filter((s) => s.length > 0);
   const method = req.method;
@@ -1091,6 +1158,15 @@ export async function handleAdmin(
     method === "PUT"
   ) {
     return handleUploadProfilePic(req, env, now, seg[2] ?? "");
+  }
+  if (seg[0] === "admin" && seg.length === 2 && seg[1] === "topups" && method === "GET") {
+    return handleListPayments(req, env, now);
+  }
+  if (
+    seg[0] === "admin" && seg.length === 4 && seg[1] === "topups" && seg[3] === "decision" &&
+    method === "POST"
+  ) {
+    return handleDecidePayment(req, env, now, seg[2] ?? "", deps);
   }
   if (seg[0] === "admin" && seg.length === 3 && seg[1] === "settings" && seg[2] === "payment") {
     if (method === "GET") return handleGetPaymentSettings(req, env, now);

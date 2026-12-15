@@ -55,15 +55,16 @@ export async function handleAuth(req: Request, env: Env, now: number): Promise<R
   }
 
   const row = await env.DB.prepare(
-    `INSERT INTO users (tg_id, username, first_seen_at, first_bot_id, last_bot_id)
-     VALUES (?1, ?2, ?3, ?4, ?4)
+    `INSERT INTO users (tg_id, username, first_seen_at, first_bot_id, last_bot_id, first_name)
+     VALUES (?1, ?2, ?3, ?4, ?4, ?5)
      ON CONFLICT (tg_id) DO UPDATE SET
        username = excluded.username,
+       first_name = COALESCE(excluded.first_name, users.first_name),
        last_bot_id = excluded.last_bot_id,
        first_bot_id = COALESCE(users.first_bot_id, excluded.first_bot_id)
      RETURNING tg_id, username, age_confirmed_at, is_banned`,
   )
-    .bind(result.user.id, result.user.username ?? null, now, botId)
+    .bind(result.user.id, result.user.username ?? null, now, botId, result.user.first_name ?? null)
     .first<UserRow>();
   if (!row) throw new HttpError(500, "user_upsert_failed");
   if (row.is_banned) throw new HttpError(403, "banned");

@@ -284,7 +284,9 @@ describe("top-up buttons and commands", () => {
     expect(topupStatus()).toMatchObject({ status: "rejected", decided_by: ADMIN_B });
     expect(balanceOf()).toBe(0);
     expect(api.answers[0]?.text).toBe("Top-up #1 rejected.");
-    expect(api.sent.filter((s) => s.chatId === USER).map((s) => s.text)).toEqual(["Top-up rejected."]);
+    expect(api.sent.filter((s) => s.chatId === USER).map((s) => s.text)).toEqual([
+      "Admin မှ တောင်းဆိုမှုကို ပယ်ဖျက်ထားပါသည်။ ငွေလွှဲပြီးပါက ထပ်မံတောင်းဆိုနိုင်ပါသည်။",
+    ]);
     expect(db.row("SELECT COUNT(*) AS n FROM wallet_entries")?.n).toBe(0);
   });
 
