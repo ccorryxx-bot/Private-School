@@ -65,6 +65,10 @@ const currentTime = ref(0);
 const durationShown = ref(props.video.durationSec);
 const playing = ref(false);
 const needsTap = ref(false);
+/** Preview-gate hold (D28): from the gate (previewSec) until the blur layer can
+ * present a frame, the full layer stays frozen AND blurred, so a clear frame is
+ * never shown past the gate. Usually zero frames long (blur is warmed on the gate). */
+const holding = ref(false);
 /** Buffering is separate from mode (D20): the video keeps its last frame
  * under a spinner instead of presenting as playing or going black. */
 const buffering = ref(false);
@@ -180,6 +184,13 @@ let fullErrorRecoveryUsed = false;
 let lastPlayInfo: PlayInfo | null = null;
 /** The blur layer downloads only when needed (D20 lazy hidden layer). */
 let blurLoaded = false;
+/** URL currently assigned to the blur element. Re-assigning the SAME url reloads the
+ * element (wipes the buffer, shows the poster again), so it is never repeated (D28). */
+let blurAssignedUrl = "";
+/** The blur layer is parked on the gate (previewSec), buffered for an instant swap. */
+let blurParked = false;
+let gateRaf = 0;
+let holdStartedAt = 0;
 let loadStartedAt = 0;
 let stallStartedAtMs: number | null = null;
 let stallStartPos = 0;
@@ -190,12 +201,16 @@ const TOKEN_REFRESH_MARGIN_SEC = 30;
 const FIRST_FRAME_TIMEOUT_MS = 8000;
 const STALL_SLOW_MS = 5000;
 const STALL_RETRY_MS = 10000;
-const BLUR_PREFETCH_AHEAD_SEC = 20;
-/** A locked viewer's full stream is byte-capped at preview_bytes, so it can
- * end, stall or error a frame short of previewSec and never reach the
- * timeupdate switch. Within this slack of previewSec, with nothing buffered
- * ahead, that counts as the preview end. */
-const PREVIEW_END_SLACK_SEC = 0.5;
+/** Park the hidden blur layer on the gate this long before the preview ends. */
+const BLUR_WARM_AHEAD_SEC = 10;
+/** Cut the full layer this close to previewSec. A byte-capped stream ends ~0.05s
+ * short of the gate (measured), so waiting for currentTime >= previewSec never fires. */
+const GATE_EDGE_SEC = 0.08;
+/** A stall / ended / error this close to the gate IS the gate: never a spinner,
+ * a retry or a src swap (those cost a network round trip right at the paywall). */
+const GATE_NEAR_SEC = 1;
+/** A cold blur layer gets this long to present the gate frame before we swap anyway. */
+const BLUR_READY_TIMEOUT_MS = 4000;
 /** Paid-show wall (owner decision 2026-12-15, mockup A). */
 const PAID_SHOW_HOST = "AV-LIVE";
 const WALL_TEASERS: readonly string[] = [
@@ -451,12 +466,31 @@ function applyFullSource(info: PlayInfo): void {
  * the preview end, on switch to blur, or for a locked resume onto blur.
  * Re-calling with fresh info after a token refresh swaps in the new token.
  */
-function ensureBlurLoaded(info: PlayInfo | null = lastPlayInfo): void {
+function ensureBlurLoaded(info: PlayInfo | null = lastPlayInfo, warm = false): void {
   const b = blurEl.value;
   if (!b || !info) return;
-  b.preload = "auto";
-  b.src = absUrl(info.blurUrl);
+  const url = absUrl(info.blurUrl);
+  if (blurAssignedUrl !== url) {
+    // warm = hidden standby: metadata only; a seek to the gate then fetches just the
+    // bytes around it instead of buffering the unused opening of the file.
+    b.preload = warm ? "metadata" : "auto";
+    b.src = url;
+    blurAssignedUrl = url;
+    blurParked = false;
+  } else if (!warm) {
+    b.preload = "auto";
+  }
   blurLoaded = true;
+}
+
+/** Park the hidden blur layer ON the gate so the free -> paid swap is instant. */
+function warmBlur(): void {
+  const b = blurEl.value;
+  const gate = previewSec.value;
+  if (disposed || !b || !lastPlayInfo || entitled.value || gate <= 0) return;
+  ensureBlurLoaded(lastPlayInfo, true);
+  blurParked = true;
+  void seekWhenReady(b, gate);
 }
 
 async function refreshTokens(): Promise<void> {
@@ -472,7 +506,9 @@ async function refreshTokens(): Promise<void> {
     applyFullSource(info);
     // Only swap the blur src if it is already in play; a hidden, never-loaded
     // blur layer must not start downloading just because tokens refreshed.
-    if (blurLoaded || wasMode === "blur") ensureBlurLoaded(info);
+    if (blurLoaded || wasMode === "blur") {
+      ensureBlurLoaded(info, wasMode === "full" && !entitled.value);
+    }
     currentTime.value = t;
     if (wasMode === "blur") {
       await seekWhenReady(b, t);
@@ -480,7 +516,12 @@ async function refreshTokens(): Promise<void> {
       if (wasPlaying) void b.play().catch(() => undefined);
     } else {
       await seekWhenReady(f, t);
-      if (blurLoaded) void seekWhenReady(b, t);
+      if (blurLoaded) {
+        // Locked viewer: keep the warm blur parked ON the gate, not at the full layer's time.
+        const park = !entitled.value && previewSec.value > 0;
+        void seekWhenReady(b, park ? previewSec.value : t);
+        blurParked = park;
+      }
       if (wasPlaying) {
         try {
           await f.play();
@@ -517,17 +558,130 @@ function switchToBlur(emitPayment: boolean): void {
   if (emitPayment) emit("need-payment");
 }
 
+/** The blur layer is parked on the gate and can present a frame right now. */
+function blurIsReady(b: HTMLVideoElement, gate: number): boolean {
+  return b.readyState >= 3 && !b.seeking && Math.abs(b.currentTime - gate) < 0.75;
+}
+
+/** Hand the stage to the blur layer: an instant swap, no clear frame in between. */
+function commitBlur(): void {
+  const b = blurEl.value;
+  if (holding.value) {
+    perfLog("gate-hold-end", { heldMs: Math.round(performance.now() - holdStartedAt) });
+  }
+  holding.value = false;
+  mode.value = "blur";
+  scheduleTokenRefresh();
+  if (b) {
+    b.muted = true;
+    b.preload = "auto";
+    void b.play().catch(() => {
+      needsTap.value = true;
+    });
+  }
+}
+
+/** Cold blur layer: keep the frozen+blurred hold until it can present the gate frame. */
+function commitWhenBlurReady(b: HTMLVideoElement, gate: number): void {
+  let timer = 0;
+  const finish = (): void => {
+    b.removeEventListener("canplay", check);
+    b.removeEventListener("seeked", check);
+    window.clearTimeout(timer);
+    if (!disposed && holding.value) commitBlur();
+  };
+  const check = (): void => {
+    if (blurIsReady(b, gate)) finish();
+  };
+  b.addEventListener("canplay", check);
+  b.addEventListener("seeked", check);
+  timer = window.setTimeout(finish, BLUR_READY_TIMEOUT_MS);
+  check();
+}
+
+/**
+ * The preview gate (D28): the ONE idempotent exit for every way the free preview
+ * can end (frame edge, timeupdate, waiting / ended / error near the gate). It never
+ * waits on the network and never shows a clear frame after the gate: the full layer
+ * freezes at once, the wall opens at once, and the blur layer (warmed ON the gate)
+ * takes the stage the moment it can present a frame.
+ */
+function endPreview(): void {
+  if (disposed || holding.value || mode.value !== "full" || entitled.value || previewSec.value <= 0) {
+    return;
+  }
+  const f = fullEl.value;
+  const b = blurEl.value;
+  const gate = previewSec.value;
+  f?.pause();
+  resetStall();
+  currentTime.value = gate;
+  emit("need-payment");
+  if (!b) {
+    commitBlur();
+    return;
+  }
+  ensureBlurLoaded(); // same url => no reload; cold => loads now
+  b.muted = true;
+  if (!blurParked || Math.abs(b.currentTime - gate) > 0.75) {
+    blurParked = true;
+    void seekWhenReady(b, gate);
+  }
+  const warm = blurIsReady(b, gate);
+  perfLog("gate", { warm, blurReady: b.readyState, parked: blurParked });
+  if (warm) {
+    commitBlur();
+    return;
+  }
+  holding.value = true;
+  holdStartedAt = performance.now();
+  commitWhenBlurReady(b, gate);
+}
+
 function maybeEndPreview(): boolean {
   const f = fullEl.value;
-  if (!f || mode.value !== "full" || entitled.value || previewSec.value <= 0) return false;
-  if (f.currentTime < previewSec.value - PREVIEW_END_SLACK_SEC) return false;
-  if ((bufferedAheadSec(f) ?? 0) > 0.3) return false;
-  switchToBlur(true);
+  if (!f || holding.value || mode.value !== "full" || entitled.value || previewSec.value <= 0) {
+    return false;
+  }
+  if (f.currentTime < previewSec.value - GATE_NEAR_SEC) return false;
+  if (!f.ended && (bufferedAheadSec(f) ?? 0) > 0.3) return false;
+  endPreview();
   return true;
+}
+
+/** Per-frame gate watch: switches within one frame of the gate instead of waiting
+ * for the 250ms timeupdate (or for the capped stream to starve). */
+function gateTick(): void {
+  gateRaf = 0;
+  if (disposed || entitled.value || holding.value || previewSec.value <= 0) return;
+  if (mode.value === "loading") {
+    gateRaf = requestAnimationFrame(gateTick);
+    return;
+  }
+  const f = fullEl.value;
+  if (mode.value !== "full" || !f || f.paused) return; // re-armed by onFullPlaying
+  if (f.currentTime >= previewSec.value - GATE_EDGE_SEC) {
+    endPreview();
+    return;
+  }
+  gateRaf = requestAnimationFrame(gateTick);
+}
+
+function armGateWatch(): void {
+  if (gateRaf !== 0 || disposed || entitled.value || previewSec.value <= 0) return;
+  gateRaf = requestAnimationFrame(gateTick);
+}
+
+function stopGateWatch(): void {
+  if (gateRaf !== 0) {
+    cancelAnimationFrame(gateRaf);
+    gateRaf = 0;
+  }
 }
 
 async function loadInitial(): Promise<void> {
   mode.value = "loading";
+  holding.value = false;
   needsTap.value = false;
   resetStall();
   loadStartedAt = performance.now();
@@ -582,6 +736,7 @@ async function loadInitial(): Promise<void> {
     });
     mode.value = "full";
     scheduleTokenRefresh();
+    armGateWatch();
   } catch {
     mode.value = "error";
   }
@@ -604,6 +759,7 @@ async function unlock(): Promise<void> {
   await seekWhenReady(f, t);
   if (blurLoaded) void seekWhenReady(b, t);
   b.pause();
+  holding.value = false;
   mode.value = "full";
   scheduleTokenRefresh();
   unlocking.value = true;
@@ -632,6 +788,7 @@ function saveNow(force = false): void {
 }
 
 async function togglePlay(): Promise<void> {
+  if (holding.value) return; // the gate froze the full layer on purpose
   const el = activeEl();
   if (!el) return;
   if (!el.paused && !el.ended) {
@@ -671,6 +828,7 @@ function seekTo(target: number): void {
     durationSec.value > 0 ? durationSec.value : Math.max(0, target),
   );
   const wasPlaying = isPlayingNow();
+  holding.value = false;
   currentTime.value = t;
   if (!entitled.value && previewSec.value > 0 && t >= previewSec.value) {
     const b = blurEl.value;
@@ -692,6 +850,7 @@ function seekTo(target: number): void {
   if (mode.value === "blur") {
     const f = fullEl.value;
     blurEl.value?.pause();
+    blurParked = false;
     mode.value = "full";
     scheduleTokenRefresh();
     if (props.showWall) emit("dismiss");
@@ -806,7 +965,7 @@ async function toggleFullscreen(): Promise<void> {
 function onFullTimeUpdate(): void {
   const f = fullEl.value;
   if (!f) return;
-  if (mode.value === "full") currentTime.value = f.currentTime;
+  if (mode.value === "full" && !holding.value) currentTime.value = f.currentTime;
   if (Number.isFinite(f.duration) && f.duration > 0) durationShown.value = f.duration;
   if (
     buffering.value &&
@@ -815,19 +974,24 @@ function onFullTimeUpdate(): void {
   ) {
     endStall("full");
   }
-  // Lazy blur layer (D20): start its download ~20s before the preview ends
-  // so the switch to blur is seamless; entitled viewers never load it.
+  // Warm blur layer (D28): ~10s before the gate, park the hidden, paused blur layer
+  // ON the gate so the free -> paid swap is instant. Entitled viewers never load it.
   if (
     !entitled.value &&
     previewSec.value > 0 &&
-    !blurLoaded &&
-    f.currentTime < previewSec.value &&
-    previewSec.value - f.currentTime <= BLUR_PREFETCH_AHEAD_SEC
+    !holding.value &&
+    mode.value === "full" &&
+    !blurParked &&
+    previewSec.value - f.currentTime <= BLUR_WARM_AHEAD_SEC
   ) {
-    ensureBlurLoaded();
+    warmBlur();
   }
-  if (!entitled.value && previewSec.value > 0 && f.currentTime >= previewSec.value) {
-    switchToBlur(true);
+  if (
+    !entitled.value &&
+    previewSec.value > 0 &&
+    f.currentTime >= previewSec.value - GATE_EDGE_SEC
+  ) {
+    endPreview();
   }
 }
 
@@ -850,7 +1014,7 @@ function onPlayEvent(): void {
 /** Resume after an unexpected pause (system, audio focus, WebView). At most 3
  * tries per 10s so we never fight the OS; after that, offer the big Play tap. */
 function scheduleAutoResume(): void {
-  if (resumeTimer !== null || disposed) return;
+  if (resumeTimer !== null || disposed || holding.value) return;
   const now = performance.now();
   while (autoResumeAt.length > 0 && now - (autoResumeAt[0] ?? 0) > 10_000) autoResumeAt.shift();
   if (autoResumeAt.length >= 3) {
@@ -866,7 +1030,7 @@ function scheduleAutoResume(): void {
 
 function tryResume(): void {
   const el = activeEl();
-  if (!el || disposed || userPaused.value || el.ended || !el.paused) return;
+  if (!el || disposed || holding.value || userPaused.value || el.ended || !el.paused) return;
   if (mode.value !== "full" && mode.value !== "blur") return;
   void el
     .play()
@@ -887,6 +1051,7 @@ function onPauseEvent(event: Event): void {
   // Only the active layer's pause clears its stall / drops the icon state;
   // the hidden layer pauses on every mode switch and must not interfere.
   if (event.currentTarget !== activeEl()) return;
+  if (holding.value) return; // the gate froze the full layer on purpose
   playing.value = false;
   resetStall();
   saveNow(true);
@@ -903,8 +1068,10 @@ function onFullEnded(): void {
 
 /** Stall-edge handlers (D20): waiting/stalled/seeking begin, playing/canplay end. */
 function onFullWaiting(): void {
+  if (holding.value) return;
+  // Starving this close to the gate IS the gate: no spinner, no retry, no network.
+  if (maybeEndPreview()) return;
   beginStall(fullEl.value, "full");
-  maybeEndPreview();
 }
 function onBlurWaiting(): void {
   beginStall(blurEl.value, "blur");
@@ -914,6 +1081,7 @@ function onFullPlaying(): void {
   endStall("full");
   playing.value = true;
   needsTap.value = false;
+  armGateWatch();
   perfLog("play", { kind: "full", ahead: bufferedAheadSec(fullEl.value) });
 }
 function onBlurPlaying(): void {
@@ -943,7 +1111,14 @@ function onBlurCanPlay(): void {
  * continue; no longer entitled -> drop to blur and tell the app (expired).
  */
 function onFullError(): void {
-  if (mode.value !== "full" || fullErrorRecoveryUsed) return;
+  if (mode.value !== "full" || holding.value || fullErrorRecoveryUsed) return;
+  // An error this close to the gate is the byte cap ending (416): that IS the gate.
+  // Decide synchronously; the recovery below costs a /play round trip.
+  const ef = fullEl.value;
+  if (ef && !entitled.value && previewSec.value > 0 && ef.currentTime >= previewSec.value - GATE_NEAR_SEC) {
+    endPreview();
+    return;
+  }
   fullErrorRecoveryUsed = true;
   const wasEntitled = entitled.value;
   void (async () => {
@@ -960,8 +1135,8 @@ function onFullError(): void {
         }
         // Never entitled: the byte-capped preview stream ended. That is the
         // paywall, not an expiry. Early errors fall through to the recovery.
-        if (previewSec.value > 0 && t >= previewSec.value - PREVIEW_END_SLACK_SEC) {
-          switchToBlur(true);
+        if (previewSec.value > 0 && t >= previewSec.value - GATE_NEAR_SEC) {
+          endPreview();
           return;
         }
       }
@@ -1002,6 +1177,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   disposed = true;
+  stopGateWatch();
   resetStall();
   clearTokenTimer();
   if (progressTimer !== null) {
@@ -1044,7 +1220,6 @@ onBeforeUnmount(() => {
         ref="blurEl"
         class="player-video"
         :class="{ 'is-hidden': mode === 'full' || mode === 'loading' }"
-        :poster="posterSrc ?? undefined"
         muted
         playsinline
         preload="metadata"
@@ -1058,12 +1233,11 @@ onBeforeUnmount(() => {
         @loadedmetadata="refreshVideoSize"
         @playing="onBlurPlaying"
         @error="onBlurError"
-        @click="togglePlay"
       />
       <video
         ref="fullEl"
         class="player-video player-full"
-        :class="{ 'is-hidden': mode === 'blur' || mode === 'loading' }"
+        :class="{ 'is-hidden': mode === 'blur' || mode === 'loading', 'is-holding': holding }"
         :poster="posterSrc ?? undefined"
         playsinline
         preload="auto"
@@ -1078,7 +1252,6 @@ onBeforeUnmount(() => {
         @playing="onFullPlaying"
         @ended="onFullEnded"
         @error="onFullError"
-        @click="togglePlay"
       />
 
       <div v-if="mode === 'loading'" class="player-overlay">
@@ -1338,6 +1511,10 @@ onBeforeUnmount(() => {
   object-fit: contain;
   background: #000;
   transition: opacity 200ms var(--ease-out);
+  /* D28: tapping the picture never toggles playback; only the pause toggle does. */
+  pointer-events: none;
+  -webkit-touch-callout: none;
+  user-select: none;
 }
 
 .player-video.is-hidden {
@@ -1358,6 +1535,13 @@ onBeforeUnmount(() => {
 
 .player-full {
   z-index: 2;
+}
+
+/* D28 gate hold: the frozen last free frame, blurred and dimmed like the proxy,
+   until the blur layer takes over. A clear frame is never shown past the gate. */
+.player-full.is-holding {
+  filter: blur(var(--blur-extra, 12px)) brightness(0.55) saturate(0.6);
+  transform: scale(1.1);
 }
 
 /* The unlock moment: full layer blurs in, then clears (<=400ms). */
