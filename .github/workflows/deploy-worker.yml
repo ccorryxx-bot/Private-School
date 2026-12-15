@@ -22,6 +22,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -48,9 +50,21 @@ jobs:
           npm run typecheck
           npm test
 
+      # Only touch D1 when this push changed db/migrations (or on a manual run), so a
+      # worker-only push never depends on the token's D1 permission. Any doubt => run them.
+      - name: Detect migration changes
+        id: mig
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] && git diff --quiet "${{ github.event.before }}" "${{ github.sha }}" -- db/migrations 2>/dev/null; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
       # Forward-only numbered migrations (rule 12); a no-op when nothing is new.
       # The API token needs "D1: Edit" in addition to "Workers Scripts: Edit".
       - name: Apply D1 migrations
+        if: steps.mig.outputs.changed == 'true'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
