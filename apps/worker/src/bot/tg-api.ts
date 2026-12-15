@@ -1,5 +1,8 @@
 import type { BotCommand } from "../config";
 
+/** Every message the main bot sends is non-forwardable and non-saveable (owner decision, D31). */
+export const PROTECT_CONTENT = true;
+
 export interface InlineButton {
   text: string;
   callback_data?: string;
@@ -58,6 +61,9 @@ export function createTgApi(token: string, doFetch: typeof fetch = fetch): TgApi
       await call("sendMessage", {
         chat_id: chatId,
         text,
+        // Bot API protect_content: recipients cannot forward or save this message.
+        // Main bot only: extra bots are never called (their owners manage them).
+        protect_content: PROTECT_CONTENT,
         ...(opts?.buttons ? { reply_markup: { inline_keyboard: opts.buttons } } : {}),
       });
     },

@@ -79,6 +79,8 @@ const selected = ref<CatalogVideo | null>(null);
 const sheetOpen = ref(false);
 
 const ageError = ref<string | null>(null);
+// Shown on the boot-error screen so one screenshot tells us WHY a launch failed.
+const bootDiag = ref("");
 // The gate overlay outlives the 'age' screen so its reveal can play over
 // the freshly mounted profiles home.
 const gateOpen = ref(false);
@@ -213,6 +215,8 @@ async function boot(auto = 0): Promise<void> {
       await new Promise<void>((resolve) => window.setTimeout(resolve, 1500));
       return boot(auto + 1);
     } else {
+      const kind = err instanceof ApiError ? `${err.status} ${err.code}` : err instanceof Error ? err.name : "unknown";
+      bootDiag.value = `${window.location.origin} · bot ${botIdFromUrl() ?? "main"} · ${kind}`;
       screen.value = "boot-error";
     }
   }
@@ -600,6 +604,7 @@ onBeforeUnmount(() => {
       <div class="state-icon-pill"><Icon name="alert" :size="40" /></div>
       <h2 class="state-title">ဖွင့်လို့မရဘူး</h2>
       <p class="state-text">အင်တာနက် စစ်ဆေးပြီး ပြန်ကြိုးစားပါ</p>
+      <p v-if="bootDiag" class="diag">{{ bootDiag }}</p>
       <AppButton variant="primary" @click="boot()">ပြန်ကြိုးစားပါ</AppButton>
     </div>
   </div>
@@ -778,6 +783,14 @@ bot ကနေပြန်ဖွင့်ပါ</p>
 </template>
 
 <style scoped>
+.diag {
+  margin: -10px 0 22px;
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: center;
+  word-break: break-all;
+}
+
 .error-text {
   color: var(--danger);
   font-weight: 600;
