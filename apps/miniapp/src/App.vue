@@ -703,7 +703,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     v-else-if="screen === 'topup'"
     v-model:amount="topupAmount"
     v-model:txn="topupTxn"
-    :balance-label="`လက်ကျန် · ${fmtMmk(balanceMmk)}`"
+    :balance-text="fmtMmk(balanceMmk)"
     :payment-info="paymentInfo"
     :loading="topupLoading"
     :error="topupError"

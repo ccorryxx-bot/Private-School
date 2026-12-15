@@ -16,7 +16,7 @@ import waveLogo from "../assets/pay/wave.webp";
 type Method = "kbz" | "wave";
 
 const props = defineProps<{
-  balanceLabel: string;
+  balanceText: string;
   paymentInfo: PaymentInfo;
   loading: boolean;
   error: string | null;
@@ -71,12 +71,13 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="screen topup">
-    <button type="button" class="surface player-back overlay-back" @click="emit('back')">
-      <Icon name="back" :size="20" />
-      <span>နောက်သို့</span>
-    </button>
-    <h2 class="screen-title">Top Up</h2>
-    <p class="topup-balance">{{ balanceLabel }}</p>
+    <header class="topup-head">
+      <button type="button" class="back-circle" aria-label="Back" @click="emit('back')">
+        <Icon name="back" :size="26" />
+      </button>
+      <h2 class="topup-title">Top Up</h2>
+      <span class="balance-chip" :aria-label="`လက်ကျန် ${balanceText}`">{{ balanceText }}</span>
+    </header>
 
     <div class="method-switch" role="group" aria-label="Payment method">
       <button
@@ -95,15 +96,15 @@ onBeforeUnmount(() => {
 
     <p v-if="!current" class="topup-hint">Select a payment method to continue</p>
 
-    <form v-else class="topup-steps" @submit.prevent="emit('submit')">
+    <form v-else :key="method" class="topup-steps" @submit.prevent="emit('submit')">
       <div class="step">
         <div class="step-rail" aria-hidden="true">
-          <span class="step-dot">1</span>
-          <i class="step-line" />
+          <span class="step-dot pop">1</span>
+          <i class="step-line draw" />
         </div>
         <div class="step-body">
-          <h3 class="step-title">Send payment to</h3>
-          <div class="number-card">
+          <h3 class="step-title rise d1">Send payment to</h3>
+          <div class="number-card rise d2">
             <div class="number-main">
               <span class="field-label">{{ current.name }} number</span>
               <p class="number-text">{{ number || "အချက်အလက် မရှိသေးဘူး" }}</p>
@@ -128,11 +129,11 @@ onBeforeUnmount(() => {
 
       <div class="step">
         <div class="step-rail" aria-hidden="true">
-          <span class="step-dot">2</span>
+          <span class="step-dot pop">2</span>
         </div>
         <div class="step-body">
-          <h3 class="step-title">Confirm your payment</h3>
-          <div>
+          <h3 class="step-title rise d3">Confirm your payment</h3>
+          <div class="rise d4">
             <label class="field-label" for="topup-amount">ပမာဏ (MMK)</label>
             <input
               id="topup-amount"
@@ -145,7 +146,7 @@ onBeforeUnmount(() => {
               placeholder="5000"
             />
           </div>
-          <div>
+          <div class="rise d5">
             <label class="field-label" for="topup-txn">Payment Txn ID</label>
             <input
               id="topup-txn"
@@ -164,7 +165,7 @@ onBeforeUnmount(() => {
 
       <p v-if="error" class="error-text">{{ error }}</p>
 
-      <div class="topup-foot">
+      <div class="topup-foot rise d6">
         <AppButton variant="primary" type="submit" block :loading="loading">
           Send Request
         </AppButton>
@@ -181,10 +182,54 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.topup-balance {
-  margin: 0 0 18px;
-  font-size: 16px;
+.topup {
+  padding-top: 12px;
+}
+
+.topup-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.back-circle {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.18);
+  background: var(--surface);
+  color: var(--text);
+  transition: transform 150ms var(--ease-out);
+}
+
+.back-circle:active {
+  transform: scale(0.95);
+}
+
+.topup-title {
+  flex: 1;
+  margin: 0;
+  font-size: 30px;
   font-weight: 700;
+  line-height: 1.2;
+}
+
+.balance-chip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  border: 2px solid rgba(255, 255, 255, 0.18);
+  background: var(--surface);
+  font-size: 14px;
+  font-weight: 600;
 }
 
 .method-switch {
@@ -387,5 +432,67 @@ onBeforeUnmount(() => {
 .trust-note svg {
   flex: none;
   color: var(--lime);
+}
+
+/* provider switch "Rise & assemble": replays because the form is keyed by method */
+.rise,
+.step-dot.pop,
+.step-line.draw {
+  animation-duration: 0.45s;
+  animation-timing-function: var(--ease-out);
+  animation-fill-mode: both;
+}
+
+.rise {
+  animation-name: rise-in;
+}
+
+.step-dot.pop {
+  animation-name: dot-pop;
+  animation-duration: 0.35s;
+  animation-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.step-line.draw {
+  transform-origin: top;
+  animation-name: line-draw;
+  animation-duration: 0.55s;
+  animation-delay: 0.1s;
+}
+
+.d1 { animation-delay: 0s; }
+.d2 { animation-delay: 0.07s; }
+.d3 { animation-delay: 0.14s; }
+.d4 { animation-delay: 0.21s; }
+.d5 { animation-delay: 0.28s; }
+.d6 { animation-delay: 0.35s; }
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(26px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes dot-pop {
+  from { transform: scale(0); }
+  to { transform: none; }
+}
+
+@keyframes line-draw {
+  from { transform: scaleY(0); }
+  to { transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise,
+  .step-dot.pop,
+  .step-line.draw {
+    animation: none;
+  }
 }
 </style>
