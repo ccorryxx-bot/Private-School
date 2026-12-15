@@ -116,6 +116,8 @@ export interface PlayInfo {
   tokenExpiresAt: number;
   /** Blur token expiry (D20 per-kind TTLs); absent on older workers. */
   blurTokenExpiresAt?: number;
+  /** Server clock (epoch sec) at issue time; lets the player schedule refreshes without trusting the phone clock. Absent on older workers. */
+  now?: number;
   resumePositionSec: number;
   previewSec: number;
   durationSec: number;
@@ -169,21 +171,38 @@ function clearRefreshTimer(): void {
   }
 }
 
-function scheduleRefresh(expiresAtSec: number): void {
+/**
+ * The server session lives 1h. Refresh on a RELATIVE timer (45 min after the
+ * last token) instead of comparing the token expiry with the phone clock: a
+ * wrong phone clock must never break or storm the session.
+ */
+const SESSION_REFRESH_AFTER_MS = 45 * 60_000;
+let lastTokenAtMs = 0;
+
+function scheduleRefresh(): void {
   clearRefreshTimer();
-  // Refresh 2 minutes before expiry, while the current token is still valid.
-  const delayMs = expiresAtSec * 1000 - Date.now() - 120_000;
-  if (delayMs <= 30_000) return;
   refreshTimer = window.setTimeout(() => {
-    void refreshSession().catch(() => {
+    void recoverSession().catch(() => {
       // A failed proactive refresh is recovered by the 401 path on next call.
     });
-  }, delayMs);
+  }, SESSION_REFRESH_AFTER_MS);
 }
 
-function storeToken(nextToken: string, expiresAtSec: number): void {
+function storeToken(nextToken: string): void {
   token = nextToken;
-  scheduleRefresh(expiresAtSec);
+  lastTokenAtMs = Date.now();
+  scheduleRefresh();
+}
+
+/** Timers do not run while Telegram suspends the page: on return, renew a stale session at once. */
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible" || !token || !credentials) return;
+    if (Date.now() - lastTokenAtMs < SESSION_REFRESH_AFTER_MS) return;
+    void recoverSession().catch(() => {
+      // the next API call retries through the 401 path
+    });
+  });
 }
 
 async function toApiError(res: Response): Promise<ApiError> {
@@ -237,27 +256,46 @@ export interface Me {
   canSeek?: boolean;
 }
 
-/** POST /api/auth with the stored initData (+ botId for extra bots). */
+const AUTH_RETRY_DELAYS_MS = [400, 1200, 2500];
+
+/** Network failure (fetch throws), 5xx, 429 and 408 are hiccups, not a dead session. */
+function isTransientFailure(err: unknown): boolean {
+  if (err instanceof ApiError) return err.status >= 500 || err.status === 429 || err.status === 408;
+  return true;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+/**
+ * POST /api/auth with the stored initData (+ botId for extra bots). Transient
+ * failures retry with backoff and surface as the ORIGINAL error (the app shows
+ * the plain retry screen). Only a definitive rejection (bad signature) becomes
+ * `auth_expired`, so a server or network hiccup never shows "session expired".
+ */
 export async function authenticate(): Promise<AuthResult> {
   if (!credentials) throw new ApiError(401, "auth_expired", "No Telegram session");
-  let result: AuthResult;
-  try {
-    result = await rawJson<AuthResult>("/api/auth", {
-      method: "POST",
-      body: JSON.stringify({
-        initData: credentials.initData,
-        ...(credentials.botId ? { botId: credentials.botId } : {}),
-      }),
-    });
-  } catch (err) {
-    if (err instanceof ApiError) {
-      if (err.code === "banned") throw err;
-      throw new ApiError(401, "auth_expired", "Session expired");
+  const body = JSON.stringify({
+    initData: credentials.initData,
+    ...(credentials.botId ? { botId: credentials.botId } : {}),
+  });
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= AUTH_RETRY_DELAYS_MS.length; attempt++) {
+    try {
+      const result = await rawJson<AuthResult>("/api/auth", { method: "POST", body });
+      storeToken(result.token);
+      return result;
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "banned") throw err;
+      if (!isTransientFailure(err)) throw new ApiError(401, "auth_expired", "Session expired");
+      lastErr = err;
+      const delay = AUTH_RETRY_DELAYS_MS[attempt];
+      if (delay === undefined) break;
+      await sleep(delay);
     }
-    throw err;
   }
-  storeToken(result.token, result.expiresAt);
-  return result;
+  throw lastErr;
 }
 
 /** POST /api/session/refresh — extends the session (same original login time). */
@@ -266,28 +304,40 @@ async function refreshSession(): Promise<void> {
     "/api/session/refresh",
     { method: "POST" },
   );
-  storeToken(result.token, result.expiresAt);
+  storeToken(result.token);
 }
 
+let recovering: Promise<void> | null = null;
+
 /**
- * Authenticated request with one recovery attempt on 401: refresh, then
- * full re-auth from initData, then retry the original request once.
+ * One shared recovery for every request that hits a 401 at the same time:
+ * refresh the session, and when that fails (an expired token cannot refresh)
+ * re-authenticate from initData. Throws only `auth_expired` / `banned` /
+ * the original transient error from authenticate().
  */
+function recoverSession(): Promise<void> {
+  if (!recovering) {
+    recovering = (async () => {
+      try {
+        await refreshSession();
+      } catch {
+        await authenticate();
+      }
+    })().finally(() => {
+      recovering = null;
+    });
+  }
+  return recovering;
+}
+
+/** Authenticated request with one recovery attempt on 401, then one retry of the request. */
 async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     return await rawJson<T>(path, init);
   } catch (err) {
     if (!(err instanceof ApiError) || err.status !== 401) throw err;
   }
-  try {
-    await refreshSession();
-  } catch {
-    try {
-      await authenticate();
-    } catch {
-      throw new ApiError(401, "auth_expired", "Session expired — reopen the app");
-    }
-  }
+  await recoverSession();
   return rawJson<T>(path, init);
 }
 
@@ -371,43 +421,8 @@ export function fetchWallet(): Promise<WalletInfo> {
   return apiJson("/api/wallet");
 }
 
-export function fetchPlay(videoId: string, sessionId?: string): Promise<PlayInfo> {
-  return apiJson(`/api/videos/${encodeURIComponent(videoId)}/play`, {
-    method: "POST",
-    ...(sessionId ? { body: JSON.stringify({ sessionId }) } : {}),
-  });
-}
-
-/**
- * Keeps the claimed playback session (Phase 6 concurrent limit) alive.
- * Throws ApiError session_expired (409) when the slot is gone — the player
- * then re-claims through /play or hands over to the stream-in-use screen.
- */
-export function heartbeatStreamSession(
-  videoId: string,
-  sessionId: string,
-): Promise<{ ok: boolean; expiresAt: number }> {
-  return apiJson("/api/stream-session/heartbeat", {
-    method: "POST",
-    body: JSON.stringify({ videoId, sessionId }),
-  });
-}
-
-/** Fire-and-forget session release on unmount. keepalive lets it survive navigation. */
-export function releaseStreamSession(videoId: string, sessionId: string): void {
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-    "Content-Type": "application/json",
-  };
-  if (token) headers.Authorization = `Bearer ${token}`;
-  void fetch(`${API_BASE}/api/stream-session/release`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ videoId, sessionId }),
-    keepalive: true,
-  }).catch(() => {
-    // best effort — the slot frees itself at the stale bound anyway
-  });
+export function fetchPlay(videoId: string): Promise<PlayInfo> {
+  return apiJson(`/api/videos/${encodeURIComponent(videoId)}/play`, { method: "POST" });
 }
 
 /** Fire-and-forget resume-position save. keepalive lets it survive unmount. */

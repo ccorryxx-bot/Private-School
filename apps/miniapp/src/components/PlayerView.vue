@@ -5,10 +5,7 @@ import AppButton from "./AppButton.vue";
 import GlassLogo from "./GlassLogo.vue";
 import {
   absUrl,
-  ApiError,
   fetchPlay,
-  heartbeatStreamSession,
-  releaseStreamSession,
   saveProgress,
   type CatalogVideo,
   type PlayInfo,
@@ -51,7 +48,6 @@ const emit = defineEmits<{
   "need-payment": [];
   expired: [];
   unlocked: [];
-  "stream-in-use": [];
   /** Gold ticket button: App runs the existing buy-or-top-up flow. */
   buy: [];
   "check-status": [];
@@ -75,7 +71,11 @@ const buffering = ref(false);
 const stallSlow = ref(false);
 const stallLong = ref(false);
 /** A stalled player must not show the pause icon as if it were playing. */
-const showPauseIcon = computed(() => playing.value && !buffering.value);
+/** The user's own play/pause intent. Only a tap pauses the UI: a buffering
+ * stall or a system pause never flips the toggle to "paused" (owner report
+ * 2026-12-15: the toggle paused by itself). */
+const userPaused = ref(false);
+const showPauseIcon = computed(() => !userPaused.value && (playing.value || buffering.value));
 const posterSrc = props.video.posterUrl ? absUrl(props.video.posterUrl) : null;
 /** Per-video glass logo size (0010): catalog values clamped to the server
  * bounds, mockup defaults when an older worker omits them. */
@@ -145,11 +145,12 @@ const fsMode = ref<"none" | "full" | "theatre">("none");
 let stageObserver: ResizeObserver | null = null;
 let tokenTimer: number | null = null;
 let progressTimer: number | null = null;
-let heartbeatTimer: number | null = null;
+let resumeTimer: number | null = null;
+const autoResumeAt: number[] = [];
+let blurErrorRecoveryUsed = false;
 let lastSaved = -1;
 let disposed = false;
 let fullErrorRecoveryUsed = false;
-let sessionLost = false;
 let lastPlayInfo: PlayInfo | null = null;
 /** The blur layer downloads only when needed (D20 lazy hidden layer). */
 let blurLoaded = false;
@@ -207,36 +208,6 @@ function bufferedAheadSec(el: HTMLVideoElement | null): number | null {
   } catch {
     return null;
   }
-}
-
-/** One playback session per player mount (Phase 6 concurrent limit). In-memory only. */
-function newSessionId(): string {
-  const c = globalThis.crypto as Crypto | undefined;
-  if (c && typeof c.randomUUID === "function") return c.randomUUID();
-  const rand = () =>
-    Math.floor(Math.random() * 0x100000000)
-      .toString(16)
-      .padStart(8, "0");
-  return `s-${rand()}-${rand()}-${Date.now().toString(36)}`;
-}
-const sessionId = newSessionId();
-
-function isStreamInUse(err: unknown): boolean {
-  return err instanceof ApiError && err.code === "stream_in_use";
-}
-
-function handOverStreamInUse(): void {
-  if (sessionLost) return;
-  sessionLost = true;
-  resetStall();
-  clearTokenTimer();
-  if (heartbeatTimer !== null) {
-    window.clearInterval(heartbeatTimer);
-    heartbeatTimer = null;
-  }
-  fullEl.value?.pause();
-  blurEl.value?.pause();
-  emit("stream-in-use");
 }
 
 const progressPct = computed(() => {
@@ -363,7 +334,7 @@ function resetStall(): void {
 }
 
 function beginStall(el: HTMLVideoElement | null, kind: "full" | "blur"): void {
-  if (disposed || sessionLost || !el || mode.value !== kind || buffering.value) return;
+  if (disposed || !el || mode.value !== kind || buffering.value) return;
   buffering.value = true;
   stallSlow.value = false;
   stallLong.value = false;
@@ -393,7 +364,7 @@ function endStall(kind: "full" | "blur"): void {
 
 /** Long-stall recovery: the existing token-refresh route, position preserved. */
 function onStallRetry(): void {
-  if (disposed || sessionLost) return;
+  if (disposed) return;
   resetStall();
   void refreshTokens();
 }
@@ -421,7 +392,10 @@ function scheduleTokenRefresh(): void {
     mode.value === "blur"
       ? (info.blurTokenExpiresAt ?? info.tokenExpiresAt)
       : info.tokenExpiresAt;
-  let delaySec = target - TOKEN_REFRESH_MARGIN_SEC - Date.now() / 1000;
+  // Server clock, not the phone's: a wrong phone clock used to make this fire
+  // every 5s and swap the src (stutter / auto-pause).
+  const skewSec = info.now !== undefined ? info.now - Date.now() / 1000 : 0;
+  let delaySec = target - TOKEN_REFRESH_MARGIN_SEC - (Date.now() / 1000 + skewSec);
   if (!Number.isFinite(delaySec) || delaySec < 5) delaySec = 5;
   tokenTimer = window.setTimeout(() => {
     void refreshTokens();
@@ -430,7 +404,7 @@ function scheduleTokenRefresh(): void {
 
 /** Fetch fresh play tokens and apply server truth about entitlement. */
 async function loadPlay(): Promise<PlayInfo> {
-  const info = await fetchPlay(props.video.id, sessionId);
+  const info = await fetchPlay(props.video.id);
   // window is non-null exactly when the server considers us entitled.
   entitled.value = info.window.expiresAt !== null;
   previewSec.value = info.previewSec;
@@ -462,7 +436,7 @@ function ensureBlurLoaded(info: PlayInfo | null = lastPlayInfo): void {
 async function refreshTokens(): Promise<void> {
   if (disposed) return;
   const t = visibleTime();
-  const wasPlaying = isPlayingNow();
+  const wasPlaying = !userPaused.value && (isPlayingNow() || playing.value);
   const wasMode = mode.value;
   try {
     const info = await loadPlay();
@@ -489,30 +463,12 @@ async function refreshTokens(): Promise<void> {
         }
       }
     }
-  } catch (err) {
-    if (isStreamInUse(err)) {
-      handOverStreamInUse();
-      return;
-    }
+  } catch {
     // transient failure — retry shortly instead of stranding playback
     clearTokenTimer();
     tokenTimer = window.setTimeout(() => {
       void refreshTokens();
     }, 10000);
-  }
-}
-
-async function beatSession(): Promise<void> {
-  if (disposed || sessionLost) return;
-  try {
-    await heartbeatStreamSession(props.video.id, sessionId);
-  } catch (err) {
-    if (err instanceof ApiError && err.code === "session_expired") {
-      // Slot went stale (e.g. background throttling): re-claim via /play.
-      // If another device took the slot meanwhile, refreshTokens hands over.
-      void refreshTokens();
-    }
-    // other errors (network, 401 handled by api retry): next beat retries
   }
 }
 
@@ -600,11 +556,7 @@ async function loadInitial(): Promise<void> {
     });
     mode.value = "full";
     scheduleTokenRefresh();
-  } catch (err) {
-    if (isStreamInUse(err)) {
-      handOverStreamInUse();
-      return;
-    }
+  } catch {
     mode.value = "error";
   }
 }
@@ -615,8 +567,7 @@ async function unlock(): Promise<void> {
   let info: PlayInfo;
   try {
     info = await loadPlay();
-  } catch (err) {
-    if (isStreamInUse(err)) handOverStreamInUse();
+  } catch {
     return;
   }
   const f = fullEl.value;
@@ -658,10 +609,12 @@ async function togglePlay(): Promise<void> {
   const el = activeEl();
   if (!el) return;
   if (!el.paused && !el.ended) {
+    userPaused.value = true;
     el.pause();
     saveNow(true);
     return;
   }
+  userPaused.value = false;
   if (el.ended) {
     try {
       el.currentTime = 0;
@@ -864,7 +817,44 @@ function onBlurTimeUpdate(): void {
 
 function onPlayEvent(): void {
   playing.value = true;
+  userPaused.value = false;
   needsTap.value = false;
+}
+
+/** Resume after an unexpected pause (system, audio focus, WebView). At most 3
+ * tries per 10s so we never fight the OS; after that, offer the big Play tap. */
+function scheduleAutoResume(): void {
+  if (resumeTimer !== null || disposed) return;
+  const now = performance.now();
+  while (autoResumeAt.length > 0 && now - (autoResumeAt[0] ?? 0) > 10_000) autoResumeAt.shift();
+  if (autoResumeAt.length >= 3) {
+    needsTap.value = true;
+    return;
+  }
+  autoResumeAt.push(now);
+  resumeTimer = window.setTimeout(() => {
+    resumeTimer = null;
+    tryResume();
+  }, 200);
+}
+
+function tryResume(): void {
+  const el = activeEl();
+  if (!el || disposed || userPaused.value || el.ended || !el.paused) return;
+  if (mode.value !== "full" && mode.value !== "blur") return;
+  void el
+    .play()
+    .then(() => {
+      needsTap.value = false;
+    })
+    .catch(() => {
+      needsTap.value = true;
+    });
+}
+
+/** Telegram minimising / app switching pauses media: come back playing unless the user paused. */
+function onVisibility(): void {
+  if (document.visibilityState === "visible") tryResume();
 }
 
 function onPauseEvent(event: Event): void {
@@ -874,6 +864,8 @@ function onPauseEvent(event: Event): void {
   playing.value = false;
   resetStall();
   saveNow(true);
+  const el = event.currentTarget as HTMLVideoElement;
+  if (!userPaused.value && !el.ended) scheduleAutoResume();
 }
 
 function onFullEnded(): void {
@@ -892,12 +884,14 @@ function onBlurWaiting(): void {
   beginStall(blurEl.value, "blur");
 }
 function onFullPlaying(): void {
+  fullErrorRecoveryUsed = false;
   endStall("full");
   playing.value = true;
   needsTap.value = false;
   perfLog("play", { kind: "full", ahead: bufferedAheadSec(fullEl.value) });
 }
 function onBlurPlaying(): void {
+  blurErrorRecoveryUsed = false;
   endStall("blur");
   playing.value = true;
   needsTap.value = false;
@@ -906,6 +900,11 @@ function onBlurPlaying(): void {
 function onFullCanPlay(): void {
   refreshVideoSize();
   if (buffering.value && mode.value === "full") endStall("full");
+}
+function onBlurError(): void {
+  if (mode.value !== "blur" || blurErrorRecoveryUsed || disposed) return;
+  blurErrorRecoveryUsed = true;
+  void refreshTokens();
 }
 function onBlurCanPlay(): void {
   refreshVideoSize();
@@ -923,7 +922,7 @@ function onFullError(): void {
   const wasEntitled = entitled.value;
   void (async () => {
     const t = visibleTime();
-    const wasPlaying = isPlayingNow();
+    const wasPlaying = !userPaused.value && (isPlayingNow() || playing.value);
     try {
       const info = await loadPlay();
       if (!entitled.value) {
@@ -953,11 +952,7 @@ function onFullError(): void {
           }
         }
       }
-    } catch (err) {
-      if (isStreamInUse(err)) {
-        handOverStreamInUse();
-        return;
-      }
+    } catch {
       mode.value = "error";
     }
   })();
@@ -976,9 +971,7 @@ onMounted(() => {
   window.addEventListener("resize", refreshStageSize);
   window.addEventListener("orientationchange", refreshStageSize);
   progressTimer = window.setInterval(() => saveNow(), 10_000);
-  heartbeatTimer = window.setInterval(() => {
-    void beatSession();
-  }, 20_000);
+  document.addEventListener("visibilitychange", onVisibility);
 });
 
 onBeforeUnmount(() => {
@@ -989,10 +982,11 @@ onBeforeUnmount(() => {
     window.clearInterval(progressTimer);
     progressTimer = null;
   }
-  if (heartbeatTimer !== null) {
-    window.clearInterval(heartbeatTimer);
-    heartbeatTimer = null;
+  if (resumeTimer !== null) {
+    window.clearTimeout(resumeTimer);
+    resumeTimer = null;
   }
+  document.removeEventListener("visibilitychange", onVisibility);
   document.removeEventListener("fullscreenchange", syncFs);
   document.removeEventListener("webkitfullscreenchange", syncFs);
   stageObserver?.disconnect();
@@ -1000,7 +994,6 @@ onBeforeUnmount(() => {
   window.removeEventListener("resize", refreshStageSize);
   window.removeEventListener("orientationchange", refreshStageSize);
   saveNow(true);
-  releaseStreamSession(props.video.id, sessionId);
   fullEl.value?.pause();
   blurEl.value?.pause();
 });
@@ -1033,6 +1026,7 @@ onBeforeUnmount(() => {
         @canplay="onBlurCanPlay"
         @loadedmetadata="refreshVideoSize"
         @playing="onBlurPlaying"
+        @error="onBlurError"
         @click="togglePlay"
       />
       <video

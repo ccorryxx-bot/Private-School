@@ -10,20 +10,21 @@ import {
 const VERSION = "v1";
 
 /**
- * Per-kind stream token TTLs (D20). Swapping a <video> src to a fresh token
- * wipes the playback buffer, so refreshing every token at 3 minutes forced a
- * rebuffer stall every ~2.5 minutes. Unlimited tokens therefore live longer:
- * an entitled full token and the blur token get 900s. The blur token carries
- * no entitlement value (the blurred layer is watchable while locked), so a
- * longer blur TTL leaks nothing beyond what a locked user may already see.
- * The preview-limited full token — the one guarding the paywall byte limit —
- * stays at 180s. Every token is still capped at the entitlement expiry when
- * the caller passes one (roadmap 5.2), so an entitled full token can never
- * outlive the 24h window.
+ * Per-kind stream token TTLs. Swapping a <video> src to a fresh token wipes
+ * the playback buffer and interrupts playback, so tokens must outlive a normal
+ * viewing session (owner report 2026-12-15: video stopped by itself). An
+ * entitled full token and the blur token live 2h. The blur token carries no
+ * entitlement value, so a long TTL leaks nothing beyond what a locked user may
+ * already see. The preview-limited full token lives 15 min: its byte limit is
+ * inside the token, so its lifetime never widens what it can read. Every token
+ * is still capped at the entitlement expiry when the caller passes one
+ * (roadmap 5.2), so an entitled full token can never outlive the 24h window.
+ * Trade-off: a banned or revoked viewer keeps an already issued entitled token
+ * for up to 2h.
  */
-export const STREAM_TOKEN_TTL_SEC = 180;
-export const ENTITLED_FULL_TOKEN_TTL_SEC = 900;
-export const BLUR_TOKEN_TTL_SEC = 900;
+export const STREAM_TOKEN_TTL_SEC = 900;
+export const ENTITLED_FULL_TOKEN_TTL_SEC = 7200;
+export const BLUR_TOKEN_TTL_SEC = 7200;
 
 function ttlSecFor(kind: StreamKind, lim: number | null): number {
   if (kind === "blur") return BLUR_TOKEN_TTL_SEC;

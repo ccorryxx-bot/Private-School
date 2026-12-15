@@ -56,9 +56,8 @@ entitlement txn နှစ်ခုစလုံး)။ User ကို အသစ�
 ```
 
 Ban လုပ်လိုက်သည်နှင့် နောက် request တိုင်းတွင် 403 banned ရသည်: catalog, state,
-progress, `/play`, `/pay`, `/topups`, `/wallet`, heartbeat နှင့် stream-session release
-အပါအဝင်။
-**ရှိပြီးသား stream token** သည် token TTL (≤ 180 စက္ကန့်) ကုန်သည်အထိ ဆက်အလုပ်လုပ်နိုင်သည်
+progress, `/play`, `/pay`, `/topups`, `/wallet` အပါအဝင်။
+**ရှိပြီးသား stream token** သည် token TTL (entitled/blur ≤ 2 နာရီ၊ preview ≤ 15 မိနစ်) ကုန်သည်အထိ ဆက်အလုပ်လုပ်နိုင်သည်
 — stream endpoint ကို ban check မလုပ်ပါ (token signed ဖြစ်ပြီး သက်တမ်းတိုသောကြောင့်)။
 ချက်ချင်း ရပ်ချင်ပါက TTL ကုန်သည်အထိ စောင့်ပါ (မိနစ်အနည်းငယ်သာ)။
 
@@ -360,17 +359,16 @@ Notification / alert policy (dashboard တွင် ကိုယ်တိုင�
 
 ## 10. Incident notes (သိထားရမည့် ကန့်သတ်ချက်များ)
 
-- **Token revoke lag = TTL**: stream token သည် 180 စက္ကန့် သက်တမ်းရှိသည်။
+- **Token revoke lag = TTL**: stream token သည် entitled/blur အတွက် 2 နာရီ၊ preview အတွက် 15 မိနစ် သက်တမ်းရှိသည် (D26)။
   Ban/refund/expire လုပ်ပြီးနောက်တွင်လည်း ရှိပြီးသား token သည် TTL ကုန်သည်အထိ
   ဆက်အလုပ်လုပ်နိုင်သည်။ Token သည် user + video + kind (+ session) နှင့် bound
   ထားသောကြောင့် တခြား user က ပြန်သုံးလျှင် 401 ရမည်။
-- **Concurrent limit**: တစ်ဦး/တစ်ဗီဒီယိုလျှင် တစ်ချိန်တွင် session တစ်ခုသာ ကြည့်နိုင်သည်
-  (heartbeat 20s, stale 60s)။ ဒုတိယ device က `/play` လုပ်လျှင် 409 `stream_in_use`
-  ရပြီး mini app တွင် "တခြား device မှာ ကြည့်နေသည်" screen ပြမည်။ ပထမ device
-  ပိတ်လျှင် (release) သို့မဟုတ် heartbeat 60s ကျော်လျှင် slot လွတ်သည်။ Token
-  ရှိပြီးသား stream requests များကိုမူ session row နှင့် မစစ်ပါ — ထို့ကြောင့် slot
-  လွတ်ပြီးနောက် အခြား device က /play လုပ်နိုင်သည့်အချိန်တွင် အဟောင်း token သည်
-  TTL ကျန်သလောက် (≤180s) အလုပ်ဆက်လုပ်နိုင်သေးသည် (လက်ခံထားသော ကန့်သတ်ချက်)။
+- **Concurrent limit မရှိတော့ပါ** (owner decision D26, 2026-12-15): ဘယ် device မှာမဆို၊
+  တစ်ပြိုင်နက် device အများကြီးမှာပါ ကြည့်နိုင်သည်။ `/play` က 409 `stream_in_use`
+  မပေးတော့ပါ၊ mini app မှာ "တခြား device မှာ ကြည့်နေသည်" screen မရှိတော့ပါ။
+  Heartbeat/release routes က cache ထဲက အဟောင်း mini app အတွက် no-op အဖြစ်သာ ကျန်သည်၊
+  `stream_sessions` table (0006) က မသုံးတော့ပါ (နောက် migration တစ်ခုမှာ drop လုပ်နိုင်သည်)။
+  Account sharing ကို user id watermark နှင့်သာ ဖော်ထုတ်နိုင်သည် (လက်ခံထားသော risk)။
 - **Watermark**: player တွင် user id watermark (DOM overlay, corner drift) ပါဝင်သည် —
   screen recording ကို မတားနိုင်ပါ၊ leak ၏ source ကို ဖော်ထုတ်ရန်သာ ရည်ရွယ်သည်။
 - Screen recording ကို လုံးဝ တား၍မရပါ (roadmap §11) — §12 ကို ကြည့်ပါ။

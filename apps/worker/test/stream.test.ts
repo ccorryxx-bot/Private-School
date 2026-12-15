@@ -80,6 +80,7 @@ async function login(id = 42): Promise<string> {
 }
 
 interface PlayBody {
+  now: number;
   fullUrl: string;
   blurUrl: string;
   tokenExpiresAt: number;
@@ -401,6 +402,58 @@ describe("POST /api/videos/:id/play", () => {
       NOW,
     );
     expect(rejectedFull?.lim).toBe(PREVIEW_BYTES);
+  });
+});
+
+describe("no concurrent-stream limit (owner decision, 2026-12-15)", () => {
+  it("lets the same user play the same video from several devices at once", async () => {
+    await seedVideo();
+    const token = await login(42);
+    for (const sessionId of ["session-aaaaaaaa", "session-bbbbbbbb", "session-cccccccc"]) {
+      const res = await play(token, "v1", NOW, { sessionId });
+      expect(res.status).toBe(200);
+    }
+    // an old or odd body is ignored, never a 400/409
+    expect((await play(token, "v1", NOW, { sessionId: 123 })).status).toBe(200);
+  });
+
+  it("returns the server clock so the client can schedule refreshes without its own clock", async () => {
+    await seedVideo();
+    const body = await playOk(await login(42));
+    expect(body.now).toBe(NOW);
+  });
+
+  it("keeps the heartbeat and release routes as authenticated no-ops for older cached clients", async () => {
+    await seedVideo();
+    const token = await login(42);
+    for (const action of ["heartbeat", "release"]) {
+      const ok = await handle(
+        new Request(`https://api.test/api/stream-session/${action}`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ videoId: "v1", sessionId: "session-aaaaaaaa" }),
+        }),
+        env,
+        NOW,
+      );
+      expect(ok.status).toBe(200);
+      const anon = await handle(
+        new Request(`https://api.test/api/stream-session/${action}`, { method: "POST" }),
+        env,
+        NOW,
+      );
+      expect(anon.status).toBe(401);
+    }
+  });
+
+  it("issues tokens that outlive a normal viewing session, so playback is never interrupted by a src swap", async () => {
+    expect(ENTITLED_FULL_TOKEN_TTL_SEC).toBeGreaterThanOrEqual(3600);
+    expect(BLUR_TOKEN_TTL_SEC).toBeGreaterThanOrEqual(3600);
+    await seedVideo();
+    const token = await login(42);
+    seedEntitlement(42, "v1", "active", NOW, NOW + WINDOW_SEC);
+    const body = await playOk(token);
+    expect(body.tokenExpiresAt).toBe(NOW + ENTITLED_FULL_TOKEN_TTL_SEC);
   });
 });
 

@@ -53,8 +53,7 @@ type Screen =
   | "topup-rejected"
   | "waiting"
   | "rejected"
-  | "expired"
-  | "stream-in-use";
+  | "expired";
 
 const screen = ref<Screen>("boot");
 const user = ref<PublicUser | null>(null);
@@ -92,8 +91,7 @@ let topupReturn: "player" | "catalog" | "profiles" = "catalog";
 let topupTimer: number | null = null;
 
 const playerRef = ref<{ unlock: () => Promise<void> } | null>(null);
-/** Bump to remount the player (fresh playback session) after a stream-in-use hand-over. */
-const playerKey = ref(0);
+
 
 let pollTimer: number | null = null;
 
@@ -173,7 +171,7 @@ function goReopen(): void {
   screen.value = "reopen";
 }
 
-async function boot(): Promise<void> {
+async function boot(auto = 0): Promise<void> {
   screen.value = "boot";
   setupTelegram();
   const data = initDataString();
@@ -205,8 +203,10 @@ async function boot(): Promise<void> {
       screen.value = "banned";
     } else if (err instanceof ApiError && err.code === "auth_expired") {
       screen.value = "reopen";
-    } else if (err instanceof ApiError) {
-      screen.value = "boot-error";
+    } else if (auto < 2) {
+      // Network blip or a server hiccup: retry quietly behind the loading screen.
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 1500));
+      return boot(auto + 1);
     } else {
       screen.value = "boot-error";
     }
@@ -285,18 +285,6 @@ function onPlayerExpired(): void {
 
 function onPlayerUnlocked(): void {
   sheetOpen.value = false;
-}
-
-function onPlayerStreamInUse(): void {
-  stopPolling();
-  sheetOpen.value = false;
-  screen.value = "stream-in-use";
-}
-
-function onStreamInUseRetry(): void {
-  playerKey.value += 1;
-  screen.value = selected.value?.state === "pending" ? "waiting" : "player";
-  if (screen.value === "waiting") startPolling();
 }
 
 function openBuySheet(): void {
@@ -597,7 +585,7 @@ onBeforeUnmount(() => {
       <div class="state-icon-pill"><Icon name="alert" :size="40" /></div>
       <h2 class="state-title">ဖွင့်လို့မရဘူး</h2>
       <p class="state-text">အင်တာနက် စစ်ဆေးပြီး ပြန်ကြိုးစားပါ</p>
-      <AppButton variant="primary" @click="boot">ပြန်ကြိုးစားပါ</AppButton>
+      <AppButton variant="primary" @click="boot()">ပြန်ကြိုးစားပါ</AppButton>
     </div>
   </div>
 
@@ -608,7 +596,7 @@ onBeforeUnmount(() => {
       <h2 class="state-title">ပြန်ဖွင့်ပါ</h2>
       <p class="state-text">Session ကုန်သွားပြီ။
 bot ကနေပြန်ဖွင့်ပါ</p>
-      <AppButton variant="primary" @click="boot">ပြန်ကြိုးစားပါ</AppButton>
+      <AppButton variant="primary" @click="boot()">ပြန်ကြိုးစားပါ</AppButton>
     </div>
   </div>
 
@@ -670,7 +658,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
   <template v-else-if="selected && inPlayerScreens">
     <PlayerView
       ref="playerRef"
-      :key="`${selected.id}:${playerKey}`"
+      :key="selected.id"
       :video="selected"
       :profile-name="wallProfileName"
       :profile-pic-url="wallProfilePicUrl"
@@ -685,7 +673,6 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       @need-payment="onNeedPayment"
       @expired="onPlayerExpired"
       @unlocked="onPlayerUnlocked"
-      @stream-in-use="onPlayerStreamInUse"
       @buy="onWallBuy"
       @check-status="goWaiting"
       @dismiss="sheetOpen = false"
@@ -805,20 +792,6 @@ bot ကနေပြန်ဖွင့်ပါ</p>
 ထပ်ကြိုးစားနိုင်သည်</p>
       <div class="stack">
         <AppButton variant="primary" block @click="openBuySheet">ထပ်ကြိုးစားပါ · {{ fmtPrice(selected) }}</AppButton>
-        <AppButton variant="ghost" block @click="backToCatalog">နောက်သို့</AppButton>
-      </div>
-    </div>
-  </div>
-
-  <!-- another device is already playing this video (Phase 6 concurrent limit) -->
-  <div v-else-if="screen === 'stream-in-use' && selected" class="screen">
-    <div class="center-col">
-      <div class="state-icon-pill"><Icon name="lock" :size="40" /></div>
-      <h2 class="state-title">တခြား device မှာ ကြည့်နေသည်</h2>
-      <p class="state-text">ဒီ video ကို တခြား device မှာ ဖွင့်ထားသည်။
-ဟိုဘက်မှာ ပိတ်ပြီးရင် ပြန်ကြိုးစားပါ</p>
-      <div class="stack">
-        <AppButton variant="primary" block @click="onStreamInUseRetry">ပြန်ကြိုးစားကြည့်မည်</AppButton>
         <AppButton variant="ghost" block @click="backToCatalog">နောက်သို့</AppButton>
       </div>
     </div>
