@@ -23,7 +23,7 @@ bucket_name = "private-school-media"
 [vars]
 # Comma-separated exact origins allowed by CORS: admin dashboard + mini app.
 ADMIN_DEV_MODE = "false"
-ALLOWED_ORIGIN = "https://private-school-admin.ccorryxx.workers.dev,https://private-school-app.ccorryxx.workers.dev"
+ALLOWED_ORIGIN = "https://private-school-admin.ccorryxx.workers.dev,https://private-school-app.ccorryxx.workers.dev,https://private.cdnhelp.bid,https://1.dropback.space,https://im.donotshareitselfby.shop"
 ENVIRONMENT = "production"
 # Tester-only player seek (D19): Telegram ids allowed to scrub past the free
 # preview to inspect the blur wall. Server flag only; grants no entitlement.
@@ -33,7 +33,9 @@ SEEK_TESTER_USER_IDS = "7699538187,5887478855"
 # "true" enables GET /tg/setup (webhook + command menus). Set to "false" after setup.
 SETUP_ENABLED = "false"
 # HTTPS url of the mini app (adds the Open button to /start).
-MINI_APP_URL = "https://private-school-app.ccorryxx.workers.dev"
+# Primary custom domain (workers.dev does not load on Myanmar networks). Its origin is
+# allowed by CORS automatically; the backup app domains are listed in ALLOWED_ORIGIN.
+MINI_APP_URL = "https://private.cdnhelp.bid"
 # Payment-method info (KBZPay/WavePay) lives in the DB `settings` table,
 # edited from the admin dashboard — retiring the old PAYMENT_INFO var.
 # R2 S3 endpoint for presigned multipart uploads (browser -> R2 direct).
