@@ -10,6 +10,7 @@ interface TelegramWebAppLike {
   expand?: () => void;
   setHeaderColor?: (color: string) => void;
   setBackgroundColor?: (color: string) => void;
+  showAlert?: (message: string, callback?: () => void) => void;
   HapticFeedback?: {
     impactOccurred?: (style: string) => void;
     notificationOccurred?: (type: string) => void;
@@ -99,5 +100,53 @@ export function hapticSelection(): void {
     webApp()?.HapticFeedback?.selectionChanged?.();
   } catch {
     // ignore
+  }
+}
+
+/**
+ * Native Telegram alert popup (WebApp 6.2+). Older clients throw
+ * WebAppMethodUnsupported, and a plain browser has no WebApp at all, so both
+ * fall back to window.alert. Verify the native popup on device.
+ */
+export function showAlert(message: string): void {
+  try {
+    const wa = webApp();
+    if (wa?.showAlert) {
+      wa.showAlert(message);
+      return;
+    }
+  } catch {
+    // unsupported on this client — fall through to the browser alert
+  }
+  window.alert(message);
+}
+
+/**
+ * Copy text to the clipboard. The async Clipboard API can be blocked inside
+ * some Telegram WebViews, so fall back to a hidden textarea + execCommand.
+ * Returns false when both paths fail. Verify on device (Android + iOS).
+ */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // blocked — try the legacy path
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;top:0;left:0;opacity:0;pointer-events:none";
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
   }
 }

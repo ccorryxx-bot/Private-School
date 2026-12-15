@@ -4,6 +4,7 @@ import CatalogView from "./components/CatalogView.vue";
 import PlayerView from "./components/PlayerView.vue";
 import ProfilesHome from "./components/ProfilesHome.vue";
 import AppButton from "./components/AppButton.vue";
+import TopupView from "./components/TopupView.vue";
 import Icon from "./components/Icon.vue";
 import {
   authenticate,
@@ -27,6 +28,7 @@ import {
   hapticError,
   initDataString,
   setupTelegram,
+  showAlert,
 } from "./telegram";
 
 /**
@@ -91,7 +93,6 @@ let topupReturn: "player" | "catalog" | "profiles" = "catalog";
 let topupTimer: number | null = null;
 
 const playerRef = ref<{ unlock: () => Promise<void> } | null>(null);
-
 
 let pollTimer: number | null = null;
 
@@ -451,18 +452,19 @@ async function openTopup(from: "player" | "catalog" | "profiles"): Promise<void>
 async function onSubmitTopup(): Promise<void> {
   if (topupLoading.value) return;
   topupError.value = null;
+  const txnId = topupTxn.value.trim();
+  if (!txnId) {
+    hapticError();
+    showAlert("ပြေစာ iD ထည့်သွင်းပါ");
+    return;
+  }
   const amount = Number(topupAmount.value.replace(/[,\s]/g, ""));
   if (!Number.isInteger(amount) || amount < TOPUP_MIN_MMK || amount > TOPUP_MAX_MMK) {
     topupError.value = `${TOPUP_MIN_MMK.toLocaleString("en-US")} မှ ${TOPUP_MAX_MMK.toLocaleString("en-US")} MMK ကြား ထည့်ပါ`;
     hapticError();
     return;
   }
-  const txnId = topupTxn.value.trim();
-  if (!txnId) {
-    topupError.value = "txn id ထည့်ပါ";
-    hapticError();
-    return;
-  }
+
   topupLoading.value = true;
   try {
     const res = await createTopup(amount, txnId);
@@ -697,64 +699,17 @@ bot ကနေပြန်ဖွင့်ပါ</p>
   </template>
 
   <!-- top up -->
-  <div v-else-if="screen === 'topup'" class="screen">
-    <button type="button" class="surface player-back overlay-back" @click="exitTopup">
-      <Icon name="back" :size="20" />
-      <span>နောက်သို့</span>
-    </button>
-    <h2 class="screen-title">Top Up</h2>
-    <p class="sheet-balance topup-balance">လက်ကျန် · {{ fmtMmk(balanceMmk) }}</p>
-
-    <div class="payment-info-box">
-      <span class="field-label">{{ paymentInfo.kbzLabel || "KBZPay" }}</span>
-      <p v-if="paymentInfo.kbzNumber" class="payment-info-text">{{ paymentInfo.kbzNumber }}</p>
-      <p v-else class="payment-info-text">အချက်အလက် မရှိသေးဘူး</p>
-    </div>
-
-    <div class="payment-info-box">
-      <span class="field-label">{{ paymentInfo.waveLabel || "WavePay" }}</span>
-      <p v-if="paymentInfo.waveNumber" class="payment-info-text">{{ paymentInfo.waveNumber }}</p>
-      <p v-else class="payment-info-text">အချက်အလက် မရှိသေးဘူး</p>
-    </div>
-
-    <p v-if="paymentInfo.instructions" class="payment-info-text topup-instructions">
-      {{ paymentInfo.instructions }}
-    </p>
-
-    <form class="stack payment-form" @submit.prevent="onSubmitTopup">
-      <div>
-        <label class="field-label" for="topup-amount">ပမာဏ (MMK)</label>
-        <input
-          id="topup-amount"
-          v-model="topupAmount"
-          class="text-input"
-          type="text"
-          inputmode="numeric"
-          autocomplete="off"
-          spellcheck="false"
-          placeholder="5000"
-        />
-      </div>
-      <div>
-        <label class="field-label" for="topup-txn">ငွေလွှဲ txn id</label>
-        <input
-          id="topup-txn"
-          v-model="topupTxn"
-          class="text-input"
-          type="text"
-          inputmode="text"
-          autocomplete="off"
-          autocapitalize="characters"
-          spellcheck="false"
-          placeholder="Txn id ထည့်ပါ"
-        />
-      </div>
-      <p v-if="topupError" class="error-text">{{ topupError }}</p>
-      <AppButton variant="primary" type="submit" block :loading="topupLoading">
-        Top Up လုပ်မည်
-      </AppButton>
-    </form>
-  </div>
+  <TopupView
+    v-else-if="screen === 'topup'"
+    v-model:amount="topupAmount"
+    v-model:txn="topupTxn"
+    :balance-label="`လက်ကျန် · ${fmtMmk(balanceMmk)}`"
+    :payment-info="paymentInfo"
+    :loading="topupLoading"
+    :error="topupError"
+    @back="exitTopup"
+    @submit="onSubmitTopup"
+  />
 
   <!-- top-up waiting for admin -->
   <div v-else-if="screen === 'topup-waiting'" class="screen">
@@ -838,22 +793,6 @@ bot ကနေပြန်ဖွင့်ပါ</p>
   padding: 0 16px 20px;
 }
 
-.sheet-balance {
-  text-align: center;
-  font-size: 16px;
-  font-weight: 700;
-  margin: 0 0 18px;
-}
-
-.topup-balance {
-  text-align: left;
-  margin: 0 0 18px;
-}
-
-.topup-instructions {
-  margin: 0 0 22px;
-}
-
 /* payment + waiting pages render above the still-mounted player */
 .overlay-page {
   position: fixed;
@@ -876,25 +815,6 @@ bot ကနေပြန်ဖွင့်ပါ</p>
   font-size: 22px;
   font-weight: 700;
   margin: 0 0 22px;
-}
-
-.payment-info-box {
-  background: var(--surface-deep);
-  border-radius: var(--radius-card);
-  padding: 16px 18px;
-  margin-bottom: 22px;
-}
-
-.payment-info-text {
-  margin: 0;
-  font-weight: 600;
-  font-size: 16px;
-  white-space: pre-line;
-  word-break: break-word;
-}
-
-.payment-form {
-  margin-top: auto;
 }
 
 .waiting-pill {
