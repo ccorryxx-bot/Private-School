@@ -11,7 +11,7 @@ import {
   type PlayInfo,
 } from "../api";
 import { hapticSuccess } from "../telegram";
-import { computeContainRect, computeLogoBoxPx } from "../logoGeometry";
+import { computeContainRect, computeLogoBoxPx, type Rect } from "../logoGeometry";
 
 /**
  * Roadmap 5.4 player: blurred proxy underneath, full video on top.
@@ -121,11 +121,37 @@ function refreshVideoSize(): void {
     }
   }
 }
+/** Fill the stage with the video when that crops at most this share of it (the
+ * black letterbox bars are dead space); a very different aspect stays `contain`. */
+const COVER_MAX_CROP = 0.25;
+const fitCover = computed(() => {
+  const st = stageSize.value;
+  const v = videoSize.value;
+  if (!st || !v || st.w <= 0 || st.h <= 0 || v.w <= 0 || v.h <= 0) return false;
+  const ratio = st.w / st.h / (v.w / v.h);
+  const kept = ratio >= 1 ? 1 / ratio : ratio;
+  return 1 - kept <= COVER_MAX_CROP;
+});
+
+/** Extra client-side blur on top of the proxy (owner: "blur too weak", target
+ * ~160p-quality softness). Scales with the stage so every phone looks the same. */
+const WALL_BLUR_RATIO = 0.035;
+const blurExtraPx = computed(() => {
+  const st = stageSize.value;
+  if (!st) return 0;
+  return Math.round(Math.min(24, Math.max(8, Math.sqrt(st.w * st.h) * WALL_BLUR_RATIO)));
+});
+
+/** A short stage (inline 16:9) gets the tight wall: fewer rows, smaller avatar. */
+const wallTight = computed(() => (stageSize.value?.h ?? 999) < 300);
+
 const logoBoxStyle = computed(() => {
   const s = stageSize.value;
   const v = videoSize.value;
   if (!s || !v) return null;
-  const frame = computeContainRect(s.w, s.h, v.w, v.h);
+  const frame: Rect | null = fitCover.value
+    ? { x: 0, y: 0, width: s.w, height: s.h }
+    : computeContainRect(s.w, s.h, v.w, v.h);
   if (!frame) return null;
   const box = computeLogoBoxPx(frame, s.w, s.h, {
     widthPct: logoWidthPct.value,
@@ -1001,7 +1027,12 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="rootEl" class="screen player-screen" :class="{ theatre: fsMode === 'theatre' }">
-    <div ref="stageEl" class="player-stage" :class="{ unlocking }">
+    <div
+      ref="stageEl"
+      class="player-stage"
+      :class="{ unlocking, 'fit-cover': fitCover, 'wall-tight': wallTight }"
+      :style="{ '--blur-extra': `${blurExtraPx}px` }"
+    >
       <!-- Poster skeleton (D20): catalog poster, blurred with a shimmer
            sweep, sits behind the videos until the first frame presents —
            the stage is never a black void at 0:00. -->
@@ -1109,6 +1140,62 @@ onBeforeUnmount(() => {
         :box-style="logoBoxStyle"
         :opacity="logoOpacity"
       />
+      <!-- Paid-show wall: compact, centred on the video stage (inside it), over the blurred layer;
+           buy state and handlers stay in App.vue (props/emits only here). -->
+      <Transition name="wall">
+      <div v-if="showWall" class="wall-backdrop" @click.self="emit('dismiss')">
+        <div class="wall-col">
+          <template v-if="isPending">
+            <div class="state-icon-pill wall-icon"><Icon name="lock" :size="36" /></div>
+            <h2 class="state-title">ငွေပေးချေမှု စစ်ဆေးနေသည်</h2>
+            <p class="state-text">admin အတည်ပြုပြီးရင် အလိုအလျောက် ဆက်ကြည့်နိုင်မည်</p>
+            <div class="stack">
+              <AppButton variant="primary" block @click="emit('check-status')">အခြေအနေ ကြည့်ရန်</AppButton>
+              <button type="button" class="wall-dismiss" @click="emit('dismiss')">နောက်မှ ကြည့်မည်</button>
+            </div>
+          </template>
+          <template v-else>
+            <p class="wall-invite">
+              <span class="wall-host">{{ PAID_SHOW_HOST }}</span>
+              invites you to a paid show
+            </p>
+            <div class="wall-card-wrap">
+              <div class="wall-avatar">
+                <img
+                  v-if="profilePicUrl"
+                  :src="absUrl(profilePicUrl)"
+                  :alt="profileName"
+                  class="wall-avatar-img"
+                />
+                <span v-else class="wall-avatar-letter" aria-hidden="true">{{ profileInitial }}</span>
+              </div>
+              <span class="wall-paid-badge">PAID</span>
+              <div class="wall-card">
+                <p class="wall-teaser">{{ teaser }}</p>
+              </div>
+            </div>
+            <p class="wall-showon">
+              The show is on: <b class="wall-clock">{{ showClock }}</b>
+            </p>
+            <button
+              type="button"
+              class="wall-get-btn"
+              :disabled="payLoading"
+              @click="emit('buy')"
+            >
+              <span v-if="payLoading" class="wall-spinner" aria-hidden="true" />
+              <Icon v-else name="play" :size="18" />
+              <span>Watch for {{ video.price.toLocaleString("en-US") }} {{ video.currency }}</span>
+            </button>
+            <p v-if="payError" class="wall-error">{{ payError }}</p>
+            <p class="wall-balance">
+              လက်ကျန် · {{ balanceMmk.toLocaleString("en-US") }} MMK
+            </p>
+            <button type="button" class="wall-dismiss" @click="emit('dismiss')">နောက်မှ ကြည့်မည်</button>
+          </template>
+        </div>
+      </div>
+      </Transition>
     </div>
 
     <div class="player-bar">
@@ -1171,62 +1258,6 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- Gold ticket blur wall (B1): full overlay over the blurred layer;
-         buy state and handlers stay in App.vue (props/emits only here). -->
-    <Transition name="wall">
-    <div v-if="showWall" class="wall-backdrop" @click.self="emit('dismiss')">
-      <div class="wall-col">
-        <template v-if="isPending">
-          <div class="state-icon-pill wall-icon"><Icon name="lock" :size="36" /></div>
-          <h2 class="state-title">ငွေပေးချေမှု စစ်ဆေးနေသည်</h2>
-          <p class="state-text">admin အတည်ပြုပြီးရင် အလိုအလျောက် ဆက်ကြည့်နိုင်မည်</p>
-          <div class="stack">
-            <AppButton variant="primary" block @click="emit('check-status')">အခြေအနေ ကြည့်ရန်</AppButton>
-            <AppButton variant="ghost" block @click="emit('dismiss')">နောက်မှ ကြည့်မည်</AppButton>
-          </div>
-        </template>
-        <template v-else>
-          <p class="wall-invite">
-            <span class="wall-host">{{ PAID_SHOW_HOST }}</span>
-            invites you to a paid show
-          </p>
-          <div class="wall-card-wrap">
-            <div class="wall-avatar">
-              <img
-                v-if="profilePicUrl"
-                :src="absUrl(profilePicUrl)"
-                :alt="profileName"
-                class="wall-avatar-img"
-              />
-              <span v-else class="wall-avatar-letter" aria-hidden="true">{{ profileInitial }}</span>
-            </div>
-            <span class="wall-paid-badge">PAID</span>
-            <div class="wall-card">
-              <p class="wall-teaser">{{ teaser }}</p>
-            </div>
-          </div>
-          <p class="wall-showon">
-            The show is on: <b class="wall-clock">{{ showClock }}</b>
-          </p>
-          <button
-            type="button"
-            class="wall-get-btn"
-            :disabled="payLoading"
-            @click="emit('buy')"
-          >
-            <span v-if="payLoading" class="wall-spinner" aria-hidden="true" />
-            <Icon v-else name="play" :size="20" />
-            <span>Watch for {{ video.price.toLocaleString("en-US") }} {{ video.currency }}</span>
-          </button>
-          <p v-if="payError" class="wall-error">{{ payError }}</p>
-          <p class="wall-balance">
-            လက်ကျန် · {{ balanceMmk.toLocaleString("en-US") }} MMK
-          </p>
-          <AppButton variant="ghost" block @click="emit('dismiss')">နောက်မှ ကြည့်မည်</AppButton>
-        </template>
-      </div>
-    </div>
-    </Transition>
   </div>
 </template>
 
@@ -1313,6 +1344,16 @@ onBeforeUnmount(() => {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
+}
+
+.player-stage.fit-cover .player-video {
+  object-fit: cover;
+}
+
+/* Extra softening of the blur proxy; the scale hides the blurred edge halo. */
+.player-video:not(.player-full) {
+  filter: blur(var(--blur-extra, 0px));
+  transform: scale(1.1);
 }
 
 .player-full {
@@ -1524,43 +1565,50 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- gold ticket blur wall ---------- */
+/* ---------- paid-show wall: compact, centred on the video stage ---------- */
 .wall-backdrop {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 30;
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(0, 0, 0, 0.3);
   display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+  padding: 8px 14px;
   overflow-y: auto;
 }
 
 .wall-col {
   width: 100%;
-  max-width: 400px;
+  max-width: 300px;
+  margin: auto;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
+  gap: 8px;
   text-align: center;
 }
 
 .wall-icon {
+  margin: -10px 0;
+  transform: scale(0.7);
+}
+
+.wall-col .state-title {
   margin: 0;
+  font-size: 16px;
 }
 
 .wall-col .state-text {
-  margin-bottom: 0;
+  margin: 0;
+  font-size: 13px;
 }
 
 .wall-invite {
   margin: 0;
-  font-size: 19px;
+  font-size: 15px;
   font-weight: 700;
-  line-height: 1.5;
+  line-height: 1.35;
   color: var(--text);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6);
 }
 
 .wall-host {
@@ -1578,8 +1626,8 @@ onBeforeUnmount(() => {
   position: relative;
   z-index: 2;
   flex: none;
-  width: 76px;
-  height: 76px;
+  width: 56px;
+  height: 56px;
   border-radius: 50%;
   border: 2px solid var(--amber);
   background: linear-gradient(135deg, var(--amber), #ff8a00);
@@ -1597,7 +1645,7 @@ onBeforeUnmount(() => {
 }
 
 .wall-avatar-letter {
-  font-size: 32px;
+  font-size: 24px;
   font-weight: 700;
   line-height: 1;
   color: #201400;
@@ -1606,22 +1654,22 @@ onBeforeUnmount(() => {
 .wall-paid-badge {
   position: relative;
   z-index: 3;
-  margin-top: -12px;
-  padding: 3px 12px;
-  border-radius: 8px;
+  margin-top: -10px;
+  padding: 2px 10px;
+  border-radius: 6px;
   background: var(--amber);
   color: #201400;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.1em;
 }
 
 .wall-card {
   width: 100%;
-  margin-top: -16px;
-  padding: 28px 20px 18px;
+  margin-top: -12px;
+  padding: 18px 14px 10px;
   border: 2px solid var(--amber);
-  border-radius: var(--radius-card);
+  border-radius: 16px;
   background: rgba(13, 14, 17, 0.85);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -1629,18 +1677,19 @@ onBeforeUnmount(() => {
 
 .wall-teaser {
   margin: 0;
-  font-size: 16px;
+  font-size: 13px;
   font-weight: 600;
-  line-height: 1.5;
+  line-height: 1.4;
   color: var(--text);
   overflow-wrap: break-word;
 }
 
 .wall-showon {
   margin: 0;
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.82);
+  color: rgba(255, 255, 255, 0.85);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6);
 }
 
 .wall-clock {
@@ -1653,16 +1702,17 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 56px;
-  padding: 12px 24px;
+  gap: 6px;
+  min-width: 200px;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 8px 22px;
   border-radius: var(--radius-pill);
   border: 2px solid var(--amber);
   background: var(--amber);
   color: #201400;
   font-family: inherit;
-  font-size: 17px;
+  font-size: 14px;
   font-weight: 700;
   cursor: pointer;
   transition:
@@ -1681,8 +1731,8 @@ onBeforeUnmount(() => {
 
 .wall-spinner {
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   border: 2px solid rgba(32, 20, 0, 0.3);
   border-top-color: #201400;
@@ -1693,14 +1743,52 @@ onBeforeUnmount(() => {
   margin: 0;
   color: var(--danger);
   font-weight: 600;
-  font-size: 15px;
+  font-size: 12px;
 }
 
 .wall-balance {
   margin: 0;
-  font-size: 15px;
+  font-size: 12px;
   font-weight: 600;
-  color: var(--text);
+  color: rgba(255, 255, 255, 0.8);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6);
+}
+
+.wall-dismiss {
+  min-height: 36px;
+  padding: 0 12px;
+  border: none;
+  background: none;
+  color: rgba(255, 255, 255, 0.85);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* Short (inline 16:9) stage: keep only the essentials. */
+.wall-tight .wall-col {
+  gap: 5px;
+}
+.wall-tight .wall-avatar {
+  width: 44px;
+  height: 44px;
+}
+.wall-tight .wall-avatar-letter {
+  font-size: 20px;
+}
+.wall-tight .wall-card {
+  padding: 14px 12px 8px;
+}
+.wall-tight .wall-get-btn {
+  min-height: 38px;
+}
+.wall-tight .wall-balance,
+.wall-tight .wall-dismiss,
+.wall-tight .wall-icon {
+  display: none;
 }
 
 .wall-enter-active,
