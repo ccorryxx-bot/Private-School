@@ -96,7 +96,20 @@ jobs:
           SRC: ${{ inputs.src }}
           DST: ${{ inputs.dst }}
         run: |
-          echo "source:";      rclone size "cf:${SRC}" --s3-no-check-bucket
-          echo "destination:"; rclone size "cf:${DST}" --s3-no-check-bucket
+          # Results are also emitted as annotations so they can be read through the API.
+          S=$(rclone size "cf:${SRC}" --s3-no-check-bucket 2>&1 | tr '\n' ' ')
+          D=$(rclone size "cf:${DST}" --s3-no-check-bucket 2>&1 | tr '\n' ' ')
+          echo "::notice title=src::${S}"
+          echo "::notice title=dst::${D}"
+          set +e
           # every src object must exist in dst with the same size
-          rclone check "cf:${SRC}" "cf:${DST}" --one-way --size-only --s3-no-check-bucket
+          rclone check "cf:${SRC}" "cf:${DST}" --one-way --size-only --s3-no-check-bucket \
+            --combined "$RUNNER_TEMP/check.txt" > "$RUNNER_TEMP/check.log" 2>&1
+          rc=$?
+          grep -v '^= ' "$RUNNER_TEMP/check.txt" | head -n 20 | while IFS= read -r l; do
+            echo "::warning title=diff::${l}"
+          done
+          tail -n 5 "$RUNNER_TEMP/check.log" | while IFS= read -r l; do
+            echo "::notice title=check-log::${l}"
+          done
+          exit $rc
