@@ -51,6 +51,9 @@ const emit = defineEmits<{
   /** Gold ticket button: App runs the existing buy-or-top-up flow. */
   buy: [];
   "check-status": [];
+  /** Wall `later` button: leave the video. The wall is never merely hidden. */
+  later: [];
+  /** Tester seek back inside the preview: the wall steps aside. */
   dismiss: [];
 }>();
 
@@ -236,6 +239,25 @@ function perfLog(event: string, extra: Record<string, unknown> = {}): void {
   }
 }
 
+/** The free preview plays ONCE (owner decision, 2026-12-15). The server progress
+ * row is the source of truth; this device flag is the backup for a gate-time save
+ * that never reached the server (slow or dropped network). */
+const previewUsedKey = (videoId: string): string => `ps:previewUsed:${videoId}`;
+function markPreviewUsed(videoId: string): void {
+  try {
+    localStorage.setItem(previewUsedKey(videoId), "1");
+  } catch {
+    // storage unavailable: the server progress save still records it
+  }
+}
+function wasPreviewUsed(videoId: string): boolean {
+  try {
+    return localStorage.getItem(previewUsedKey(videoId)) === "1";
+  } catch {
+    return false;
+  }
+}
+
 function bufferedAheadSec(el: HTMLVideoElement | null): number | null {
   if (!el) return null;
   try {
@@ -290,6 +312,7 @@ function activeEl(): HTMLVideoElement | null {
 }
 
 function visibleTime(): number {
+  if (holding.value) return previewSec.value;
   const el = activeEl();
   return el && Number.isFinite(el.currentTime) ? el.currentTime : currentTime.value;
 }
@@ -616,6 +639,11 @@ function endPreview(): void {
   f?.pause();
   resetStall();
   currentTime.value = gate;
+  // The free preview is spent: persist it now, not on the 10s tick, so leaving
+  // right after the gate can never re-open the free seconds.
+  lastSaved = gate;
+  saveProgress(props.video.id, gate);
+  markPreviewUsed(props.video.id);
   emit("need-payment");
   if (!b) {
     commitBlur();
@@ -692,11 +720,18 @@ async function loadInitial(): Promise<void> {
     const b = blurEl.value;
     if (!f || !b) throw new Error("player elements missing");
     applyFullSource(info);
-    const resume = info.resumePositionSec;
+    const previewUsed =
+      !entitled.value &&
+      info.previewSec > 0 &&
+      (info.resumePositionSec >= info.previewSec - GATE_NEAR_SEC || wasPreviewUsed(props.video.id));
+    // A used preview never replays: re-entry lands on the blur at or after the gate.
+    const resume = previewUsed
+      ? Math.max(info.resumePositionSec, info.previewSec)
+      : info.resumePositionSec;
     currentTime.value = resume;
     lastSaved = resume;
-    if (!entitled.value && info.previewSec > 0 && resume >= info.previewSec) {
-      // Locked viewer resuming past the preview: start on the blurred layer.
+    if (previewUsed) {
+      // Locked viewer with a used preview: start on the blurred layer.
       ensureBlurLoaded(info);
       await seekWhenReady(b, resume);
       void seekWhenReady(f, resume);
@@ -1316,7 +1351,7 @@ onBeforeUnmount(() => {
       <!-- Paid-show wall: compact, centred on the video stage (inside it), over the blurred layer;
            buy state and handlers stay in App.vue (props/emits only here). -->
       <Transition name="wall">
-      <div v-if="showWall" class="wall-backdrop" @click.self="emit('dismiss')">
+      <div v-if="showWall" class="wall-backdrop">
         <div class="wall-col">
           <template v-if="isPending">
             <div class="state-icon-pill wall-icon"><Icon name="lock" :size="36" /></div>
@@ -1324,7 +1359,7 @@ onBeforeUnmount(() => {
             <p class="state-text">admin အတည်ပြုပြီးရင် အလိုအလျောက် ဆက်ကြည့်နိုင်မည်</p>
             <div class="stack">
               <AppButton variant="primary" block @click="emit('check-status')">အခြေအနေ ကြည့်ရန်</AppButton>
-              <button type="button" class="wall-dismiss" @click="emit('dismiss')">နောက်မှ ကြည့်မည်</button>
+              <button type="button" class="wall-dismiss" @click="emit('later')">နောက်မှ ကြည့်မည်</button>
             </div>
           </template>
           <template v-else>
@@ -1364,7 +1399,7 @@ onBeforeUnmount(() => {
             <p class="wall-balance">
               လက်ကျန် · {{ balanceMmk.toLocaleString("en-US") }} MMK
             </p>
-            <button type="button" class="wall-dismiss" @click="emit('dismiss')">နောက်မှ ကြည့်မည်</button>
+            <button type="button" class="wall-dismiss" @click="emit('later')">နောက်မှ ကြည့်မည်</button>
           </template>
         </div>
       </div>

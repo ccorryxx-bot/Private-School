@@ -675,6 +675,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       @unlocked="onPlayerUnlocked"
       @buy="onWallBuy"
       @check-status="goWaiting"
+      @later="onPlayerBack"
       @dismiss="sheetOpen = false"
     />
 
