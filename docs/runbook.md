@@ -496,3 +496,22 @@ Android တစ်လုံး + iPhone တစ်လုံး + Desktop တစ်
 ⑥ `<video controls>` fullscreen ခလုတ်
 ⑦ ①② အတွင်း `visibilitychange`/`blur`/Telegram `activated` events များ
 log နှင့် တိုက်စစ်ခြင်း
+
+## Custom domain (မြန်မာ network) နှင့် auto deploy
+
+`*.workers.dev` သည် မြန်မာ network အချို့တွင် မဖွင့်ပါ။ Mini app နှင့် API နှစ်ခုလုံးကို custom domain ပေါ်တင်ပါ။
+
+1. Cloudflare → Workers & Pages → `private-school-app` → Settings → Domains & Routes → Custom domain
+   (ဥပမာ `app.<domain>`)။ `private-school-api` ကိုလည်း `api.<domain>` ထည့်ပါ။
+2. GitHub repo → Settings → Secrets and variables → Actions → **Variables** တွင် `API_BASE = https://api.<domain>`
+   (Deploy mini app workflow က ဒီ value ဖြင့် build လုပ်သည်; မရှိလျှင် workers.dev URL ကို သုံးသည်)။
+3. `apps/worker/wrangler.toml` တွင် `MINI_APP_URL = "https://app.<domain>"`။ Worker သည် ဒီ URL ၏ origin ကို
+   CORS တွင် အလိုအလျောက် ခွင့်ပြုသည် (`ALLOWED_ORIGIN` ထပ်ပြင်စရာမလို)။ Inline Open button နှင့်
+   `/add_bots` ပြန်ပေးသော link များလည်း ဒီ domain ကို သုံးမည်။
+4. BotFather → main bot Menu Button URL = `https://app.<domain>` (`?b=` မပါ); extra bot များ = `https://app.<domain>/?b=<bot_id>`။
+
+Auto deploy: `main` သို့ push လုပ်လျှင် `apps/miniapp/**` ပြောင်းလျှင် *Deploy mini app*၊ `apps/worker/**` သို့မဟုတ်
+`db/migrations/**` ပြောင်းလျှင် *Deploy worker* (typecheck + test → D1 migrations → deploy) အလိုအလျောက် run သည်။
+`CLOUDFLARE_API_TOKEN` တွင် Workers Scripts Edit နှင့် **D1 Edit** permission ပါရမည်။ Secrets (`BOT_TOKEN` စသည်) ကို
+deploy မထိပါ။ Admin dashboard ၏ `VITE_API_BASE` ကိုလည်း custom domain သို့ ပြောင်းလိုပါက သီးခြား build လုပ်ပါ။
+

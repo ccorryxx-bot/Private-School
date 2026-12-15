@@ -41,7 +41,9 @@ jobs:
       - name: Build mini app
         working-directory: apps/miniapp
         env:
-          VITE_API_BASE: https://private-school-api.ccorryxx.workers.dev
+          # Set repo variable API_BASE (Settings > Secrets and variables > Actions > Variables)
+          # to the API custom domain; workers.dev does not load on Myanmar networks.
+          VITE_API_BASE: ${{ vars.API_BASE || 'https://private-school-api.ccorryxx.workers.dev' }}
         run: |
           npm ci
           npm run build

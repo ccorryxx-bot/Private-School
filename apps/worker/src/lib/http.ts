@@ -22,12 +22,27 @@ export function json(data: unknown, status = 200, extra: Record<string, string> 
   });
 }
 
+/**
+ * Origins allowed to call the API: ALLOWED_ORIGIN (comma-separated exact origins)
+ * plus the origin of MINI_APP_URL. A Worker cannot list the zone's custom domains
+ * at runtime (that needs a Cloudflare API token), but it does know MINI_APP_URL, so
+ * pointing MINI_APP_URL at the custom domain opens CORS for it with no second setting.
+ */
+function allowedOrigins(env: Env): string[] {
+  const list = (env.ALLOWED_ORIGIN ?? "").split(",").map((o) => o.trim()).filter(Boolean);
+  if (env.MINI_APP_URL) {
+    try {
+      list.push(new URL(env.MINI_APP_URL).origin);
+    } catch {
+      // malformed MINI_APP_URL: ignore, ALLOWED_ORIGIN still applies
+    }
+  }
+  return list;
+}
+
 export function corsHeaders(req: Request, env: Env): Record<string, string> {
-  const allowed = env.ALLOWED_ORIGIN;
   const origin = req.headers.get("Origin");
-  if (!allowed || !origin) return {};
-  const origins = allowed.split(",").map((o) => o.trim()).filter(Boolean);
-  if (!origins.includes(origin)) return {};
+  if (!origin || !allowedOrigins(env).includes(origin)) return {};
   return {
     "Access-Control-Allow-Origin": origin,
     "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",

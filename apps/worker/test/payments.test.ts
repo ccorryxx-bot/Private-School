@@ -513,4 +513,23 @@ describe("CORS allowlist", () => {
       expect(res.headers.get("Access-Control-Allow-Origin"), origin).toBe(expected);
     }
   });
+
+  it("also allows the origin of MINI_APP_URL (custom domain) without touching ALLOWED_ORIGIN", async () => {
+    env.ALLOWED_ORIGIN = "https://admin.example.test";
+    env.MINI_APP_URL = "https://app.custom.test/";
+    const cases: Array<[string, string | null]> = [
+      ["https://app.custom.test", "https://app.custom.test"],
+      ["https://admin.example.test", "https://admin.example.test"],
+      ["https://other.custom.test", null],
+    ];
+    for (const [origin, expected] of cases) {
+      const res = await handle(
+        new Request("https://api.test/api/videos", { method: "OPTIONS", headers: { Origin: origin } }),
+        env,
+        NOW,
+        makeDeps(api),
+      );
+      expect(res.headers.get("Access-Control-Allow-Origin"), origin).toBe(expected);
+    }
+  });
 });
