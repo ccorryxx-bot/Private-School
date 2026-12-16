@@ -46,6 +46,7 @@ export async function handleCreateTopup(
   deps: Deps,
 ): Promise<Response> {
   const { user } = await requireUser(req, env, now);
+  if (env.MANUAL_PAY_ENABLED === "false") throw new HttpError(403, "manual_pay_off");
   const body = await readJson(req);
 
   if (!isTopupProvider(body.provider)) throw new HttpError(400, "bad_provider");
@@ -171,6 +172,7 @@ export async function handleWallet(req: Request, env: Env, now: number): Promise
   return json({
     balanceMmk: user.balance_mmk,
     paymentInfo,
+    manualPay: env.MANUAL_PAY_ENABLED !== "false",
     latestTopup: latest
       ? { id: latest.id, status: latest.status, amountMmk: latest.amountMmk, createdAt: latest.createdAt }
       : null,

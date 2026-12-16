@@ -252,8 +252,8 @@ describe("/sync_menu", () => {
     expect(main.commandCalls.find((c) => c.chatId === undefined)?.commands.map((c) => c.command)).toEqual(["start", "whoami"]);
 
     await adminSays(ADMIN_A, "/sync_menu");
-    expect(lastText()).toContain("Webhook: ok");
-    expect(main.webhookCalls).toHaveLength(1);
+    expect(lastText()).toContain("Webhook: set");
+    expect(main.webhookCalls).toHaveLength(2);
   });
 
   it("reports failures per part and is admin only", async () => {

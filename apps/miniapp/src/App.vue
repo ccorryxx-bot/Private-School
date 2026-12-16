@@ -25,6 +25,7 @@ import {
   type PaymentInfo,
   type PublicUser,
   type TopupProvider,
+  type PaidState,
 } from "./api";
 import {
   botIdFromUrl,
@@ -92,6 +93,7 @@ const payError = ref<string | null>(null);
 
 const TOPUP_MIN_MMK = 1000;
 const TOPUP_MAX_MMK = 1_000_000;
+const manualPay = ref(true);
 const topupAmount = ref("");
 const topupTxn = ref("");
 const topupLoading = ref(false);
@@ -506,6 +508,7 @@ async function refreshWalletQuiet(): Promise<void> {
     const wallet = await fetchWallet();
     balanceMmk.value = wallet.balanceMmk;
     paymentInfo.value = wallet.paymentInfo;
+    manualPay.value = wallet.manualPay !== false;
   } catch {
     // catalog already gave payment info + balance; keep last good values
   }
@@ -587,6 +590,25 @@ async function onSubmitTopup(provider: TopupProvider): Promise<void> {
   }
 }
 
+/** Shared by admin-confirmed payments and Telegram Stars. */
+async function onPaid(st: PaidState): Promise<void> {
+  topupTxn.value = "";
+  balanceMmk.value = st.balanceMmk;
+  await refreshCatalogQuiet();
+  const video = selected.value;
+  if (topupMode.value === "video" && video && st.videoId === video.id) {
+    screen.value = "player";
+    sheetOpen.value = false;
+    if (st.videoState === "active") {
+      selected.value = { ...video, state: "active" };
+      await nextTick();
+      await playerRef.value?.unlock();
+    }
+  } else {
+    screen.value = videosScreen();
+  }
+}
+
 async function pollTopupOnce(): Promise<void> {
   const id = pendingTopupId.value;
   if (id === null) return;
@@ -594,22 +616,7 @@ async function pollTopupOnce(): Promise<void> {
     const st = await fetchTopupState(id);
     if (st.status === "confirmed") {
       stopTopupPolling();
-      topupTxn.value = "";
-      balanceMmk.value = st.balanceMmk;
-      await refreshCatalogQuiet();
-      const video = selected.value;
-      if (topupMode.value === "video" && video && st.videoId === video.id) {
-        // Direct pay: straight back to the video, blur gone, playback continues.
-        screen.value = "player";
-        sheetOpen.value = false;
-        if (st.videoState === "active") {
-          selected.value = { ...video, state: "active" };
-          await nextTick();
-          await playerRef.value?.unlock();
-        }
-      } else {
-        screen.value = videosScreen();
-      }
+      await onPaid(st);
     } else if (st.status === "rejected" || st.status === "cancelled") {
       // Admin declined OR 10 minutes passed with no decision: same alert, back to the form.
       stopTopupPolling();
@@ -791,6 +798,9 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     :video-title="selected?.title ?? null"
     @back="exitTopup"
     @submit="onSubmitTopup"
+    :video-id="selected?.id ?? null"
+    :manual-pay="manualPay"
+    @paid="onPaid"
   />
 
   <!-- top-up waiting for admin -->

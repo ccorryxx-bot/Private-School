@@ -10,6 +10,7 @@ export interface Env {
   TG_PUBKEY?: string;
   ALLOWED_ORIGIN?: string;
   /** "true" enables GET /tg/setup (webhook + command registration). Switch off after setup. */
+  MANUAL_PAY_ENABLED?: string;
   SETUP_ENABLED?: string;
   /** HTTPS url of the mini app. Adds an Open button to /start when set. */
   MINI_APP_URL?: string;

@@ -36,6 +36,7 @@ SEEK_TESTER_USER_IDS = "7699538187,5887478855"
 # is the gate at /api/auth. Do not re-add an age var — see roadmap D14.
 # "true" enables GET /tg/setup (webhook + command menus). Set to "false" after setup.
 SETUP_ENABLED = "false"
+MANUAL_PAY_ENABLED = "true"
 # HTTPS url of the mini app (adds the Open button to /start).
 # Primary custom domain (workers.dev does not load on Myanmar networks). Its origin is
 # allowed by CORS automatically; the backup app domains are listed in ALLOWED_ORIGIN.

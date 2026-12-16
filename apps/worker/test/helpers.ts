@@ -161,6 +161,11 @@ export function makeEnv(db: SqliteD1, overrides: Partial<Env> = {}): Env {
 
 /** Records every Telegram call instead of hitting the network. */
 export class FakeTgApi implements TgApi {
+  checkouts: boolean[] = [];
+  refunds: string[] = [];
+  async createStarsInvoice(_t: string, _d: string, payload: string) { return `https://t.me/$${payload}`; }
+  async answerPreCheckoutQuery(_id: string, ok: boolean) { this.checkouts.push(ok); }
+  async refundStarPayment(_u: number, chargeId: string) { this.refunds.push(chargeId); }
   sent: { chatId: number; text: string; opts?: SendOptions }[] = [];
   edits: { chatId: number; messageId: number; text: string }[] = [];
   answers: { id: string; text?: string }[] = [];

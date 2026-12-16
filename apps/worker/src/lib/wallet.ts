@@ -441,3 +441,41 @@ function isUniqueViolation(err: unknown): boolean {
   const message = err instanceof Error ? err.message : String(err ?? "");
   return /unique|constraint/i.test(message);
 }
+
+export const STAR_RATE_MMK = 80; // owner rate: 50 stars = 4000 MMK
+export const STARS_MIN = Math.ceil(TOPUP_MIN_MMK / STAR_RATE_MMK);
+export const STARS_MAX = 10_000;
+export const starsFor = (mmk: number) => Math.ceil(mmk / STAR_RATE_MMK);
+
+export interface StarOrder {
+  id: number; tg_id: number; bot_id: number | null; stars: number; amount_mmk: number;
+  video_id: string | null; video_price: number | null; status: "created" | "paid";
+  charge_id: string | null; created_at: number;
+}
+
+export const findStarOrder = (db: D1Database, id: number) =>
+  db.prepare("SELECT * FROM star_orders WHERE id = ?1").bind(id).first<StarOrder>();
+
+/** Ledger, balance and status flip in one transaction; a redelivered update is a no-op. */
+export async function settleStarOrder(db: D1Database, order: StarOrder, chargeId: string, now: number): Promise<void> {
+  await db.batch([
+    db.prepare(
+      `INSERT INTO wallet_entries (tg_id, kind, amount_mmk, balance_after_mmk, ref_type, ref_id, created_at)
+       SELECT o.tg_id, 'topup', o.amount_mmk, u.balance_mmk + o.amount_mmk, 'star_order', o.id, ?2
+       FROM star_orders o JOIN users u ON u.tg_id = o.tg_id WHERE o.id = ?1 AND o.status = 'created'`,
+    ).bind(order.id, now),
+    db.prepare(
+      `UPDATE users SET balance_mmk = balance_mmk + ?2 WHERE tg_id = ?3
+       AND EXISTS (SELECT 1 FROM star_orders WHERE id = ?1 AND status = 'created')`,
+    ).bind(order.id, order.amount_mmk, order.tg_id),
+    db.prepare(
+      `UPDATE star_orders SET status = 'paid', charge_id = ?2, paid_at = ?3 WHERE id = ?1 AND status = 'created'`,
+    ).bind(order.id, chargeId, now),
+  ]);
+  // Direct video pay: if this cannot complete, the money stays as balance.
+  if (order.video_id && order.video_price) {
+    await debitForPurchase(db, {
+      tgId: order.tg_id, videoId: order.video_id, price: order.video_price, botId: order.bot_id, now,
+    });
+  }
+}

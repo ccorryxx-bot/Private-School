@@ -24,6 +24,9 @@ export interface TgApi {
   deleteMessage(chatId: number, messageId: number): Promise<void>;
   deleteWebhook(): Promise<void>;
   setChatMenuButton(url: string, text: string): Promise<void>;
+  createStarsInvoice(title: string, description: string, payload: string, stars: number): Promise<string>;
+  answerPreCheckoutQuery(id: string, ok: boolean, error?: string): Promise<void>;
+  refundStarPayment(userId: number, chargeId: string): Promise<void>;
 }
 
 export class TgApiError extends Error {
@@ -77,7 +80,7 @@ export function createTgApi(token: string, doFetch: typeof fetch = fetch): TgApi
       await call("setWebhook", {
         url,
         secret_token: secretToken,
-        allowed_updates: ["message", "callback_query"],
+        allowed_updates: ["message", "callback_query", "pre_checkout_query"],
         max_connections: 40,
       });
     },
@@ -97,6 +100,16 @@ export function createTgApi(token: string, doFetch: typeof fetch = fetch): TgApi
     },
     async deleteMessage(chatId, messageId) {
       await call("deleteMessage", { chat_id: chatId, message_id: messageId });
+    },
+    createStarsInvoice: (title, description, payload, stars) =>
+      call<string>("createInvoiceLink", {
+        title, description, payload, currency: "XTR", prices: [{ label: title, amount: stars }],
+      }),
+    async answerPreCheckoutQuery(id, ok, error) {
+      await call("answerPreCheckoutQuery", { pre_checkout_query_id: id, ok, ...(error ? { error_message: error } : {}) });
+    },
+    async refundStarPayment(userId, chargeId) {
+      await call("refundStarPayment", { user_id: userId, telegram_payment_charge_id: chargeId });
     },
     async deleteWebhook() {
       await call("deleteWebhook", { drop_pending_updates: false });

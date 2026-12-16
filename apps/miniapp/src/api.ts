@@ -404,7 +404,15 @@ export interface TopupStateInfo {
   expiresAt: number;
 }
 
+export const createStarOrder = (input: { stars: number } | { videoId: string }) =>
+  apiJson<{ orderId: number; stars: number; invoiceUrl: string }>("/api/stars/orders", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+  });
+export const fetchStarOrder = (id: number) => apiJson<PaidState & { status: string }>(`/api/stars/orders/${id}`);
+export interface PaidState { balanceMmk: number; videoId: string | null; videoState: string | null }
+
 export interface WalletInfo {
+  manualPay?: boolean;
   balanceMmk: number;
   paymentInfo: PaymentInfo;
   latestTopup: { id: number; status: string; amountMmk: number; createdAt: number } | null;

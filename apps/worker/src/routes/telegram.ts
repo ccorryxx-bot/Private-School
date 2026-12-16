@@ -37,6 +37,8 @@ export async function handleWebhook(
   } catch (err) {
     // Always answer 200 so Telegram does not retry in a loop. Log only safe fields.
     console.error("bot_error", err instanceof TgApiError ? err.message : err instanceof Error ? err.name : "unknown");
+    // A paid update must never be lost: non-200 makes Telegram redeliver it.
+    if (update.message?.successful_payment) return json({ error: "retry" }, 500);
   }
   return json({ ok: true });
 }

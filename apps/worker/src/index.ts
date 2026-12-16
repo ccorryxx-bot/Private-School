@@ -3,6 +3,7 @@ import { redispatchStalledQueue } from "./lib/queue-retry";
 import { corsHeaders, HttpError, json } from "./lib/http";
 import { handleAgeConfirm, handleAuth, handleMe, handleRefresh } from "./routes/auth";
 import { handleAdmin } from "./routes/admin";
+import { handleCreateStarOrder, handleStarOrderState, STAR_ORDER_ROUTE_RE } from "./routes/stars";
 import { handlePay, handleState, STATE_ROUTE_RE } from "./routes/payments";
 import { handleCreateTopup, handleTopupState, handleWallet, TOPUP_STATE_ROUTE_RE } from "./routes/wallet";
 import { handleCatalog, handlePoster, handleProfilePic, handleProgress, POSTER_ROUTE_RE, PROFILE_PIC_ROUTE_RE } from "./routes/videos";
@@ -33,6 +34,7 @@ const routes: Record<string, Handler> = {
   "POST /api/pay": handlePay,
   "POST /api/topups": handleCreateTopup,
   "GET /api/wallet": handleWallet,
+  "POST /api/stars/orders": handleCreateStarOrder,
   "POST /api/progress": handleProgress,
   "GET /api/videos": handleCatalog,
   "GET /tg/setup": handleSetup,
@@ -94,6 +96,8 @@ export async function handle(
       res = await handleState(req, env, now);
     } else if (req.method === "GET" && TOPUP_STATE_ROUTE_RE.test(pathname)) {
       res = await handleTopupState(req, env, now);
+    } else if (req.method === "GET" && STAR_ORDER_ROUTE_RE.test(pathname)) {
+      res = await handleStarOrderState(req, env, now);
     } else if (req.method === "GET" && POSTER_ROUTE_RE.test(pathname)) {
       res = await handlePoster(req, env, POSTER_ROUTE_RE.exec(pathname)?.[1] ?? "");
     } else if (req.method === "GET" && PROFILE_PIC_ROUTE_RE.test(pathname)) {

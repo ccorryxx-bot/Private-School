@@ -11,6 +11,7 @@ interface TelegramWebAppLike {
   setHeaderColor?: (color: string) => void;
   setBackgroundColor?: (color: string) => void;
   close?: () => void;
+  openInvoice?: (url: string, callback: (status: string) => void) => void;
   showAlert?: (message: string, callback?: () => void) => void;
   HapticFeedback?: {
     impactOccurred?: (style: string) => void;
@@ -159,4 +160,13 @@ export async function copyText(text: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** Resolves with Telegram's invoice status. It is a UI hint only: the Worker is the authority. */
+export function openInvoice(url: string): Promise<string> {
+  return new Promise((resolve) => {
+    const wa = webApp();
+    if (!wa?.openInvoice) return resolve("unsupported");
+    wa.openInvoice(url, resolve);
+  });
 }

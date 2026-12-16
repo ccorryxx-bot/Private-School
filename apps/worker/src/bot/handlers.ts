@@ -1,3 +1,4 @@
+import { handlePreCheckout, handleStarPaid, type PreCheckoutQuery, type SuccessfulPayment } from "./stars";
 import { ADMIN_IDS, isAdmin } from "../config";
 import type { Env } from "../env";
 import {
@@ -25,7 +26,9 @@ export interface TgUpdate {
     from?: { id: number; username?: string };
     chat: { id: number; type: string };
     text?: string;
+    successful_payment?: SuccessfulPayment;
   };
+  pre_checkout_query?: PreCheckoutQuery;
   callback_query?: {
     id: string;
     from: { id: number };
@@ -230,7 +233,12 @@ export async function handleUpdate(
   const api = deps.api;
   if (update.callback_query) return handleCallback(update.callback_query, env, deps, now);
 
+  if (update.pre_checkout_query) return handlePreCheckout(update.pre_checkout_query, env, deps, now);
+
   const msg = update.message;
+  if (msg?.successful_payment && msg.from) {
+    return handleStarPaid(msg.successful_payment, msg.from.id, env, deps, now);
+  }
   if (!msg?.text || !msg.from || msg.chat.type !== "private") return;
 
   const [rawCmd, ...args] = msg.text.trim().split(/\s+/);
@@ -251,6 +259,7 @@ export async function handleUpdate(
     }
     return;
   }
+  if (cmd === "/paysupport") return reply("Payment ပြဿနာရှိရင် Admin ကို ဆက်သွယ်ပါ။ ID: " + fromId);
   if (cmd === "/whoami") return reply(`ID: ${fromId}`);
 
   // Everything below is admin only. Non-admins get no reply, so the commands stay hidden.

@@ -463,3 +463,5 @@ Motion must stay readable while detail must not.
 - Manual payment confirmation is the throughput bottleneck.
 - Provider policy: Cloudflare may restrict adult content. Account action would take the whole service down. Keep an exportable copy of all assets and the database.
 - Legal and payment-channel risk in the operating region is the owner's decision. Keep records proving every performer is an adult and consenting.
+
+**D37 (2026-12-16): Telegram Stars.** 1 star = 80 MMK, prices round up and the remainder stays as balance. Orders live in `star_orders`; only `successful_payment` credits. `MANUAL_PAY_ENABLED="false"` hides KBZ/Wave. After deploy send `/sync_menu` once so the webhook receives `pre_checkout_query`. Open: admin refund command, `/terms`, device test (main and extra bots).

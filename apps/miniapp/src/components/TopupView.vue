@@ -3,7 +3,9 @@ import { computed, onBeforeUnmount, ref } from "vue";
 import AppButton from "./AppButton.vue";
 import Icon from "./Icon.vue";
 import { copyText, hapticError, hapticSelection, hapticSuccess } from "../telegram";
-import type { PaymentInfo, TopupProvider } from "../api";
+import type { PaidState, PaymentInfo, TopupProvider } from "../api";
+import StarsPay from "./StarsPay.vue";
+import starsLogo from "../assets/pay/stars.webp";
 import kbzLogo from "../assets/pay/kbz.webp";
 import waveLogo from "../assets/pay/wave.webp";
 
@@ -13,7 +15,7 @@ import waveLogo from "../assets/pay/wave.webp";
  * Account names are deliberately never shown. Pure presentation: validation
  * and the API call stay in App.vue (the Worker remains the only authority).
  */
-type Method = TopupProvider;
+type Method = TopupProvider | "stars";
 
 const props = defineProps<{
   balanceText: string;
@@ -24,17 +26,21 @@ const props = defineProps<{
   mode: "wallet" | "video";
   fixedAmount: number | null;
   videoTitle: string | null;
+  videoId: string | null;
+  manualPay: boolean;
 }>();
-const emit = defineEmits<{ back: []; submit: [provider: TopupProvider] }>();
+const emit = defineEmits<{ back: []; submit: [provider: TopupProvider]; paid: [state: PaidState] }>();
 const amount = defineModel<string>("amount", { required: true });
 const txn = defineModel<string>("txn", { required: true });
 
 const METHODS = [
   { id: "kbz", name: "KBZ Pay", logo: kbzLogo },
   { id: "wave", name: "Wave Money", logo: waveLogo },
+  { id: "stars", name: "Stars", logo: starsLogo },
 ] as const;
+const methods = computed(() => METHODS.filter((m) => props.manualPay || m.id === "stars"));
 
-const method = ref<Method | null>(null);
+const method = ref<Method | null>(props.manualPay ? null : "stars");
 const copied = ref(false);
 let copiedTimer: number | null = null;
 
@@ -46,7 +52,7 @@ const number = computed(() => {
 });
 
 function onFormSubmit(): void {
-  if (method.value) emit("submit", method.value);
+  if (method.value && method.value !== "stars") emit("submit", method.value);
 }
 
 function pick(id: Method): void {
@@ -91,7 +97,7 @@ onBeforeUnmount(() => {
 
     <div class="method-switch" role="group" aria-label="Payment method">
       <button
-        v-for="m in METHODS"
+        v-for="m in methods"
         :key="m.id"
         type="button"
         class="method-btn"
@@ -105,6 +111,13 @@ onBeforeUnmount(() => {
     </div>
 
     <p v-if="!current" class="topup-hint">Select a payment method to continue</p>
+
+    <StarsPay
+      v-else-if="method === 'stars'"
+      :video-id="mode === 'video' ? videoId : null"
+      :price="fixedAmount"
+      @paid="emit('paid', $event)"
+    />
 
     <form v-else :key="method" class="topup-steps" @submit.prevent="onFormSubmit">
       <div class="step">
