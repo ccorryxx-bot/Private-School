@@ -15,10 +15,10 @@ database_id = "539a2f54-3b04-4af5-8ce6-d430be10b4a2"
 migrations_dir = "../../db/migrations"
 
 # R2 media bucket (Phase 2 admin uploads). Create once, then deploy binds it:
-#   npx wrangler r2 bucket create private-school-media
+#   npx wrangler r2 bucket create private-school-media-apac
 [[r2_buckets]]
 binding = "MEDIA"
-bucket_name = "private-school-media"
+bucket_name = "private-school-media-apac"
 
 [vars]
 # Comma-separated exact origins allowed by CORS: admin dashboard + mini app.
@@ -49,7 +49,7 @@ R2_S3_ENDPOINT = "https://ac7c5ee1bbfb2b5f18d214c4e3834325.r2.cloudflarestorage.
 #   wrangler secret put SESSION_SECRET
 #   wrangler secret put PROCESSOR_TOKEN
 #   wrangler secret put ADMIN_DASHBOARD_PASSWORD
-#   wrangler secret put R2_S3_ACCESS_KEY_ID      # dedicated R2 API token (Object Read & Write, private-school-media)
+#   wrangler secret put R2_S3_ACCESS_KEY_ID      # dedicated R2 API token (Object Read & Write, private-school-media-apac)
 #   wrangler secret put R2_S3_SECRET_ACCESS_KEY  # same token's secret — never commit, never log
 #   wrangler secret put ADMIN_SESSION_SECRET   (optional signing-key override)
 # Local dev: put them in apps/worker/.dev.vars (git-ignored)

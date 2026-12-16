@@ -267,7 +267,7 @@ Env knobs (မထည့်လည်းရ — default ရှိသည်၊ မ�
 **ရှိပြီးသား (fat) video ကို re-process လုပ်ရန်** — dashboard `retry` သည် failed job အတွက်သာ
 ဖြစ်သောကြောင့် ready job ကို D1 မှ re-queue လုပ်ရသည်:
 
-1. Raw ကျန်သေးလား စစ်ပါ: `rclone ls cf:private-school-media/raw/<VIDEO_ID>/`
+1. Raw ကျန်သေးလား စစ်ပါ: `rclone ls cf:private-school-media-apac/raw/<VIDEO_ID>/`
 2. Video တစ်ခုကို အရင် စမ်းပါ (အကုန်မလုပ်ခင်)။ Published ဖြစ်နေလျှင် **unpublish** လုပ်ပါ
    (သို့) viewer မရှိသောအချိန် လုပ်ပါ — full file ကို အစားထိုးပြီး D1 `preview_bytes`
    update မဖြစ်မီ စက္ကန့်အနည်းငယ် offset ကွဲနိုင်သည်။
@@ -294,7 +294,7 @@ git clone https://github.com/ccorryxx-bot/Private-School.git && cd Private-Schoo
 # secrets ကို shell ထဲမှာပဲ ထည့်ပါ (file/git/chat ထဲ မထည့်ပါနှင့်)
 export API_BASE=https://private-school-api.ccorryxx.workers.dev
 export PROCESSOR_TOKEN=...
-export RCLONE_REMOTE=cf:private-school-media
+export RCLONE_REMOTE=cf:private-school-media-apac
 export RCLONE_CONFIG_CF_TYPE=s3 RCLONE_CONFIG_CF_PROVIDER=Cloudflare RCLONE_CONFIG_CF_REGION=auto
 export RCLONE_CONFIG_CF_ENDPOINT=https://ac7c5ee1bbfb2b5f18d214c4e3834325.r2.cloudflarestorage.com
 export RCLONE_CONFIG_CF_ACCESS_KEY_ID=... RCLONE_CONFIG_CF_SECRET_ACCESS_KEY=...
@@ -340,7 +340,7 @@ R2 S3 keys သည် Worker secrets ဖြစ်သည် (`R2_S3_ACCESS_KEY_ID`
 `R2_S3_SECRET_ACCESS_KEY`; endpoint သည် `wrangler.toml` ရှိ `R2_S3_ENDPOINT`)။
 
 1. Cloudflare dashboard → R2 → Manage R2 API Tokens → အသစ် token ဖန်တီး
-   (Object Read & Write, `private-school-media` bucket)။ အဟောင်း token ကို
+   (Object Read & Write, `private-school-media-apac` bucket)။ အဟောင်း token ကို
    အသစ် အလုပ်လုပ်သည်ကို မစမ်းမချင်း မဖျက်ပါနှင့်။
 2. Worker secrets များကို အစားထိုးပါ:
    `npx wrangler secret put R2_S3_ACCESS_KEY_ID` / `..._SECRET_ACCESS_KEY`

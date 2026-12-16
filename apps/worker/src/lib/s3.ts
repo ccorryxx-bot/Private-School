@@ -12,7 +12,7 @@ import type { Env } from "../env";
  * URLs and the real SHA-256 hex for signed requests.
  */
 
-export const R2_BUCKET = "private-school-media";
+export const R2_BUCKET = "private-school-media-apac";
 export const PART_SIZE_BYTES = 10 * 1024 * 1024;
 export const PRESIGN_EXPIRES_SEC = 2 * 60 * 60;
 const REGION = "auto";

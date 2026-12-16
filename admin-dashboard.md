@@ -46,7 +46,7 @@ remote migration are yours to provision.
 
 ```powershell
 cd apps\worker
-npx wrangler r2 bucket create private-school-media
+npx wrangler r2 bucket create private-school-media-apac
 ```
 
 The Worker binding `MEDIA` in `wrangler.toml` already points at this name.
@@ -91,7 +91,7 @@ npx wrangler secret put PROCESSOR_TOKEN        # long random token, shared with 
 npx wrangler secret put ADMIN_DASHBOARD_PASSWORD  # strong dashboard password (only browser credential)
 npx wrangler secret put BOT_TOKEN              # existing Phase 1 secret
 # Presigned multipart upload (browser -> R2 direct). Owner creates a NEW dedicated
-# R2 API token (Object Read & Write, scoped to bucket private-school-media) in
+# R2 API token (Object Read & Write, scoped to bucket private-school-media-apac) in
 # Cloudflare dashboard -> R2 -> Manage API tokens, then:
 npx wrangler secret put R2_S3_ACCESS_KEY_ID     # that token's access key id
 npx wrangler secret put R2_S3_SECRET_ACCESS_KEY # that token's secret (never commit/log)
@@ -167,7 +167,7 @@ rclone config
 # n) New remote -> name it e.g. cf
 # storage: s3 (Amazon S3 compatible), provider: Cloudflare
 # access_key_id / secret_access_key: from R2 -> Manage API tokens
-#   (create a token with Object Read & Write scoped to private-school-media)
+#   (create a token with Object Read & Write scoped to private-school-media-apac)
 # endpoint: https://<ACCOUNT_ID>.r2.cloudflarestorage.com
 # region: auto (or leave default)
 rclone lsd cf:
@@ -178,7 +178,7 @@ rclone lsd cf:
 ```powershell
 $env:API_BASE = "http://localhost:8787"
 $env:PROCESSOR_TOKEN = "<same token as PROCESSOR_TOKEN>"
-$env:RCLONE_REMOTE = "cf:private-school-media"
+$env:RCLONE_REMOTE = "cf:private-school-media-apac"
 
 node scripts\process-pending.mjs --once --keep-outputs
 ```
@@ -208,7 +208,7 @@ Current flow — bytes never pass through the Worker:
 flowchart LR
   D["Dashboard (browser)"] -->|"POST uploads/init {size}"| W["Worker<br/>CreateMultipartUpload (signed)"]
   W -->|"presigned PUT URL per 10 MiB part (2h)"| D
-  D -->|"PUT part bytes + ETag"| R["R2 private-school-media<br/>raw/{id}/source.mp4"]
+  D -->|"PUT part bytes + ETag"| R["R2 private-school-media-apac<br/>raw/{id}/source.mp4"]
   D -->|"POST uploads/complete {uploadId, parts, size}"| W
   W -->|"HEAD object size check"| R
   W -->|"insert queued job (idempotent)"| DB[("D1 upload_jobs")]

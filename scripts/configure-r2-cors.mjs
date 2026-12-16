@@ -15,7 +15,7 @@
  */
 import { createHash, createHmac } from "node:crypto";
 
-const BUCKET = process.env.R2_BUCKET?.trim() || "private-school-media";
+const BUCKET = process.env.R2_BUCKET?.trim() || "private-school-media-apac";
 const ENDPOINT = process.env.R2_S3_ENDPOINT?.trim().replace(/\/+$/, "");
 const ACCESS_KEY_ID = process.env.R2_S3_ACCESS_KEY_ID?.trim();
 const SECRET_ACCESS_KEY = process.env.R2_S3_SECRET_ACCESS_KEY?.trim();

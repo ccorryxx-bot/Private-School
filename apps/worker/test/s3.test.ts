@@ -7,6 +7,7 @@ import {
   listParts,
   normalizeEtag,
   presignUploadPart,
+  R2_BUCKET,
   s3ConfigFromEnv,
   type S3Config,
 } from "../src/lib/s3";
@@ -69,7 +70,7 @@ describe("s3ConfigFromEnv", () => {
       endpoint: "https://acct.r2.cloudflarestorage.com",
       accessKeyId: "ak",
       secretAccessKey: "sk",
-      bucket: "private-school-media",
+      bucket: R2_BUCKET,
     });
   });
 });

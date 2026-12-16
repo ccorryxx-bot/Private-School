@@ -71,7 +71,7 @@ jobs:
         env:
           API_BASE: https://private-school-api.ccorryxx.workers.dev
           PROCESSOR_TOKEN: ${{ secrets.PROCESSOR_TOKEN }}
-          RCLONE_REMOTE: cf:private-school-media
+          RCLONE_REMOTE: cf:private-school-media-apac
           RCLONE_CONFIG: ${{ runner.temp }}/rclone.conf
           # D24 delivery encode. veryfast keeps long videos well inside the job limit.
           ENCODE_PRESET: veryfast

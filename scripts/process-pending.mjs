@@ -12,7 +12,7 @@
  * rclone upload full/blur/poster -> POST complete (or fail with the stderr tail).
  * Raw original stays in R2, so any video can be re-processed with new settings.
  *
- * Env: API_BASE, PROCESSOR_TOKEN, RCLONE_REMOTE (e.g. cf:private-school-media)
+ * Env: API_BASE, PROCESSOR_TOKEN, RCLONE_REMOTE (e.g. cf:private-school-media-apac)
  * Optional: POLL_SEC (default 10).
  * Encode knobs (all optional, invalid values fail fast at startup):
  *   ENCODE_MODE=auto|always|never (default auto), ENCODE_PRESET (default medium),
@@ -617,7 +617,7 @@ export function parseArgs(argv) {
       pollSec = Number(arg.slice("--poll-sec=".length));
     } else if (arg === "--help" || arg === "-h") {
       console.log("Usage: node scripts/process-pending.mjs [--once|--drain] [--keep-outputs] [--poll-sec N]");
-      console.log("Env: API_BASE, PROCESSOR_TOKEN, RCLONE_REMOTE (e.g. cf:private-school-media)");
+      console.log("Env: API_BASE, PROCESSOR_TOKEN, RCLONE_REMOTE (e.g. cf:private-school-media-apac)");
       console.log("Optional: MAX_JOBS (drain cap per run, default 25)");
       console.log("Optional: ENCODE_MODE, ENCODE_PRESET, ENCODE_CRF, ENCODE_MAXRATE_KBPS, ENCODE_MAX_SHORT_SIDE");
       process.exit(0);
@@ -647,7 +647,7 @@ async function main() {
   const missingEnv = [];
   if (!apiBase) missingEnv.push("API_BASE (e.g. https://api.example.com)");
   if (!processorToken) missingEnv.push("PROCESSOR_TOKEN");
-  if (!remote) missingEnv.push("RCLONE_REMOTE (e.g. cf:private-school-media)");
+  if (!remote) missingEnv.push("RCLONE_REMOTE (e.g. cf:private-school-media-apac)");
   if (missingEnv.length > 0) {
     throw new Error(`missing required env vars:\n${missingEnv.map((m) => `  ${m}`).join("\n")}`);
   }
