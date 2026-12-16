@@ -264,6 +264,10 @@ export async function handleUpdate(
 
   // Everything below is admin only. Non-admins get no reply, so the commands stay hidden.
   if (!isAdmin(fromId)) return;
+  if (cmd === "/drm_check" && env.MINI_APP_URL) {
+    const url = new URL("/drm-check.html", env.MINI_APP_URL).toString();
+    return deps.api.sendMessage(fromId, "DRM check", { buttons: [[{ text: "Open", web_app: { url } }]] });
+  }
 
   switch (cmd) {
     case "/admin":

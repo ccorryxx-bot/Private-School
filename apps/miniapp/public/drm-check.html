@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="my">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DRM check</title>
+<style>
+  body { margin: 0; padding: 20px; background: #000; color: #fff; font: 16px/1.6 system-ui, sans-serif; }
+  li { margin-bottom: 8px; }
+  small { word-break: break-all; color: #aaa; }
+</style>
+</head>
+<body>
+<h2>DRM check</h2>
+<ul id="out"></ul>
+<small id="ua"></small>
+<script>
+const tests = [
+  ["Widevine L1 (recording မည်း)", "com.widevine.alpha", "HW_SECURE_ALL"],
+  ["Widevine L3 (software)", "com.widevine.alpha", "SW_SECURE_CRYPTO"],
+  ["FairPlay (iPhone)", "com.apple.fps", ""],
+];
+async function probe(system, robustness) {
+  if (!navigator.requestMediaKeySystemAccess) throw new Error("EME မရှိ");
+  const access = await navigator.requestMediaKeySystemAccess(system, [{
+    initDataTypes: ["cenc", "sinf"],
+    videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"', robustness }],
+  }]);
+  await access.createMediaKeys();
+}
+(async () => {
+  document.getElementById("ua").textContent = navigator.userAgent;
+  for (const [name, system, robustness] of tests) {
+    const li = document.createElement("li");
+    li.textContent = "⏳ " + name;
+    document.getElementById("out").append(li);
+    try {
+      await Promise.race([
+        probe(system, robustness),
+        new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 6000)),
+      ]);
+      li.textContent = "✅ " + name;
+    } catch (e) {
+      li.textContent = "❌ " + name + " — " + (e.name || "") + " " + e.message;
+    }
+  }
+})();
+</script>
+</body>
+</html>
