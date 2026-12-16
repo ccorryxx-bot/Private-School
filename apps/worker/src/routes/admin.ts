@@ -24,6 +24,14 @@ import {
 import { notifyTopupDecided } from "../bot/handlers";
 import { adminSessionSecret } from "../lib/secrets";
 import { getPaymentInfo, parsePaymentInfoInput, updatePaymentInfo } from "../lib/settings";
+import {
+  getWatermarkDefault,
+  parseWatermarkInput,
+  resolveWatermark,
+  watermarkDefaultStatements,
+  watermarkUrlText,
+  type WatermarkConfig,
+} from "../lib/watermark";
 import { decideTopup, listPendingTopups, TOPUP_EXPIRY_SEC, type PendingTopupRow } from "../lib/wallet";
 import type { Deps } from "./telegram";
 import { isContentLabel, PROFILE_ID_RE, type ContentLabel } from "./videos";
@@ -71,6 +79,10 @@ interface VideoRow {
   logo_opacity: number;
   logo_bottom_pct: number;
   logo_right_pct: number;
+  /** Per-video watermark override (0016); NULL = follow the saved default. */
+  wm_opacity: number | null;
+  wm_logo_pct: number | null;
+  wm_url_pct: number | null;
 }
 
 interface ProfileRow {
@@ -96,7 +108,7 @@ interface JobRow {
 }
 
 const VIDEO_COLS =
-  "id, title, price, currency, duration_sec, preview_sec, preview_bytes, full_key, blur_key, poster_key, profile_id, label, is_published, created_at, logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct";
+  "id, title, price, currency, duration_sec, preview_sec, preview_bytes, full_key, blur_key, poster_key, profile_id, label, is_published, created_at, logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct, wm_opacity, wm_logo_pct, wm_url_pct";
 const PROFILE_COLS = "id, name, pic_key, label, sort_order, created_at";
 
 /** Optional `label` body field (0009): absent/empty = NULL, anything else must be a known label. */
@@ -124,7 +136,17 @@ function toJobDto(job: JobRow): Record<string, unknown> {
   };
 }
 
-function toVideoDto(video: VideoRow, job: JobRow | null): Record<string, unknown> {
+/** Default + host needed to resolve each video's effective watermark (D39). */
+interface WmContext {
+  def: WatermarkConfig;
+  url: string;
+}
+
+async function wmContext(env: Env): Promise<WmContext> {
+  return { def: await getWatermarkDefault(env.DB), url: watermarkUrlText(env.MINI_APP_URL) };
+}
+
+function toVideoDto(video: VideoRow, job: JobRow | null, wm: WmContext): Record<string, unknown> {
   const displayStatus = video.is_published ? "published" : job?.status ?? "draft";
   return {
     id: video.id,
@@ -146,6 +168,16 @@ function toVideoDto(video: VideoRow, job: JobRow | null): Record<string, unknown
     logoOpacity: video.logo_opacity ?? 1,
     logoBottomPct: video.logo_bottom_pct ?? 4,
     logoRightPct: video.logo_right_pct ?? 3.5,
+    // D39 side-alternating watermark: effective values (override ?? default) + a custom flag.
+    watermark: resolveWatermark(
+      {
+        wm_opacity: video.wm_opacity ?? null,
+        wm_logo_pct: video.wm_logo_pct ?? null,
+        wm_url_pct: video.wm_url_pct ?? null,
+      },
+      wm.def,
+      wm.url,
+    ),
     createdAt: video.created_at,
     displayStatus,
     job: job ? toJobDto(job) : null,
@@ -277,6 +309,7 @@ async function handleListVideos(req: Request, env: Env, now: number): Promise<Re
     `SELECT v.id, v.title, v.price, v.currency, v.duration_sec, v.preview_sec,
             v.preview_bytes, v.full_key, v.blur_key, v.poster_key, v.profile_id, v.label, v.is_published, v.created_at,
             v.logo_width_pct, v.logo_height_pct, v.logo_opacity, v.logo_bottom_pct, v.logo_right_pct,
+            v.wm_opacity, v.wm_logo_pct, v.wm_url_pct,
             j.id AS job_id, j.video_id AS job_video_id, j.raw_key AS job_raw_key,
             j.status AS job_status, j.error_text AS job_error_text,
             j.created_by AS job_created_by, j.created_at AS job_created_at,
@@ -289,6 +322,7 @@ async function handleListVideos(req: Request, env: Env, now: number): Promise<Re
      ORDER BY v.created_at DESC, v.id DESC`,
   ).all<Joined>();
 
+  const wm = await wmContext(env);
   const videos = results.map((row) => {
     const job: JobRow | null =
       row.job_id === null
@@ -305,7 +339,7 @@ async function handleListVideos(req: Request, env: Env, now: number): Promise<Re
             started_at: row.job_started_at,
             finished_at: row.job_finished_at,
           };
-    return toVideoDto(row, job);
+    return toVideoDto(row, job, wm);
   });
   return json({ videos });
 }
@@ -370,7 +404,7 @@ async function handleCreateVideo(req: Request, env: Env, now: number): Promise<R
   if (!video) throw new HttpError(500, "video_create_failed");
 
   void admin;
-  return json({ video: toVideoDto(video, null) }, 201);
+  return json({ video: toVideoDto(video, null, await wmContext(env)) }, 201);
 }
 
 function maxUploadBytes(env: Env): number {
@@ -695,7 +729,7 @@ async function handleCompleteJob(
   const updatedVideo = await getVideo(env, video.id);
   return json({
     job: toJobDto(done),
-    video: updatedVideo ? toVideoDto(updatedVideo, done) : null,
+    video: updatedVideo ? toVideoDto(updatedVideo, done, await wmContext(env)) : null,
   });
 }
 
@@ -872,7 +906,7 @@ async function handlePublish(
 
   const updated = await getVideo(env, videoId);
   const job = await latestJob(env, videoId);
-  return json({ video: updated ? toVideoDto(updated, job) : null });
+  return json({ video: updated ? toVideoDto(updated, job, await wmContext(env)) : null });
 }
 
 /** Glass logo overlay bounds (0010 size, 0011 vertical offset, 0012
@@ -964,7 +998,52 @@ async function handlePatchLogoOverlay(
 
   const updated = await getVideo(env, videoId);
   const job = await latestJob(env, videoId);
-  return json({ video: updated ? toVideoDto(updated, job) : null });
+  return json({ video: updated ? toVideoDto(updated, job, await wmContext(env)) : null });
+}
+
+/**
+ * PATCH /admin/videos/:id/watermark {opacity, logoPct, urlPct, saveAsDefault?}
+ * Side-alternating brand watermark knobs (D39, migration 0016). All three
+ * numbers are required and in range. Without saveAsDefault the values become
+ * THIS video's override. With saveAsDefault they become the default for every
+ * video that follows it (including all future uploads) and this video's own
+ * override is cleared so it follows the default too. One batch, so the default
+ * and the override clear land atomically; re-saving the same values is a no-op.
+ */
+async function handlePatchWatermark(
+  req: Request,
+  env: Env,
+  now: number,
+  videoIdRaw: string,
+): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const videoId = paramId(videoIdRaw);
+  if (!VIDEO_ID_RE.test(videoId)) throw new HttpError(400, "bad_id");
+
+  const input = parseWatermarkInput(await readJson(req));
+  if (!input) throw new HttpError(400, "bad_watermark");
+
+  const video = await getVideo(env, videoId);
+  if (!video) throw new HttpError(404, "not_found");
+
+  if (input.saveAsDefault) {
+    await env.DB.batch([
+      ...watermarkDefaultStatements(env.DB, input.config, now),
+      env.DB
+        .prepare("UPDATE videos SET wm_opacity = NULL, wm_logo_pct = NULL, wm_url_pct = NULL WHERE id = ?1")
+        .bind(videoId),
+    ]);
+  } else {
+    await env.DB.prepare(
+      "UPDATE videos SET wm_opacity = ?1, wm_logo_pct = ?2, wm_url_pct = ?3 WHERE id = ?4",
+    )
+      .bind(input.config.opacity, input.config.logoPct, input.config.urlPct, videoId)
+      .run();
+  }
+
+  const updated = await getVideo(env, videoId);
+  const job = await latestJob(env, videoId);
+  return json({ video: updated ? toVideoDto(updated, job, await wmContext(env)) : null });
 }
 
 /**
@@ -1243,6 +1322,12 @@ export async function handleAdmin(
     method === "PATCH"
   ) {
     return handlePatchLogoOverlay(req, env, now, seg[2] ?? "");
+  }
+  if (
+    seg[0] === "admin" && seg.length === 4 && seg[1] === "videos" && seg[3] === "watermark" &&
+    method === "PATCH"
+  ) {
+    return handlePatchWatermark(req, env, now, seg[2] ?? "");
   }
   if (
     seg[0] === "admin" && seg.length === 4 && seg[1] === "videos" && seg[3] === "poster" &&

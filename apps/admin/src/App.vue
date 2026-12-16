@@ -12,6 +12,7 @@ import {
   login as apiLogin,
   logout as clearSession,
   patchLogoOverlay,
+  patchWatermark,
   profilePicAbsUrl,
   retryJob,
   setPublished,
@@ -25,6 +26,7 @@ import {
   type PaymentInfo,
 } from "./api";
 import PaymentsQueue from "./components/PaymentsQueue.vue";
+import WatermarkMark from "./components/WatermarkMark.vue";
 
 const PRESETS = [15, 30, 60, 90];
 const CURRENCIES = ["MMK", "USD", "THB", "SGD"];
@@ -132,6 +134,8 @@ function humanError(err: unknown): string {
         return "Currency ကို 3–5 letters ထည့်ပါ";
       case "bad_logo_overlay":
         return "Logo size က ရွေးချယ်နိုင်တဲ့ range ပြင်ပ ရောက်နေတယ် (width 10–50, height 5–25, opacity 0.4–1, vertical 0–45, horizontal 0–45)";
+      case "bad_watermark":
+        return "Watermark တန်ဖိုးက ရွေးချယ်နိုင်တဲ့ range ပြင်ပ ရောက်နေတယ် (opacity 0.06–0.4, logo 12–36, URL 2–6)";
       case "bad_profile_id":
         return "Profile မမှန်ဘူး — profile ပြန်ရွေးပါ";
       case "bad_label":
@@ -251,6 +255,14 @@ async function submitLogin() {
   }
 }
 
+/** Frees one poster blob URL and forgets it (logout must not keep another admin's posters alive). */
+function revokeLogoPoster(id: string) {
+  const url = logoPosterUrls.value[id];
+  if (url) URL.revokeObjectURL(url);
+  delete logoPosterUrls.value[id];
+  delete logoPosterDims.value[id];
+}
+
 function doLogout() {
   clearSession();
   password.value = "";
@@ -258,6 +270,8 @@ function doLogout() {
   me.value = null;
   meState.value = "login";
   expandedLogoId.value = null;
+  expandedWmId.value = null;
+  wmDrafts.value = {};
   for (const id of Object.keys(logoPosterUrls.value)) revokeLogoPoster(id);
 }
 
@@ -555,6 +569,11 @@ async function toggleLogoPanel(video: AdminVideo) {
   if (!logoDrafts.value[video.id]) {
     logoDrafts.value = { ...logoDrafts.value, [video.id]: draftFromVideo(video) };
   }
+  await ensurePoster(video);
+}
+
+/** Fetches the admin poster preview once per video (shared by the logo and watermark panels). */
+async function ensurePoster(video: AdminVideo) {
   if (logoPosterUrls.value[video.id] === undefined && logoPosterBusy.value !== video.id) {
     logoPosterBusy.value = video.id;
     try {
@@ -565,6 +584,91 @@ async function toggleLogoPanel(video: AdminVideo) {
     } finally {
       logoPosterBusy.value = null;
     }
+  }
+}
+
+// ----- side-alternating brand watermark (D39, worker 0016) -----
+interface WmDraft {
+  opacity: number;
+  logoPct: number;
+  urlPct: number;
+  /** Save these values as the default for every video that follows it (all future uploads too). */
+  saveAsDefault: boolean;
+}
+
+/** Video id whose watermark panel is open (one at a time). */
+const expandedWmId = ref<string | null>(null);
+/** Slider drafts keyed by video id — the 10s list poll never touches these. */
+const wmDrafts = ref<Record<string, WmDraft>>({});
+const wmSaving = ref<string | null>(null);
+const wmFeedbacks = ref<Record<string, LogoFeedback>>({});
+
+function wmDraftFromVideo(video: AdminVideo): WmDraft {
+  const w = video.watermark;
+  return {
+    opacity: w?.opacity ?? 0.18,
+    logoPct: w?.logoPct ?? 22,
+    urlPct: w?.urlPct ?? 3,
+    saveAsDefault: false,
+  };
+}
+
+function wmDraftOf(video: AdminVideo): WmDraft {
+  return wmDrafts.value[video.id] ?? wmDraftFromVideo(video);
+}
+
+async function toggleWmPanel(video: AdminVideo) {
+  if (expandedWmId.value === video.id) {
+    expandedWmId.value = null;
+    return;
+  }
+  expandedWmId.value = video.id;
+  if (!wmDrafts.value[video.id]) {
+    wmDrafts.value = { ...wmDrafts.value, [video.id]: wmDraftFromVideo(video) };
+  }
+  await ensurePoster(video);
+}
+
+async function saveWatermark(video: AdminVideo) {
+  const draft = wmDrafts.value[video.id];
+  if (!draft || wmSaving.value === video.id) return;
+  wmSaving.value = video.id;
+  delete wmFeedbacks.value[video.id];
+  const asDefault = draft.saveAsDefault;
+  try {
+    const { video: saved } = await patchWatermark(video.id, { ...draft });
+    const i = videos.value.findIndex((v) => v.id === saved.id);
+    if (i >= 0) videos.value[i] = saved;
+    let drafts = { ...wmDrafts.value, [saved.id]: wmDraftFromVideo(saved) };
+    if (asDefault) {
+      // Every video that follows the default just changed: refresh the list and drop
+      // their stale drafts (custom videos keep theirs, they did not move).
+      await loadVideos(true);
+      drafts = Object.fromEntries(
+        Object.entries(drafts).filter(
+          ([id]) => id === saved.id || videos.value.find((v) => v.id === id)?.watermark?.custom,
+        ),
+      );
+    }
+    wmDrafts.value = drafts;
+    wmFeedbacks.value = {
+      ...wmFeedbacks.value,
+      [saved.id]: {
+        text: asDefault
+          ? "Default အဖြစ် သိမ်းပြီးပြီ — နောက် video တွေ auto သုံးမယ်"
+          : "ဒီ video အတွက်ပဲ သိမ်းပြီးပြီ",
+        ok: true,
+      },
+    };
+  } catch (err) {
+    if (!handle401(err)) {
+      wmFeedbacks.value = {
+        ...wmFeedbacks.value,
+        [video.id]: { text: humanError(err), ok: false },
+      };
+    }
+  } finally {
+    wmSaving.value = null;
   }
 }
 
@@ -1110,6 +1214,13 @@ onUnmounted(() => {
           >
             {{ expandedLogoId === video.id ? "Logo ပိတ်ရန်" : "Logo Size" }}
           </button>
+          <button
+            type="button"
+            class="btn btn-secondary btn-small"
+            @click="toggleWmPanel(video)"
+          >
+            {{ expandedWmId === video.id ? "Watermark ပိတ်ရန်" : "Watermark" }}
+          </button>
         </div>
 
         <div v-if="expandedLogoId === video.id && logoDrafts[video.id]" class="logo-panel">
@@ -1227,6 +1338,109 @@ onUnmounted(() => {
           </div>
           <p class="hint" style="margin-top: 10px">
             Player မှာ အောက်ညာထောင့်မှာ ပြမယ့် AV-LIVE logo size ကို ဒီမှာ ချိန်ညှိပြီး သိမ်းပါ — ပြီးမှ Publish လုပ်ပါ။
+          </p>
+        </div>
+
+        <div v-if="expandedWmId === video.id && wmDrafts[video.id]" class="logo-panel">
+          <div class="wm-state">
+            <span class="wm-badge" :class="{ 'wm-badge-custom': video.watermark?.custom }">
+              {{ video.watermark?.custom ? "ဒီ video ကိုယ်ပိုင် (custom)" : "Default သုံးနေသည်" }}
+            </span>
+          </div>
+          <div class="logo-preview wm-stage" :style="logoPreviewStyle(video)">
+            <img
+              v-if="logoPosterUrls[video.id]"
+              class="logo-preview-img"
+              :src="logoPosterUrls[video.id] as string"
+              alt=""
+              @load="onPosterLoad(video.id, $event)"
+            />
+            <div v-else class="logo-preview-empty">
+              {{
+                logoPosterBusy === video.id
+                  ? "Poster တင်နေသည်…"
+                  : "Poster မရှိသေးဘူး — processing ပြီးမှ poster လာမယ်"
+              }}
+            </div>
+            <WatermarkMark
+              v-for="side in (['left', 'right'] as const)"
+              :key="side"
+              :side="side"
+              :logo-pct="wmDraftOf(video).logoPct"
+              :url-pct="wmDraftOf(video).urlPct"
+              :url="video.watermark?.url ?? ''"
+              :opacity="wmDraftOf(video).opacity"
+            />
+          </div>
+
+          <div class="logo-fields">
+            <div class="logo-field">
+              <label :for="`wm-o-${video.id}`">Opacity</label>
+              <input
+                :id="`wm-o-${video.id}`"
+                v-model.number="wmDrafts[video.id]!.opacity"
+                type="range"
+                min="0.06"
+                max="0.4"
+                step="0.01"
+              />
+              <span class="logo-value">{{ Math.round(wmDraftOf(video).opacity * 100) }}%</span>
+            </div>
+            <div class="logo-field">
+              <label :for="`wm-l-${video.id}`">Logo size</label>
+              <input
+                :id="`wm-l-${video.id}`"
+                v-model.number="wmDrafts[video.id]!.logoPct"
+                type="range"
+                min="12"
+                max="36"
+                step="1"
+              />
+              <span class="logo-value">{{ wmDraftOf(video).logoPct }}%</span>
+            </div>
+            <div class="logo-field">
+              <label :for="`wm-u-${video.id}`">URL size</label>
+              <input
+                :id="`wm-u-${video.id}`"
+                v-model.number="wmDrafts[video.id]!.urlPct"
+                type="range"
+                min="2"
+                max="6"
+                step="0.5"
+              />
+              <span class="logo-value">{{ wmDraftOf(video).urlPct }}%</span>
+            </div>
+          </div>
+
+          <label class="wm-default">
+            <input v-model="wmDrafts[video.id]!.saveAsDefault" type="checkbox" />
+            <span>
+              Default အဖြစ် သတ်မှတ်မည်
+              <small>ဖွင့်ပြီး သိမ်းရင် နောက် video အားလုံး ဒီတန်ဖိုးနဲ့ auto — ထပ်ချိန်စရာ မလို</small>
+            </span>
+          </label>
+
+          <div class="row-actions">
+            <button
+              type="button"
+              class="btn btn-primary btn-small"
+              :disabled="wmSaving === video.id"
+              @click="saveWatermark(video)"
+            >
+              <span v-if="wmSaving === video.id" class="spinner" aria-hidden="true"></span>
+              {{ wmSaving === video.id ? "သိမ်းနေသည်…" : "Watermark သိမ်းမည်" }}
+            </button>
+            <span
+              v-if="wmFeedbacks[video.id]"
+              class="logo-feedback"
+              :class="{ 'logo-feedback-error': !wmFeedbacks[video.id]!.ok }"
+            >
+              {{ wmFeedbacks[video.id]!.text }}
+            </span>
+          </div>
+          <p class="hint" style="margin-top: 10px">
+            Player မှာ ဘယ်ဘက် ၂၀ စက္ကန့်၊ ပြီးရင် ညာဘက် ၂၀ စက္ကန့် ပြောင်းပြီး ပေါ်မယ် (အမြင့်က ကြားထဲမှာ random)။
+            နမူနာမှာ နှစ်ဖက်လုံး တပြိုင်နက် ပြထားတာပါ။ Default မဖွင့်ရင် ဒီ video တစ်ခုအတွက်ပဲ သိမ်းမယ်။
           </p>
         </div>
       </article>

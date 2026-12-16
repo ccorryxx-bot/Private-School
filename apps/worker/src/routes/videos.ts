@@ -3,6 +3,7 @@ import { listUserEntitlementStates, saveProgress } from "../lib/entitlements";
 import { requireUser } from "../lib/guard";
 import { HttpError, json, readJson } from "../lib/http";
 import { getPaymentInfo } from "../lib/settings";
+import { getWatermarkDefault, resolveWatermark, watermarkUrlText } from "../lib/watermark";
 import { VIDEO_ID_RE } from "./stream";
 
 export const POSTER_ROUTE_RE = /^\/poster\/([^/]+)$/;
@@ -38,6 +39,10 @@ interface CatalogRow {
   logo_opacity: number;
   logo_bottom_pct: number;
   logo_right_pct: number;
+  /** Per-video watermark override (0016); NULL = follow the saved default. */
+  wm_opacity: number | null;
+  wm_logo_pct: number | null;
+  wm_url_pct: number | null;
 }
 
 interface CatalogVideo {
@@ -60,6 +65,8 @@ interface CatalogVideo {
   logoOpacity: number;
   logoBottomPct: number;
   logoRightPct: number;
+  /** D39 side-alternating watermark, already resolved (override ?? default). */
+  watermark: { opacity: number; logoPct: number; urlPct: number; url: string };
 }
 
 /**
@@ -76,7 +83,8 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
   const videos = await env.DB.prepare(
     `SELECT v.id, v.title, v.price, v.currency, v.duration_sec, v.preview_sec, v.poster_key,
             v.profile_id, v.label, v.created_at, p.position_sec,
-            v.logo_width_pct, v.logo_height_pct, v.logo_opacity, v.logo_bottom_pct, v.logo_right_pct
+            v.logo_width_pct, v.logo_height_pct, v.logo_opacity, v.logo_bottom_pct, v.logo_right_pct,
+            v.wm_opacity, v.wm_logo_pct, v.wm_url_pct
        FROM videos v
        LEFT JOIN progress p ON p.video_id = v.id AND p.tg_id = ?1
       WHERE v.is_published = 1
@@ -85,13 +93,15 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
     .bind(user.tg_id)
     .all<CatalogRow>();
 
-  const [{ results: profileRows }, states, paymentInfo] = await Promise.all([
+  const [{ results: profileRows }, states, paymentInfo, wmDefault] = await Promise.all([
     env.DB.prepare(
       "SELECT id, name, pic_key, label FROM profiles ORDER BY sort_order ASC, created_at ASC, id ASC",
     ).all<{ id: string; name: string; pic_key: string | null; label: string | null }>(),
     listUserEntitlementStates(env.DB, user.tg_id, now),
     getPaymentInfo(env.DB),
+    getWatermarkDefault(env.DB),
   ]);
+  const wmUrl = watermarkUrlText(env.MINI_APP_URL);
 
   const catalogVideos: CatalogVideo[] = videos.results.map((v) => {
     const st = states.get(v.id);
@@ -115,6 +125,17 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
       logoOpacity: v.logo_opacity ?? 1,
       logoBottomPct: v.logo_bottom_pct ?? 4,
       logoRightPct: v.logo_right_pct ?? 3.5,
+      watermark: (({ opacity, logoPct, urlPct, url }) => ({ opacity, logoPct, urlPct, url }))(
+        resolveWatermark(
+          {
+            wm_opacity: v.wm_opacity ?? null,
+            wm_logo_pct: v.wm_logo_pct ?? null,
+            wm_url_pct: v.wm_url_pct ?? null,
+          },
+          wmDefault,
+          wmUrl,
+        ),
+      ),
     };
   });
 

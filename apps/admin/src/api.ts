@@ -34,9 +34,21 @@ export interface AdminVideo {
   logoOpacity: number;
   logoBottomPct: number;
   logoRightPct: number;
+  /** Side-alternating brand watermark (worker 0016): effective values (video override ?? saved default). */
+  watermark: AdminWatermark;
   createdAt: number;
   displayStatus: string;
   job: AdminJob | null;
+}
+
+/** Watermark knobs; sizes are % of the video frame width. `custom` = this video has its own override. */
+export interface AdminWatermark {
+  opacity: number;
+  logoPct: number;
+  urlPct: number;
+  custom: boolean;
+  /** Host printed under the logo ("" = logo only). */
+  url: string;
 }
 
 export interface AdminProfile {
@@ -544,4 +556,19 @@ export function decidePayment(
 
 export function absUrl(path: string | null): string | null {
   return path ? `${API_BASE}${path}` : null;
+}
+
+/**
+ * Saves the side-alternating watermark (worker bounds: opacity 0.06–0.4, logoPct 12–36, urlPct 2–6).
+ * saveAsDefault=false stores this video's own override; true saves the values as the default for every
+ * video that follows it (all future uploads included) and clears this video's override.
+ */
+export function patchWatermark(
+  videoId: string,
+  input: { opacity: number; logoPct: number; urlPct: number; saveAsDefault: boolean },
+): Promise<{ video: AdminVideo }> {
+  return apiJson<{ video: AdminVideo }>(`/admin/videos/${encodeURIComponent(videoId)}/watermark`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
 }

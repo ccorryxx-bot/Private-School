@@ -48,6 +48,15 @@ export interface VideoReactions {
 /** Content labels (worker 0009): one optional label per profile/video, null = unlabeled. */
 export type ContentLabel = "ai-generation" | "classic" | "honors";
 
+/** Watermark knobs from the admin dashboard (worker 0016); sizes are % of the video frame width. */
+export interface WatermarkSettings {
+  opacity: number;
+  logoPct: number;
+  urlPct: number;
+  /** Host printed under the logo; "" = logo only. */
+  url: string;
+}
+
 export interface CatalogVideo {
   id: string;
   title: string;
@@ -68,6 +77,8 @@ export interface CatalogVideo {
   logoBottomPct?: number;
   /** Horizontal offset from the frame right edge, % of frame width (0012); absent on older workers. */
   logoRightPct?: number;
+  /** D39 side-alternating brand watermark, resolved server-side (override ?? default); absent on older workers. */
+  watermark?: WatermarkSettings;
   /** Owning profile id, or null for unassigned videos (server-side grouping, D15). */
   profileId: string | null;
   /** Content label (0009); absent on older workers. Effective = label ?? profile label. */

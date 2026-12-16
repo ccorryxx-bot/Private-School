@@ -702,3 +702,61 @@ select.input {
   cursor: not-allowed;
   opacity: 0.45;
 }
+
+/* ----- side-alternating brand watermark panel (D39) ----- */
+
+/* Watermark sizes are % of the preview frame width (container-query units). */
+.wm-stage {
+  container-type: inline-size;
+}
+
+.wm-state {
+  margin-bottom: 10px;
+}
+
+.wm-badge {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 2px solid var(--lime);
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.wm-badge-custom {
+  border-color: var(--amber);
+}
+
+.wm-default {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 2px solid var(--amber);
+  border-radius: 14px;
+  cursor: pointer;
+}
+
+.wm-default input[type="checkbox"] {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-top: 2px;
+  accent-color: var(--amber);
+}
+
+.wm-default span {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.wm-default small {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-dim);
+}

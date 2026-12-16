@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "./Icon.vue";
 import AppButton from "./AppButton.vue";
 import GlassLogo from "./GlassLogo.vue";
+import WatermarkOverlay from "./WatermarkOverlay.vue";
 import {
   absUrl,
   fetchPlay,
@@ -152,14 +153,34 @@ const blurExtraPx = computed(() => {
 /** A short stage (inline 16:9) gets the tight wall: fewer rows, smaller avatar. */
 const wallTight = computed(() => (stageSize.value?.h ?? 999) < 300);
 
-const logoBoxStyle = computed(() => {
+/** The rendered video frame inside the stage (stage px); null until both sizes are known.
+ *  Shared by the glass logo and the side-alternating watermark. */
+const videoFrame = computed<Rect | null>(() => {
   const s = stageSize.value;
   const v = videoSize.value;
   if (!s || !v) return null;
-  const frame: Rect | null = fitCover.value
+  return fitCover.value
     ? { x: 0, y: 0, width: s.w, height: s.h }
     : computeContainRect(s.w, s.h, v.w, v.h);
-  if (!frame) return null;
+});
+
+/** Side-alternating brand watermark (D39): admin-tuned values resolved by the worker
+ *  (video override ?? saved default), clamped to the server bounds. An older worker
+ *  that omits them gets the approved built-in look instead of no watermark. */
+const wmSettings = computed(() => {
+  const w = props.video.watermark;
+  return {
+    opacity: clampLogo(w?.opacity, 0.18, 0.06, 0.4),
+    logoPct: clampLogo(w?.logoPct, 22, 12, 36),
+    urlPct: clampLogo(w?.urlPct, 3, 2, 6),
+    url: typeof w?.url === "string" ? w.url : "",
+  };
+});
+
+const logoBoxStyle = computed(() => {
+  const s = stageSize.value;
+  const frame = videoFrame.value;
+  if (!s || !frame) return null;
   const box = computeLogoBoxPx(frame, s.w, s.h, {
     widthPct: logoWidthPct.value,
     heightPct: logoHeightPct.value,
@@ -1347,6 +1368,17 @@ onBeforeUnmount(() => {
         v-if="(mode === 'full' || mode === 'blur') && logoBoxStyle !== null"
         :box-style="logoBoxStyle"
         :opacity="logoOpacity"
+      />
+      <!-- Side-alternating brand watermark (D39): AV-LIVE logo + host, left side then right
+           side, random height in the middle band, faded in/out. Pure UI overlay on the
+           video FRAME (never burned into the file); values come from the admin dashboard. -->
+      <WatermarkOverlay
+        v-if="(mode === 'full' || mode === 'blur') && videoFrame !== null"
+        :frame="videoFrame"
+        :opacity="wmSettings.opacity"
+        :logo-pct="wmSettings.logoPct"
+        :url-pct="wmSettings.urlPct"
+        :url-text="wmSettings.url"
       />
       <!-- Paid-show wall: compact, centred on the video stage (inside it), over the blurred layer;
            buy state and handlers stay in App.vue (props/emits only here). -->
