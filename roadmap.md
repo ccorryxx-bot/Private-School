@@ -467,3 +467,5 @@ Motion must stay readable while detail must not.
 - Legal and payment-channel risk in the operating region is the owner's decision. Keep records proving every performer is an adult and consenting.
 
 **D37 (2026-12-16): Telegram Stars.** 1 star = 80 MMK, prices round up and the remainder stays as balance. Orders live in `star_orders`; only `successful_payment` credits. `MANUAL_PAY_ENABLED="false"` hides KBZ/Wave. After deploy send `/sync_menu` once so the webhook receives `pre_checkout_query`. Open: admin refund command, `/terms`, device test (main and extra bots).
+
+**D40 (2026-12-17): Admins exempt from `protect_content`.** Applies to new messages only. The mini app cannot block screen recording: it is a web page, and Telegram Android's bot WebView does not handle protected media (DRM), per its master source.

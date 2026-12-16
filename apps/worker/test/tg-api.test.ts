@@ -9,6 +9,14 @@ function fakeFetch(calls: { url: string; body: Record<string, unknown> }[]): typ
 }
 
 describe("createTgApi.sendMessage", () => {
+  it("leaves messages to both admins unprotected", async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    const api = createTgApi("123:abc", fakeFetch(calls));
+    await api.sendMessage(5887478855, "a");
+    await api.sendMessage(7699538187, "b");
+    expect(calls.map((c) => c.body.protect_content)).toEqual([false, false]);
+  });
+
   it("turns protect_content on for plain messages", async () => {
     const calls: { url: string; body: Record<string, unknown> }[] = [];
     await createTgApi("123:abc", fakeFetch(calls)).sendMessage(42, "hello");
