@@ -501,3 +501,31 @@ test("parseArgs: --drain flag, --once untouched, both together rejected", () => 
   );
   assert.throws(() => parseArgs(["--once", "--drain"]), /mutually exclusive/);
 });
+
+import { readHlsConfig as _readHlsConfig, runCommand as _runCommand } from "./process-pending.mjs";
+import { parseBackfillArgs } from "./backfill-hls.mjs";
+
+test("readHlsConfig: on by default, HLS_ENABLED=0 turns it off, budget is validated", () => {
+  assert.deepEqual(_readHlsConfig({}), { enabled: true, maxMinutes: 120 });
+  assert.equal(_readHlsConfig({ HLS_ENABLED: "0" }).enabled, false);
+  assert.equal(_readHlsConfig({ HLS_MAX_MINUTES: "30" }).maxMinutes, 30);
+  assert.throws(() => _readHlsConfig({ HLS_MAX_MINUTES: "99999" }), /HLS_MAX_MINUTES must be/);
+});
+
+test("runCommand timeoutMs kills a command that runs past its budget", async () => {
+  await assert.rejects(
+    () => _runCommand(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { timeoutMs: 300 }),
+    /timed out after/,
+  );
+  const ok = await _runCommand(process.execPath, ["-e", "console.log('fine')"], { timeoutMs: 5000 });
+  assert.match(ok.stdout, /fine/);
+});
+
+test("backfill args: exactly one of --missing / --videos, ids validated", () => {
+  assert.deepEqual(parseBackfillArgs(["--missing"]), { missing: true, videos: [] });
+  assert.deepEqual(parseBackfillArgs(["--videos", "a-1, b_2"]), { missing: false, videos: ["a-1", "b_2"] });
+  assert.throws(() => parseBackfillArgs([]), /exactly one/);
+  assert.throws(() => parseBackfillArgs(["--missing", "--videos", "a"]), /exactly one/);
+  assert.throws(() => parseBackfillArgs(["--videos", "../x"]), /bad video id/);
+  assert.throws(() => parseBackfillArgs(["--bogus"]), /unknown argument/);
+});

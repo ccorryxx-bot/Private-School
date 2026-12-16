@@ -6,6 +6,9 @@ import {
   WINDOW_SEC,
 } from "../lib/entitlements";
 import { requireUser } from "../lib/guard";
+import { parseRungs } from "../lib/hls";
+import { canUserSeek } from "./auth";
+import { memoGet, memoOf, memoSet } from "../lib/memo";
 import { HttpError, json } from "../lib/http";
 import { resolveRange } from "../lib/range";
 import { streamSecret } from "../lib/secrets";
@@ -25,7 +28,8 @@ export const STREAM_SESSION_ROUTE_RE = /^\/api\/stream-session\/(heartbeat|relea
 async function publishedPlayableVideo(env: Env, videoId: string): Promise<PlayableVideoRow | null> {
   return env.DB.prepare(
     `SELECT id, duration_sec, preview_sec, preview_bytes,
-            logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct
+            logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct,
+            hls_prefix, hls_seg_sec, hls_preview_segs, hls_renditions, hls_rollout
        FROM videos
       WHERE id = ?1 AND is_published = 1`,
   )
@@ -44,6 +48,12 @@ interface PlayableVideoRow {
   logo_opacity: number;
   logo_bottom_pct: number;
   logo_right_pct: number;
+  /** HLS ladder (0015, D38): null until the processor registers one. */
+  hls_prefix: string | null;
+  hls_seg_sec: number | null;
+  hls_preview_segs: number | null;
+  hls_renditions: string | null;
+  hls_rollout: "off" | "testers" | "on";
 }
 
 interface StreamVideoRow {
@@ -126,6 +136,35 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
     secret,
   );
 
+  // HLS (D38): only when a ladder is registered AND the rollout reaches this viewer.
+  // The progressive MP4 urls above stay in the response as the client's fallback.
+  let hls: Record<string, unknown> | null = null;
+  const rungs = parseRungs(video.hls_renditions);
+  const rolloutOpen =
+    video.hls_rollout === "on" ||
+    (video.hls_rollout === "testers" && canUserSeek(env, user.tg_id));
+  if (video.hls_prefix && rungs && video.hls_seg_sec && video.hls_preview_segs !== null && rolloutOpen) {
+    const hlsToken = await issueStreamToken(
+      {
+        u: user.tg_id,
+        v: video.id,
+        k: "hls",
+        lim: entitled ? null : video.hls_preview_segs,
+      },
+      now,
+      secret,
+      entitled ? windowExpiresAt : null,
+    );
+    hls = {
+      url: `/hls/${video.id}/master.m3u8?t=${hlsToken.token}`,
+      tokenExpiresAt: hlsToken.claims.exp,
+      segSec: video.hls_seg_sec,
+      /** The effective free preview on the segment grid (may be up to one segment short of previewSec). */
+      previewSec: video.hls_preview_segs * video.hls_seg_sec,
+      rungs,
+    };
+  }
+
   const progress = await env.DB.prepare(
     "SELECT position_sec FROM progress WHERE tg_id = ?1 AND video_id = ?2",
   )
@@ -148,6 +187,7 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
     logoBottomPct: video.logo_bottom_pct ?? 4,
     logoRightPct: video.logo_right_pct ?? 3.5,
     window: { startedAt: windowStartedAt, expiresAt: windowExpiresAt },
+    hls,
   });
 }
 
@@ -172,47 +212,6 @@ export async function handleStreamRelease(
 ): Promise<Response> {
   await requireUser(req, env, now);
   return json({ ok: true });
-}
-
-/**
- * Per-isolate memo for the two lookups that sat in front of every Range request
- * (the videos row in D1, the object size from R2 head). From Myanmar both the
- * database and the bucket are in ENAM, so every request paid a D1 -> R2 head ->
- * R2 get chain of long round trips before the first byte (D34). A hot video now
- * pays only the R2 get. Keyed per binding object in a WeakMap, so isolates and
- * tests never share entries. The TTL is short on purpose: an unpublish or a
- * re-process shows up within MEMO_TTL_SEC. Only a published row is memoized, and
- * the byte limit comes from the signed token, never from this memo.
- */
-const MEMO_TTL_SEC = 30;
-const MEMO_MAX_ENTRIES = 256;
-type MemoEntry = { exp: number; v: unknown };
-const memos = new WeakMap<object, Map<string, MemoEntry>>();
-
-function memoOf(owner: object): Map<string, MemoEntry> {
-  let m = memos.get(owner);
-  if (!m) {
-    m = new Map();
-    memos.set(owner, m);
-  }
-  return m;
-}
-
-function memoGet<T>(owner: object, key: string, now: number): T | undefined {
-  const m = memoOf(owner);
-  const e = m.get(key);
-  if (!e) return undefined;
-  if (e.exp <= now) {
-    m.delete(key);
-    return undefined;
-  }
-  return e.v as T;
-}
-
-function memoSet(owner: object, key: string, v: unknown, now: number): void {
-  const m = memoOf(owner);
-  if (m.size >= MEMO_MAX_ENTRIES) m.clear();
-  m.set(key, { exp: now + MEMO_TTL_SEC, v });
 }
 
 interface StreamTiming {

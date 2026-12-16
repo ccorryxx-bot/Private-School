@@ -8,6 +8,7 @@ import {
 } from "../lib/admin-auth";
 import { bytesToHex } from "../lib/encoding";
 import { dispatchProcessPendingWorkflow } from "../lib/github-dispatch";
+import { HLS_MAX_RUNGS, HLS_PREFIX_RE, HLS_RUNG_RE, previewSegments } from "../lib/hls";
 import { HttpError, json, readJson } from "../lib/http";
 import {
   abortMultipartUpload,
@@ -698,6 +699,88 @@ async function handleCompleteJob(
   });
 }
 
+/**
+ * POST /admin/videos/:id/hls — processor registers a finished HLS ladder (D38).
+ * Body {prefix, segSec, renditions:[lowest..highest]}. The prefix must be exactly
+ * this video's `hls/<id>`; the preview boundary is derived here from the video's
+ * preview_sec, never taken from the caller. Rollout is left untouched ('off' on a
+ * fresh video), so registering a ladder never changes what viewers get.
+ */
+async function handleRegisterHls(
+  req: Request,
+  env: Env,
+  now: number,
+  videoIdRaw: string,
+): Promise<Response> {
+  await requireProcessor(req, env);
+  void now;
+  const videoId = paramId(videoIdRaw);
+  if (!VIDEO_ID_RE.test(videoId)) throw new HttpError(400, "bad_id");
+  const body = await readJson(req);
+
+  const video = await getVideo(env, videoId);
+  if (!video) throw new HttpError(404, "not_found");
+
+  const prefix = stringValue(body, "prefix");
+  if (prefix !== `hls/${video.id}` || !HLS_PREFIX_RE.test(prefix)) {
+    throw new HttpError(400, "bad_prefix");
+  }
+  const segSec = intValue(body, "segSec", "seg_sec");
+  if (segSec === null || segSec < 1 || segSec > 10) throw new HttpError(400, "bad_seg_sec");
+  const rungs = body.renditions;
+  if (
+    !Array.isArray(rungs) || rungs.length === 0 || rungs.length > HLS_MAX_RUNGS ||
+    !rungs.every((r) => typeof r === "string" && HLS_RUNG_RE.test(r)) ||
+    new Set(rungs).size !== rungs.length
+  ) {
+    throw new HttpError(400, "bad_renditions");
+  }
+
+  const previewSegs = previewSegments(video.preview_sec, segSec);
+  await env.DB.prepare(
+    `UPDATE videos SET hls_prefix = ?1, hls_seg_sec = ?2, hls_preview_segs = ?3, hls_renditions = ?4
+     WHERE id = ?5`,
+  )
+    .bind(prefix, segSec, previewSegs, JSON.stringify(rungs), video.id)
+    .run();
+  return json({ ok: true, hlsPreviewSegs: previewSegs });
+}
+
+/** GET /admin/videos/hls-missing — processor: ready videos that have no HLS ladder yet (backfill, D38). */
+async function handleListHlsMissing(req: Request, env: Env): Promise<Response> {
+  await requireProcessor(req, env);
+  const { results } = await env.DB.prepare(
+    `SELECT id FROM videos
+      WHERE full_key != '' AND preview_bytes > 0 AND hls_prefix IS NULL
+      ORDER BY created_at ASC, id ASC`,
+  ).all<{ id: string }>();
+  return json({ videos: results.map((r) => ({ id: r.id })) });
+}
+
+/** PATCH /admin/videos/:id/hls-rollout {rollout: 'off'|'testers'|'on'} — who is served HLS (D38). */
+async function handleSetHlsRollout(
+  req: Request,
+  env: Env,
+  now: number,
+  videoIdRaw: string,
+): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const videoId = paramId(videoIdRaw);
+  if (!VIDEO_ID_RE.test(videoId)) throw new HttpError(400, "bad_id");
+  const body = await readJson(req);
+  const rollout = body.rollout;
+  if (rollout !== "off" && rollout !== "testers" && rollout !== "on") {
+    throw new HttpError(400, "bad_request");
+  }
+  const video = await env.DB.prepare("SELECT hls_prefix FROM videos WHERE id = ?1")
+    .bind(videoId)
+    .first<{ hls_prefix: string | null }>();
+  if (!video) throw new HttpError(404, "not_found");
+  if (rollout !== "off" && !video.hls_prefix) throw new HttpError(409, "no_hls_ladder");
+  await env.DB.prepare("UPDATE videos SET hls_rollout = ?1 WHERE id = ?2").bind(rollout, videoId).run();
+  return json({ ok: true, rollout });
+}
+
 /** POST /admin/jobs/:id/fail — processor reports failure (stderr tail). */
 async function handleFailJob(
   req: Request,
@@ -1136,6 +1219,24 @@ export async function handleAdmin(
     method === "PATCH"
   ) {
     return handlePublish(req, env, now, seg[2] ?? "");
+  }
+  if (
+    seg[0] === "admin" && seg.length === 3 && seg[1] === "videos" && seg[2] === "hls-missing" &&
+    method === "GET"
+  ) {
+    return handleListHlsMissing(req, env);
+  }
+  if (
+    seg[0] === "admin" && seg.length === 4 && seg[1] === "videos" && seg[3] === "hls" &&
+    method === "POST"
+  ) {
+    return handleRegisterHls(req, env, now, seg[2] ?? "");
+  }
+  if (
+    seg[0] === "admin" && seg.length === 4 && seg[1] === "videos" && seg[3] === "hls-rollout" &&
+    method === "PATCH"
+  ) {
+    return handleSetHlsRollout(req, env, now, seg[2] ?? "");
   }
   if (
     seg[0] === "admin" && seg.length === 4 && seg[1] === "videos" && seg[3] === "logo-overlay" &&

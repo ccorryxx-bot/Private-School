@@ -17,6 +17,7 @@ import {
   STREAM_SESSION_ROUTE_RE,
 } from "./routes/stream";
 import type { StreamKind } from "./lib/stream-token";
+import { handleHls, HLS_ROUTE_RE } from "./routes/hls";
 import {
   defaultDeps,
   handleSetup,
@@ -92,6 +93,9 @@ export async function handle(
         (streamMatch?.[2] ?? "full") as StreamKind,
         streamMatch?.[1] ?? "",
       );
+    } else if (req.method === "GET" && HLS_ROUTE_RE.test(pathname)) {
+      const hlsMatch = HLS_ROUTE_RE.exec(pathname);
+      res = await handleHls(req, env, now, hlsMatch?.[1] ?? "", hlsMatch?.[2] ?? "");
     } else if (req.method === "GET" && STATE_ROUTE_RE.test(pathname)) {
       res = await handleState(req, env, now);
     } else if (req.method === "GET" && TOPUP_STATE_ROUTE_RE.test(pathname)) {

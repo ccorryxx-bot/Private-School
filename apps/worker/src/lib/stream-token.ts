@@ -28,10 +28,14 @@ export const BLUR_TOKEN_TTL_SEC = 7200;
 
 function ttlSecFor(kind: StreamKind, lim: number | null): number {
   if (kind === "blur") return BLUR_TOKEN_TTL_SEC;
+  // HLS tokens always live 2h: the segment limit is inside the token, so a long
+  // life never widens what a locked token can read, and the player is not forced
+  // to re-key a playlist mid-session.
+  if (kind === "hls") return ENTITLED_FULL_TOKEN_TTL_SEC;
   return lim === null ? ENTITLED_FULL_TOKEN_TTL_SEC : STREAM_TOKEN_TTL_SEC;
 }
 
-export type StreamKind = "full" | "blur";
+export type StreamKind = "full" | "blur" | "hls";
 
 export interface StreamClaims {
   /** Telegram user id the token was issued to */
@@ -40,7 +44,7 @@ export interface StreamClaims {
   v: string;
   /** which stream this token unlocks */
   k: StreamKind;
-  /** byte limit of the full file (preview_bytes) or null for unlimited. Always null for blur. */
+  /** full: byte limit (preview_bytes). hls: number of preview segments. null = unlimited. Always null for blur. */
   lim: number | null;
   /** expires at (unix seconds); never exceeds the entitlement expires_at when capped */
   exp: number;
@@ -117,7 +121,7 @@ export async function verifyStreamToken(
   const { u, v, k, lim, exp, s } = c;
   if (!Number.isSafeInteger(u) || (u as number) <= 0) return null;
   if (typeof v !== "string" || v.length === 0) return null;
-  if (k !== "full" && k !== "blur") return null;
+  if (k !== "full" && k !== "blur" && k !== "hls") return null;
   if (lim !== null && (!Number.isSafeInteger(lim) || (lim as number) < 0)) return null;
   if (!Number.isSafeInteger(exp)) return null;
   if (s !== undefined && (typeof s !== "string" || s.length === 0 || s.length > 64)) return null;

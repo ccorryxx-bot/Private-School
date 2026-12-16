@@ -1,0 +1,85 @@
+name: Backfill HLS ladders
+
+# Manual. Builds the adaptive HLS ladder (D38) for videos processed before it
+# existed, from `full/<id>.mp4` already in R2 (no re-upload). Never touches the
+# progressive MP4 or the rollout flag; a failed video is reported and skipped.
+
+on:
+  workflow_dispatch:
+    inputs:
+      videos:
+        description: "Comma-separated video ids, or the word 'missing' for every ready video without a ladder"
+        required: true
+        default: missing
+
+concurrency:
+  group: process-videos
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install ffmpeg, ffprobe and rclone
+        shell: bash
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          if ! command -v rclone >/dev/null 2>&1; then
+            curl -fsSL https://rclone.org/install.sh -o "$RUNNER_TEMP/rclone-install.sh"
+            sudo bash "$RUNNER_TEMP/rclone-install.sh"
+          fi
+          ffmpeg -version | head -n 1
+          rclone version | head -n 1
+
+      - name: Free runner disk
+        shell: bash
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h / | tail -n 1
+
+      - name: Write rclone config
+        shell: bash
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          cat > "$RUNNER_TEMP/rclone.conf" <<EOF
+          [cf]
+          type = s3
+          provider = Cloudflare
+          access_key_id = ${R2_ACCESS_KEY_ID}
+          secret_access_key = ${R2_SECRET_ACCESS_KEY}
+          endpoint = https://ac7c5ee1bbfb2b5f18d214c4e3834325.r2.cloudflarestorage.com
+          region = auto
+          force_path_style = true
+          EOF
+          chmod 600 "$RUNNER_TEMP/rclone.conf"
+
+      - name: Backfill
+        shell: bash
+        env:
+          API_BASE: https://private-school-api.ccorryxx.workers.dev
+          PROCESSOR_TOKEN: ${{ secrets.PROCESSOR_TOKEN }}
+          RCLONE_REMOTE: cf:private-school-media-apac
+          RCLONE_CONFIG: ${{ runner.temp }}/rclone.conf
+          ENCODE_PRESET: veryfast
+          VIDEOS: ${{ inputs.videos }}
+        run: |
+          if [[ "$VIDEOS" == "missing" ]]; then
+            node scripts/backfill-hls.mjs --missing
+          else
+            node scripts/backfill-hls.mjs --videos "$VIDEOS"
+          fi

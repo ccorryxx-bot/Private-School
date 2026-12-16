@@ -29,6 +29,7 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { buildAndPublishLadder } from "./hls-ladder.mjs";
 
 export const ERROR_TEXT_MAX = 2000;
 
@@ -116,6 +117,15 @@ function envNumber(env, name, fallback, min, max) {
 }
 
 /** Reads the ENCODE_* env knobs. Throws on invalid values (fail fast at startup). */
+/**
+ * Adaptive HLS ladder settings (D38). HLS_ENABLED=0 turns the step off; a failed or
+ * timed-out ladder never fails the job, the progressive MP4 is the product.
+ */
+export function readHlsConfig(env = process.env) {
+  const enabled = String(env.HLS_ENABLED ?? "1").trim() !== "0";
+  return { enabled, maxMinutes: envNumber(env, "HLS_MAX_MINUTES", 120, 5, 600) };
+}
+
 export function readEncodeConfig(env = process.env) {
   const mode = String(env.ENCODE_MODE ?? "").trim() || ENCODE_DEFAULTS.mode;
   if (!["auto", "always", "never"].includes(mode)) {
@@ -309,11 +319,20 @@ const OUTPUT_TAIL_CAP = 16 * 1024;
  * is megabytes on a real video; a 16 KB tail is unparseable). The returned
  * `stdout` is then "" and `stdoutPath` points at the complete file.
  * `opts.echoStderr` also mirrors stderr live (long encodes: ffmpeg progress).
+ * `opts.timeoutMs` (> 0) kills the child and rejects when it runs past the budget.
  */
 export function runCommand(cmd, args = [], opts = {}) {
-  const { stdoutPath, echoStderr = false } = opts;
+  const { stdoutPath, echoStderr = false, timeoutMs = 0 } = opts;
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+    let timedOut = false;
+    const timer =
+      timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            child.kill("SIGKILL");
+          }, timeoutMs)
+        : null;
     let stdout = "";
     let stderr = "";
     let stdoutStream = null;
@@ -345,8 +364,16 @@ export function runCommand(cmd, args = [], opts = {}) {
     });
     child.on("error", fail);
     child.on("close", (code) => {
+      if (timer) clearTimeout(timer);
       const finish = () => {
         if (settled) return;
+        if (timedOut) {
+          const err = new Error(`${cmd} timed out after ${Math.round(timeoutMs / 1000)}s`);
+          err.stderrTail = truncateTail(stderr || stdout);
+          settled = true;
+          reject(err);
+          return;
+        }
         if (streamError) {
           fail(streamError);
           return;
@@ -422,7 +449,7 @@ function makeApi({ apiBase, processorToken }) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function processJob(job, ctx) {
-  const { api, remote, keepOutputs, encodeConfig } = ctx;
+  const { api, remote, keepOutputs, encodeConfig, hlsConfig } = ctx;
   const videoId = job.videoId;
   const previewSec = Number(job.previewSec);
   const fullKey = `full/${videoId}.mp4`;
@@ -524,6 +551,32 @@ async function processJob(job, ctx) {
       },
     });
     console.log(`[job ${job.id}] ready: ${fullKey}, ${blurKey}, ${posterKey}`);
+
+    // Adaptive HLS ladder (D38), built from the delivery MP4 we already have. The job
+    // is already ready: any failure here only means this video has no ladder yet
+    // (the backfill workflow can retry it), never a failed job.
+    if (hlsConfig?.enabled) {
+      try {
+        await buildAndPublishLadder({
+          run: runCommand,
+          remotePath,
+          remote,
+          api,
+          summarize: summarizeSource,
+          videoId,
+          fullPath: full,
+          workDir: dir,
+          preset: encodeConfig.preset,
+          timeoutMs: hlsConfig.maxMinutes * 60 * 1000,
+          log: (msg) => console.log(`[job ${job.id}] ${msg}`),
+        });
+      } catch (err) {
+        console.error(
+          `[job ${job.id}] HLS ladder skipped (progressive MP4 is unaffected): ` +
+            truncateTail(err.stderrTail || err.message || String(err), 600),
+        );
+      }
+    }
     if (keepOutputs) {
       console.log(`[job ${job.id}] --keep-outputs: watch the blur locally at ${blur}`);
     }
@@ -620,6 +673,7 @@ export function parseArgs(argv) {
       console.log("Env: API_BASE, PROCESSOR_TOKEN, RCLONE_REMOTE (e.g. cf:private-school-media-apac)");
       console.log("Optional: MAX_JOBS (drain cap per run, default 25)");
       console.log("Optional: ENCODE_MODE, ENCODE_PRESET, ENCODE_CRF, ENCODE_MAXRATE_KBPS, ENCODE_MAX_SHORT_SIDE");
+      console.log("Optional: HLS_ENABLED=0 (skip the adaptive ladder), HLS_MAX_MINUTES (ladder time budget, default 120)");
       process.exit(0);
     } else {
       throw new Error(`unknown argument: ${arg}`);
@@ -656,7 +710,7 @@ async function main() {
   await checkTools();
 
   const api = makeApi({ apiBase, processorToken });
-  const ctx = { api, remote, keepOutputs, encodeConfig };
+  const ctx = { api, remote, keepOutputs, encodeConfig, hlsConfig: readHlsConfig(process.env) };
 
   let stopping = false;
   const onSignal = () => {
