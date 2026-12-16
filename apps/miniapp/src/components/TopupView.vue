@@ -36,9 +36,7 @@ const txn = defineModel<string>("txn", { required: true });
 const METHODS = [
   { id: "kbz", name: "KBZ Pay", logo: kbzLogo },
   { id: "wave", name: "Wave Money", logo: waveLogo },
-  { id: "stars", name: "Stars", logo: starsLogo },
 ] as const;
-const methods = computed(() => METHODS.filter((m) => props.manualPay || m.id === "stars"));
 
 const method = ref<Method | null>(props.manualPay ? null : "stars");
 const copied = ref(false);
@@ -95,9 +93,9 @@ onBeforeUnmount(() => {
 
     <p v-if="mode === 'video' && videoTitle" class="video-line">{{ videoTitle }}</p>
 
-    <div class="method-switch" role="group" aria-label="Payment method">
+    <div v-if="manualPay" class="method-switch" role="group" aria-label="Payment method">
       <button
-        v-for="m in methods"
+        v-for="m in METHODS"
         :key="m.id"
         type="button"
         class="method-btn"
@@ -110,7 +108,19 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <p v-if="!current" class="topup-hint">Select a payment method to continue</p>
+    <button
+      type="button"
+      class="stars-field"
+      :class="{ on: method === 'stars' }"
+      :aria-pressed="method === 'stars'"
+      @click="pick('stars')"
+    >
+      <img :src="starsLogo" alt="" width="36" height="36" />
+      <span class="stars-name">Telegram Stars</span>
+      <small>50 stars = 4,000 MMK</small>
+    </button>
+
+    <p v-if="!method" class="topup-hint">Select a payment method to continue</p>
 
     <StarsPay
       v-else-if="method === 'stars'"
@@ -119,7 +129,7 @@ onBeforeUnmount(() => {
       @paid="emit('paid', $event)"
     />
 
-    <form v-else :key="method" class="topup-steps" @submit.prevent="onFormSubmit">
+    <form v-else-if="current" :key="method" class="topup-steps" @submit.prevent="onFormSubmit">
       <div class="step">
         <div class="step-rail" aria-hidden="true">
           <span class="step-dot pop">1</span>
@@ -286,7 +296,7 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 4px;
   padding: 4px;
-  margin-bottom: 22px;
+  margin-bottom: 10px;
   border-radius: var(--radius-pill);
   background: var(--surface);
   border: 2px solid rgba(255, 255, 255, 0.14);
@@ -310,6 +320,42 @@ onBeforeUnmount(() => {
     border-color 150ms var(--ease-out),
     background-color 150ms var(--ease-out),
     color 150ms var(--ease-out);
+}
+
+.method-btn span {
+  white-space: nowrap;
+}
+
+.stars-field {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  margin-bottom: 22px;
+  padding: 0 20px 0 14px;
+  border-radius: var(--radius-pill);
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  text-align: left;
+  transition: border-color 150ms var(--ease-out);
+}
+
+.stars-field.on {
+  border-color: var(--lime);
+}
+
+.stars-name {
+  flex: 1;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.stars-field small {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .method-btn img {
