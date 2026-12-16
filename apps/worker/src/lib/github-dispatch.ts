@@ -6,7 +6,8 @@ export const PROCESS_VIDEOS_DISPATCH_URL =
 
 /**
  * Fires a `workflow_dispatch` (ref `main`) so GitHub Actions picks up a newly
- * queued upload job within seconds instead of waiting for the 2h cron backstop.
+ * queued upload job within seconds. A lost dispatch is retried by the Worker
+ * cron (lib/queue-retry.ts); GitHub's own schedule is not relied on.
  *
  * Fire-and-forget from the caller's perspective: this never throws. A missing
  * token skips silently (one log line) so the Worker is safe to deploy before
@@ -19,6 +20,24 @@ export const PROCESS_VIDEOS_DISPATCH_URL =
  * complete + HEAD check that precedes it. A detached promise without
  * `waitUntil` could be cancelled when the response is returned.
  */
+/**
+ * Why GitHub refused, for the log only. GitHub's error body is
+ * {"message": "..."} (no secrets), and for a fine-grained token a 403 also
+ * names the permission it needed in x-accepted-github-permissions. Both are
+ * truncated. The token itself is never read here.
+ */
+async function failureDetail(res: Response): Promise<string> {
+  let message = "";
+  try {
+    const body = (await res.json()) as { message?: unknown };
+    if (typeof body.message === "string") message = body.message.slice(0, 160);
+  } catch {
+    // empty or non-JSON body
+  }
+  const needs = (res.headers.get("x-accepted-github-permissions") ?? "").slice(0, 120);
+  return JSON.stringify({ message, needs });
+}
+
 export async function dispatchProcessPendingWorkflow(
   env: Pick<Env, "GITHUB_DISPATCH_TOKEN">,
 ): Promise<boolean> {
@@ -38,7 +57,7 @@ export async function dispatchProcessPendingWorkflow(
       body: JSON.stringify({ ref: "main" }),
     });
     if (res.status !== 204) {
-      console.error("github_dispatch_failed", res.status);
+      console.error("github_dispatch_failed", res.status, await failureDetail(res));
       return false;
     }
     return true;

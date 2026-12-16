@@ -566,7 +566,7 @@ async function queueCompletedUpload(
 
   // Event pickup: wake the processor now that the queued job exists. Never
   // throws and never fails this response (missing token = silent skip; the
-  // 2h cron backstop covers a lost dispatch).
+  // Worker cron (lib/queue-retry.ts) re-fires a lost dispatch within ~10 min).
   await dispatchProcessPendingWorkflow(env);
 
   return json({ job: toJobDto(job), videoId, rawKey: key }, 201);

@@ -16,6 +16,10 @@ migrations_dir = "../../db/migrations"
 
 # R2 media bucket (Phase 2 admin uploads). Create once, then deploy binds it:
 #   npx wrangler r2 bucket create private-school-media-apac
+# Reliable backstop for the video processor: re-fires a lost workflow_dispatch (D36).
+[triggers]
+crons = ["*/10 * * * *"]
+
 [[r2_buckets]]
 binding = "MEDIA"
 bucket_name = "private-school-media-apac"

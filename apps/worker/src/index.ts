@@ -1,4 +1,5 @@
 import type { Env } from "./env";
+import { redispatchStalledQueue } from "./lib/queue-retry";
 import { corsHeaders, HttpError, json } from "./lib/http";
 import { handleAgeConfirm, handleAuth, handleMe, handleRefresh } from "./routes/auth";
 import { handleAdmin } from "./routes/admin";
@@ -131,5 +132,14 @@ export async function handle(
 export default {
   fetch(req: Request, env: Env): Promise<Response> {
     return handle(req, env, Math.floor(Date.now() / 1000));
+  },
+  /** Cron (wrangler.toml [triggers]): retry a lost processor dispatch (D36). */
+  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+    try {
+      const result = await redispatchStalledQueue(env, Math.floor(Date.now() / 1000));
+      if (result !== "idle") console.log("queue_retry", result);
+    } catch (err) {
+      console.error("queue_retry_error", err instanceof Error ? err.message.slice(0, 200) : "unknown");
+    }
   },
 } satisfies ExportedHandler<Env>;
