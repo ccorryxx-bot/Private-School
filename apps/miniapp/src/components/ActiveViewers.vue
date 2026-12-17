@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { SOCIAL_PROOF_CONFIG } from "../socialSeed";
+import { pickFitTier, type FitTier } from "../activeViewersFit";
 
 // MOCK (social-proof seed). Swap point for production: replace pickCount()
 // with the real count from the Worker. Switch off with
@@ -40,28 +41,117 @@ function tweenTo(target: number): void {
   raf = requestAnimationFrame(step);
 }
 
+// ---- one-row fit -----------------------------------------------------
+// Stays on the same row as its sibling chips. If the full label does not fit
+// it becomes "Atv", then drops the bars, then hides. It never wraps.
+const root = ref<HTMLElement | null>(null);
+const ghostFull = ref<HTMLElement | null>(null);
+const ghostShort = ref<HTMLElement | null>(null);
+// Hidden until the first measurement so it can never flash on a second line.
+const tier = ref<FitTier | null>(null);
+
+const worstCase = computed(() => cfg.activeViewersMax.toLocaleString("en-US"));
+const label = computed(() => (tier.value === null || tier.value === 0 ? "active" : "Atv"));
+const showBars = computed(() => tier.value === null || tier.value <= 1);
+const hidden = computed(() => tier.value === null || tier.value === 3);
+
+function px(v: string): number {
+  return parseFloat(v) || 0;
+}
+
+function measure(): void {
+  const el = root.value;
+  const row = el?.parentElement;
+  const full = ghostFull.value;
+  const short = ghostShort.value;
+  if (!el || !row || !full || !short) return;
+
+  const gap = px(getComputedStyle(row).columnGap);
+  let used = 0;
+  let siblings = 0;
+  for (const child of Array.from(row.children)) {
+    if (child === el) continue;
+    used += child.getBoundingClientRect().width;
+    siblings += 1;
+  }
+  const available = row.clientWidth - used - gap * siblings;
+
+  const bars = short.querySelector(".eq");
+  const barsWidth = bars ? bars.getBoundingClientRect().width + px(getComputedStyle(short).columnGap) : 0;
+
+  tier.value = pickFitTier(
+    available,
+    full.getBoundingClientRect().width,
+    short.getBoundingClientRect().width,
+    barsWidth,
+  );
+}
+
+let ro: ResizeObserver | undefined;
+
 onMounted(() => {
   timer = window.setInterval(() => tweenTo(pickCount()), cfg.activeViewersIntervalMs);
+
+  measure();
+  const row = root.value?.parentElement;
+  if (row && typeof ResizeObserver !== "undefined") {
+    ro = new ResizeObserver(() => measure());
+    ro.observe(row);
+    for (const child of Array.from(row.children)) {
+      if (child !== root.value) ro.observe(child);
+    }
+  }
+  // Fonts (Myanmar) can land after first paint and change the chip widths.
+  void document.fonts?.ready.then(() => nextTick(measure));
 });
 
 onBeforeUnmount(() => {
   if (timer !== undefined) window.clearInterval(timer);
   cancelAnimationFrame(raf);
+  ro?.disconnect();
 });
 </script>
 
 <template>
-  <span class="chip active-viewers">
-    <span class="eq" aria-hidden="true"><i /><i /><i /></span>
-    <span>active {{ shown.toLocaleString("en-US") }}</span>
+  <span ref="root" class="chip active-viewers" :class="{ 'is-hidden': hidden }">
+    <span v-if="showBars" class="eq" aria-hidden="true"><i /><i /><i /></span>
+    <span>{{ label }} {{ shown.toLocaleString("en-US") }}</span>
+
+    <!-- Invisible worst-case copies, measured to pick the tier. -->
+    <span ref="ghostFull" class="chip active-viewers ghost" aria-hidden="true">
+      <span class="eq"><i /><i /><i /></span>
+      <span>active {{ worstCase }}</span>
+    </span>
+    <span ref="ghostShort" class="chip active-viewers ghost" aria-hidden="true">
+      <span class="eq"><i /><i /><i /></span>
+      <span>Atv {{ worstCase }}</span>
+    </span>
   </span>
 </template>
 
 <style scoped>
 .active-viewers {
+  position: relative;
+  flex: none;
   padding: 2px 8px;
   border: 2px solid var(--lime);
   font-variant-numeric: tabular-nums;
+}
+
+/* Takes no space in the row and cannot wrap: used before the first
+   measurement and when even the short form does not fit. */
+.active-viewers.is-hidden {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.ghost {
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .eq {
