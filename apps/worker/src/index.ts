@@ -17,6 +17,7 @@ import {
   STREAM_SESSION_ROUTE_RE,
 } from "./routes/stream";
 import type { StreamKind } from "./lib/stream-token";
+import { apiServerTiming, logApiTiming, withDbMetrics, type DbMetrics } from "./lib/db-metrics";
 import { handleHls, HLS_ROUTE_RE } from "./routes/hls";
 import {
   defaultDeps,
@@ -68,6 +69,13 @@ export async function handle(
     const resolved = deps ?? defaultDeps(env);
     const { pathname } = new URL(req.url);
 
+    // D46: count the sequential D1 round trips of every /api/* request. Media routes keep
+    // the raw binding (their memo is keyed by it) and have their own Server-Timing.
+    const startedAt = Date.now();
+    const apiRoute = pathname.startsWith("/api/");
+    const metrics: DbMetrics = { calls: 0, ms: 0 };
+    const apiEnv = apiRoute ? withDbMetrics(env, metrics) : env;
+
     let res: Response;
     if (req.method === "POST" && pathname.startsWith(WEBHOOK_PREFIX)) {
       res = await handleWebhook(req, env, now, resolved, pathname.slice(WEBHOOK_PREFIX.length));
@@ -77,13 +85,13 @@ export async function handle(
       req.method === "POST" &&
       PLAY_ROUTE_RE.test(pathname)
     ) {
-      res = await handlePlay(req, env, now);
+      res = await handlePlay(req, apiEnv, now);
     } else if (req.method === "POST" && STREAM_SESSION_ROUTE_RE.test(pathname)) {
       const action = STREAM_SESSION_ROUTE_RE.exec(pathname)?.[1];
       res =
         action === "release"
-          ? await handleStreamRelease(req, env, now)
-          : await handleStreamHeartbeat(req, env, now);
+          ? await handleStreamRelease(req, apiEnv, now)
+          : await handleStreamHeartbeat(req, apiEnv, now);
     } else if (req.method === "GET" && STREAM_ROUTE_RE.test(pathname)) {
       const streamMatch = STREAM_ROUTE_RE.exec(pathname);
       res = await handleStream(
@@ -97,11 +105,11 @@ export async function handle(
       const hlsMatch = HLS_ROUTE_RE.exec(pathname);
       res = await handleHls(req, env, now, hlsMatch?.[1] ?? "", hlsMatch?.[2] ?? "");
     } else if (req.method === "GET" && STATE_ROUTE_RE.test(pathname)) {
-      res = await handleState(req, env, now);
+      res = await handleState(req, apiEnv, now);
     } else if (req.method === "GET" && TOPUP_STATE_ROUTE_RE.test(pathname)) {
-      res = await handleTopupState(req, env, now);
+      res = await handleTopupState(req, apiEnv, now);
     } else if (req.method === "GET" && STAR_ORDER_ROUTE_RE.test(pathname)) {
-      res = await handleStarOrderState(req, env, now);
+      res = await handleStarOrderState(req, apiEnv, now);
     } else if (req.method === "GET" && POSTER_ROUTE_RE.test(pathname)) {
       res = await handlePoster(req, env, POSTER_ROUTE_RE.exec(pathname)?.[1] ?? "");
     } else if (req.method === "GET" && PROFILE_PIC_ROUTE_RE.test(pathname)) {
@@ -109,9 +117,15 @@ export async function handle(
     } else {
       const handler = routes[`${req.method} ${pathname}`];
       if (!handler) throw new HttpError(404, "not_found");
-      res = await handler(req, env, now, resolved);
+      res = await handler(req, apiEnv, now, resolved);
     }
 
+    if (apiRoute) {
+      const totalMs = Date.now() - startedAt;
+      res.headers.set("Server-Timing", apiServerTiming(metrics, totalMs));
+      res.headers.set("Timing-Allow-Origin", "*");
+      logApiTiming(req, pathname, res.status, metrics, totalMs);
+    }
     for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
     return res;
   } catch (err) {

@@ -57,12 +57,20 @@ function settingOr(raw: string | undefined, b: { min: number; max: number }, fal
 }
 
 /** Reads the saved default; missing or out-of-range rows fall back to the built-in value per field. */
-export async function getWatermarkDefault(db: D1Database): Promise<WatermarkConfig> {
-  const res = await db
+/** The read behind getWatermarkDefault, so a route can run it inside one batch (D46). */
+export function watermarkDefaultStatement(db: D1Database): D1PreparedStatement {
+  return db
     .prepare("SELECT key, value FROM settings WHERE key IN (?1, ?2, ?3)")
-    .bind(KEY.opacity, KEY.logoPct, KEY.urlPct)
-    .all<{ key: string; value: string }>();
-  const byKey = new Map(res.results.map((r) => [r.key, r.value]));
+    .bind(KEY.opacity, KEY.logoPct, KEY.urlPct);
+}
+
+export async function getWatermarkDefault(db: D1Database): Promise<WatermarkConfig> {
+  const res = await watermarkDefaultStatement(db).all<{ key: string; value: string }>();
+  return parseWatermarkDefault(res.results);
+}
+
+export function parseWatermarkDefault(rows: { key: string; value: string }[]): WatermarkConfig {
+  const byKey = new Map(rows.map((r) => [r.key, r.value]));
   return {
     opacity: settingOr(byKey.get(KEY.opacity), WM_BOUNDS.opacity, WM_BUILTIN.opacity),
     logoPct: settingOr(byKey.get(KEY.logoPct), WM_BOUNDS.logoPct, WM_BUILTIN.logoPct),

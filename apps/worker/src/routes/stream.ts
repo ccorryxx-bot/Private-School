@@ -1,11 +1,13 @@
 import type { Env } from "../env";
 import {
+  activeEntitlementStatement,
+  type ActiveEntitlementRow,
   expireEntitlement,
   findActiveEntitlement,
   startEntitlementWindow,
   WINDOW_SEC,
 } from "../lib/entitlements";
-import { requireUser } from "../lib/guard";
+import { requireUser, requireUserBatch } from "../lib/guard";
 import { parseRungs } from "../lib/hls";
 import { canUserSeek } from "./auth";
 import { memoGet, memoOf, memoSet } from "../lib/memo";
@@ -25,16 +27,14 @@ export const PLAY_ROUTE_RE = /^\/api\/videos\/([^/]+)\/play$/;
 export const STREAM_ROUTE_RE = /^\/stream\/([^/]+)\/(full|blur)$/;
 export const STREAM_SESSION_ROUTE_RE = /^\/api\/stream-session\/(heartbeat|release)$/;
 
-async function publishedPlayableVideo(env: Env, videoId: string): Promise<PlayableVideoRow | null> {
+function publishedPlayableVideoStatement(env: Env, videoId: string): D1PreparedStatement {
   return env.DB.prepare(
     `SELECT id, duration_sec, preview_sec, preview_bytes,
             logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct,
             hls_prefix, hls_seg_sec, hls_preview_segs, hls_renditions, hls_rollout
        FROM videos
       WHERE id = ?1 AND is_published = 1`,
-  )
-    .bind(videoId)
-    .first<PlayableVideoRow>();
+  ).bind(videoId);
 }
 
 interface PlayableVideoRow {
@@ -70,13 +70,24 @@ interface StreamVideoRow {
  * starts on this first full-stream token request (roadmap 6.3).
  */
 export async function handlePlay(req: Request, env: Env, now: number): Promise<Response> {
-  const { user } = await requireUser(req, env, now);
-
   const match = PLAY_ROUTE_RE.exec(new URL(req.url).pathname);
   const videoId = match?.[1] ?? "";
+
+  // One D1 round trip for the guard, the video, this viewer's entitlement and resume
+  // position (D46); these were four sequential trips from Myanmar. The id is bound as
+  // a parameter, so an unvalidated id is harmless here and the 401-before-404 order
+  // is kept: the guard's failures come first, the id check right after.
+  const { user, results } = await requireUserBatch(req, env, now, (tgId) => [
+    publishedPlayableVideoStatement(env, videoId),
+    activeEntitlementStatement(env.DB, tgId, videoId),
+    env.DB.prepare("SELECT position_sec FROM progress WHERE tg_id = ?1 AND video_id = ?2").bind(
+      tgId,
+      videoId,
+    ),
+  ]);
   if (!VIDEO_ID_RE.test(videoId)) throw new HttpError(404, "not_found");
 
-  const video = await publishedPlayableVideo(env, videoId);
+  const video = (results[0]?.results as PlayableVideoRow[] | undefined)?.[0];
   if (!video) throw new HttpError(404, "not_found");
 
   // No concurrent-stream limit (owner decision, 2026-12-15): a video plays on
@@ -85,7 +96,7 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
   let entitled = false;
   let windowStartedAt: number | null = null;
   let windowExpiresAt: number | null = null;
-  const entitlement = await findActiveEntitlement(env.DB, user.tg_id, video.id);
+  const entitlement = (results[1]?.results as ActiveEntitlementRow[] | undefined)?.[0] ?? null;
   if (entitlement) {
     if (entitlement.expires_at !== null && now >= entitlement.expires_at) {
       await expireEntitlement(env.DB, entitlement.id);
@@ -165,11 +176,7 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
     };
   }
 
-  const progress = await env.DB.prepare(
-    "SELECT position_sec FROM progress WHERE tg_id = ?1 AND video_id = ?2",
-  )
-    .bind(user.tg_id, video.id)
-    .first<{ position_sec: number }>();
+  const progress = (results[2]?.results as { position_sec: number }[] | undefined)?.[0] ?? null;
 
   return json({
     fullUrl: `/stream/${video.id}/full?t=${full.token}`,

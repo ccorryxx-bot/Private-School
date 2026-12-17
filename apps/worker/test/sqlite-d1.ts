@@ -49,7 +49,7 @@ export class SqliteD1 {
     const results: Array<{ success: boolean; results: unknown[]; meta: { changes: number } }> = [];
     try {
       for (const s of stmts) {
-        if (/returning/i.test(s._sql)) {
+        if (/returning/i.test(s._sql) || /^\s*(select|with)\b/i.test(s._sql)) {
           results.push({ success: true, results: s._stmt.all(...s._args), meta: { changes: 0 } });
         } else {
           const r = s._stmt.run(...s._args);

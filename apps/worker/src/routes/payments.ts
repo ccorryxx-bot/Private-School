@@ -1,6 +1,6 @@
 import type { Env } from "../env";
-import { deriveUserVideoState } from "../lib/entitlements";
-import { requireUser } from "../lib/guard";
+import { resolveUserVideoState, userVideoStateStatements } from "../lib/entitlements";
+import { requireUser, requireUserBatch } from "../lib/guard";
 import { HttpError, json, readJson } from "../lib/http";
 import { debitForPurchase } from "../lib/wallet";
 import { VIDEO_ID_RE } from "./stream";
@@ -68,16 +68,27 @@ export async function handlePay(req: Request, env: Env, now: number): Promise<Re
 
 /** GET /api/videos/:id/state — payment state for one video (locked/pending/active/expired/rejected). */
 export async function handleState(req: Request, env: Env, now: number): Promise<Response> {
-  const { user } = await requireUser(req, env, now);
-
   const match = STATE_ROUTE_RE.exec(new URL(req.url).pathname);
   const videoId = match?.[1] ?? "";
+
+  // The guard, the video and this viewer's entitlement rows in ONE D1 round trip (D46).
+  // This route is polled while a payment is confirming, so each trip from Myanmar to the
+  // database region delays the moment the unlock shows up.
+  const { user, results } = await requireUserBatch(req, env, now, (tgId) => [
+    env.DB.prepare("SELECT id, price FROM videos WHERE id = ?1 AND is_published = 1").bind(videoId),
+    ...userVideoStateStatements(env.DB, tgId, videoId),
+  ]);
   if (!VIDEO_ID_RE.test(videoId)) throw new HttpError(404, "not_found");
 
-  const video = await publishedVideo(env.DB, videoId);
+  const video = (results[0]?.results as PricedVideoRow[] | undefined)?.[0];
   if (!video) throw new HttpError(404, "not_found");
 
-  const state = await deriveUserVideoState(env.DB, user.tg_id, video.id, now);
+  const state = await resolveUserVideoState(
+    env.DB,
+    (results[1]?.results as Parameters<typeof resolveUserVideoState>[1][] | undefined)?.[0] ?? null,
+    (results[2]?.results as Parameters<typeof resolveUserVideoState>[2][] | undefined)?.[0] ?? null,
+    now,
+  );
   return json({
     videoId: video.id,
     state: state.state,

@@ -53,19 +53,27 @@ export interface ActiveEntitlementRow {
 
 /** The user's active entitlement for a video, if any. The partial unique index
  *  (one open entitlement per user per video) guarantees at most one row. */
-export async function findActiveEntitlement(
+/** The statement behind findActiveEntitlement, so a route can run it inside one batch (D46). */
+export function activeEntitlementStatement(
   db: D1Database,
   tgId: number,
   videoId: string,
-): Promise<ActiveEntitlementRow | null> {
+): D1PreparedStatement {
   return db
     .prepare(
       `SELECT id, tg_id, video_id, started_at, expires_at
          FROM entitlements
         WHERE tg_id = ?1 AND video_id = ?2 AND status = 'active'`,
     )
-    .bind(tgId, videoId)
-    .first<ActiveEntitlementRow>();
+    .bind(tgId, videoId);
+}
+
+export async function findActiveEntitlement(
+  db: D1Database,
+  tgId: number,
+  videoId: string,
+): Promise<ActiveEntitlementRow | null> {
+  return activeEntitlementStatement(db, tgId, videoId).first<ActiveEntitlementRow>();
 }
 
 /**
@@ -307,20 +315,48 @@ function toUserVideoState(row: StateRow, stateFlow: EntitlementState): UserVideo
  * /state, pay re-check). An overdue active entitlement is lazily expired here,
  * matching the play path, so every surface agrees on the 24h window.
  */
+/** The two reads behind deriveUserVideoState: [open, closed]. One batch = one round trip (D46). */
+export function userVideoStateStatements(
+  db: D1Database,
+  tgId: number,
+  videoId: string,
+): [D1PreparedStatement, D1PreparedStatement] {
+  return [
+    db
+      .prepare(
+        `SELECT id, status, created_at, confirmed_at, started_at, expires_at
+           FROM entitlements
+          WHERE tg_id = ?1 AND video_id = ?2 AND status IN ('pending', 'active')`,
+      )
+      .bind(tgId, videoId),
+    db
+      .prepare(
+        `SELECT id, status, created_at, confirmed_at, started_at, expires_at
+           FROM entitlements
+          WHERE tg_id = ?1 AND video_id = ?2 AND status IN ('expired', 'rejected')
+          ORDER BY id DESC LIMIT 1`,
+      )
+      .bind(tgId, videoId),
+  ];
+}
+
 export async function deriveUserVideoState(
   db: D1Database,
   tgId: number,
   videoId: string,
   now: number,
 ): Promise<UserVideoState> {
-  const open = await db
-    .prepare(
-      `SELECT id, status, created_at, confirmed_at, started_at, expires_at
-         FROM entitlements
-        WHERE tg_id = ?1 AND video_id = ?2 AND status IN ('pending', 'active')`,
-    )
-    .bind(tgId, videoId)
-    .first<StateRow>();
+  const [open, closed] = await db.batch<StateRow>(userVideoStateStatements(db, tgId, videoId));
+  return resolveUserVideoState(db, open?.results?.[0] ?? null, closed?.results?.[0] ?? null, now);
+}
+
+/** Picks the state from the open and closed rows; an active row past its window is expired (a write). */
+export async function resolveUserVideoState(
+  db: D1Database,
+  open: StateRow | null,
+  closed: StateRow | null,
+  now: number,
+): Promise<UserVideoState> {
   if (open) {
     if (open.status === "active" && open.expires_at !== null && now >= open.expires_at) {
       await expireEntitlement(db, open.id);
@@ -329,15 +365,6 @@ export async function deriveUserVideoState(
     return toUserVideoState(open, open.status as EntitlementState);
   }
 
-  const closed = await db
-    .prepare(
-      `SELECT id, status, created_at, confirmed_at, started_at, expires_at
-         FROM entitlements
-        WHERE tg_id = ?1 AND video_id = ?2 AND status IN ('expired', 'rejected')
-        ORDER BY id DESC LIMIT 1`,
-    )
-    .bind(tgId, videoId)
-    .first<StateRow>();
   if (closed) return toUserVideoState(closed, closed.status as EntitlementState);
 
   return { state: "locked", entitlementId: null, createdAt: null, confirmedAt: null, startedAt: null, expiresAt: null };
@@ -348,35 +375,53 @@ export async function deriveUserVideoState(
  * Open rows win; otherwise the latest closed row per video is the state.
  * Fine at pre-launch volume (tens of videos); revisit if the catalog grows large.
  */
+type StateRowWithVideo = StateRow & { video_id: string };
+
+/** The two reads behind listUserEntitlementStates: [closed, open]. One batch = one round trip (D46). */
+export function entitlementStateStatements(
+  db: D1Database,
+  tgId: number,
+): [D1PreparedStatement, D1PreparedStatement] {
+  return [
+    db
+      .prepare(
+        `SELECT id, video_id, status, created_at, confirmed_at, started_at, expires_at
+           FROM entitlements
+          WHERE tg_id = ?1 AND status IN ('expired', 'rejected')
+          ORDER BY id DESC`,
+      )
+      .bind(tgId),
+    db
+      .prepare(
+        `SELECT id, video_id, status, created_at, confirmed_at, started_at, expires_at
+           FROM entitlements
+          WHERE tg_id = ?1 AND status IN ('pending', 'active')`,
+      )
+      .bind(tgId),
+  ];
+}
+
 export async function listUserEntitlementStates(
   db: D1Database,
   tgId: number,
   now: number,
 ): Promise<Map<string, UserVideoState>> {
-  const states = new Map<string, UserVideoState>();
+  const [closed, open] = await db.batch<StateRowWithVideo>(entitlementStateStatements(db, tgId));
+  return buildEntitlementStates(db, closed?.results ?? [], open?.results ?? [], now);
+}
 
-  const closed = await db
-    .prepare(
-      `SELECT id, video_id, status, created_at, confirmed_at, started_at, expires_at
-         FROM entitlements
-        WHERE tg_id = ?1 AND status IN ('expired', 'rejected')
-        ORDER BY id DESC`,
-    )
-    .bind(tgId)
-    .all<StateRow & { video_id: string }>();
-  for (const row of closed.results) {
+/** Turns the two result sets into per-video states; an active row past its window is expired (a write). */
+export async function buildEntitlementStates(
+  db: D1Database,
+  closedRows: StateRowWithVideo[],
+  openRows: StateRowWithVideo[],
+  now: number,
+): Promise<Map<string, UserVideoState>> {
+  const states = new Map<string, UserVideoState>();
+  for (const row of closedRows) {
     if (!states.has(row.video_id)) states.set(row.video_id, toUserVideoState(row, row.status as EntitlementState));
   }
-
-  const open = await db
-    .prepare(
-      `SELECT id, video_id, status, created_at, confirmed_at, started_at, expires_at
-         FROM entitlements
-        WHERE tg_id = ?1 AND status IN ('pending', 'active')`,
-    )
-    .bind(tgId)
-    .all<StateRow & { video_id: string }>();
-  for (const row of open.results) {
+  for (const row of openRows) {
     if (row.status === "active" && row.expires_at !== null && now >= row.expires_at) {
       await expireEntitlement(db, row.id);
       states.set(row.video_id, toUserVideoState(row, "expired"));

@@ -1,9 +1,18 @@
 import type { Env } from "../env";
-import { listUserEntitlementStates, saveProgress } from "../lib/entitlements";
-import { requireUser } from "../lib/guard";
+import {
+  buildEntitlementStates,
+  entitlementStateStatements,
+  saveProgress,
+} from "../lib/entitlements";
+import { requireUser, requireUserBatch } from "../lib/guard";
 import { HttpError, json, readJson } from "../lib/http";
-import { getPaymentInfo } from "../lib/settings";
-import { getWatermarkDefault, resolveWatermark, WATERMARK_URL } from "../lib/watermark";
+import { parsePaymentInfo, paymentInfoStatement } from "../lib/settings";
+import {
+  parseWatermarkDefault,
+  resolveWatermark,
+  watermarkDefaultStatement,
+  WATERMARK_URL,
+} from "../lib/watermark";
 import { VIDEO_ID_RE } from "./stream";
 
 export const POSTER_ROUTE_RE = /^\/poster\/([^/]+)$/;
@@ -78,29 +87,43 @@ interface CatalogVideo {
  * caller's wallet balance for the catalog header.
  */
 export async function handleCatalog(req: Request, env: Env, now: number): Promise<Response> {
-  const { user } = await requireUser(req, env, now);
-
-  const videos = await env.DB.prepare(
-    `SELECT v.id, v.title, v.price, v.currency, v.duration_sec, v.preview_sec, v.poster_key,
-            v.profile_id, v.label, v.created_at, p.position_sec,
-            v.logo_width_pct, v.logo_height_pct, v.logo_opacity, v.logo_bottom_pct, v.logo_right_pct,
-            v.wm_opacity, v.wm_logo_pct, v.wm_url_pct
-       FROM videos v
-       LEFT JOIN progress p ON p.video_id = v.id AND p.tg_id = ?1
-      WHERE v.is_published = 1
-      ORDER BY v.created_at DESC`,
-  )
-    .bind(user.tg_id)
-    .all<CatalogRow>();
-
-  const [{ results: profileRows }, states, paymentInfo, wmDefault] = await Promise.all([
+  // One D1 round trip for the guard AND every read the catalog needs (D46). It used to
+  // be guard -> videos -> (entitlements closed -> open) in sequence: four long trips
+  // from Myanmar to the database region before the first byte.
+  const { user, results } = await requireUserBatch(req, env, now, (tgId) => [
+    env.DB.prepare(
+      `SELECT v.id, v.title, v.price, v.currency, v.duration_sec, v.preview_sec, v.poster_key,
+              v.profile_id, v.label, v.created_at, p.position_sec,
+              v.logo_width_pct, v.logo_height_pct, v.logo_opacity, v.logo_bottom_pct, v.logo_right_pct,
+              v.wm_opacity, v.wm_logo_pct, v.wm_url_pct
+         FROM videos v
+         LEFT JOIN progress p ON p.video_id = v.id AND p.tg_id = ?1
+        WHERE v.is_published = 1
+        ORDER BY v.created_at DESC`,
+    ).bind(tgId),
     env.DB.prepare(
       "SELECT id, name, pic_key, label FROM profiles ORDER BY sort_order ASC, created_at ASC, id ASC",
-    ).all<{ id: string; name: string; pic_key: string | null; label: string | null }>(),
-    listUserEntitlementStates(env.DB, user.tg_id, now),
-    getPaymentInfo(env.DB),
-    getWatermarkDefault(env.DB),
+    ),
+    ...entitlementStateStatements(env.DB, tgId),
+    paymentInfoStatement(env.DB),
+    watermarkDefaultStatement(env.DB),
   ]);
+  const [videosRes, profilesRes, closedRes, openRes, paymentRes, wmRes] = results;
+  const videos = { results: (videosRes?.results ?? []) as CatalogRow[] };
+  const profileRows = (profilesRes?.results ?? []) as {
+    id: string;
+    name: string;
+    pic_key: string | null;
+    label: string | null;
+  }[];
+  const states = await buildEntitlementStates(
+    env.DB,
+    (closedRes?.results ?? []) as Parameters<typeof buildEntitlementStates>[1],
+    (openRes?.results ?? []) as Parameters<typeof buildEntitlementStates>[2],
+    now,
+  );
+  const paymentInfo = parsePaymentInfo((paymentRes?.results ?? []) as { key: string; value: string }[]);
+  const wmDefault = parseWatermarkDefault((wmRes?.results ?? []) as { key: string; value: string }[]);
   const wmUrl = WATERMARK_URL;
 
   const catalogVideos: CatalogVideo[] = videos.results.map((v) => {

@@ -45,20 +45,27 @@ export const EMPTY_PAYMENT_INFO: PaymentInfo = {
 };
 
 /** Reads the five payment-info values; a missing row reads as "" (seeded empty by migration 0007). */
-export async function getPaymentInfo(db: D1Database): Promise<PaymentInfo> {
+/** The read behind getPaymentInfo, so a route can run it inside one batch (D46). */
+export function paymentInfoStatement(db: D1Database): D1PreparedStatement {
   const keys = FIELD_TO_KEY.map(([, key]) => key);
-  const res = await db
+  return db
     .prepare(`SELECT key, value FROM settings WHERE key IN (${keys.map(() => "?").join(", ")})`)
-    .bind(...keys)
-    .all<{ key: string; value: string }>();
+    .bind(...keys);
+}
 
+export function parsePaymentInfo(rows: { key: string; value: string }[]): PaymentInfo {
   const info: PaymentInfo = { ...EMPTY_PAYMENT_INFO };
   const byKey = new Map<string, PaymentInfoField>(FIELD_TO_KEY.map(([field, key]) => [key, field]));
-  for (const row of res.results) {
+  for (const row of rows) {
     const field = byKey.get(row.key);
     if (field) info[field] = row.value ?? "";
   }
   return info;
+}
+
+export async function getPaymentInfo(db: D1Database): Promise<PaymentInfo> {
+  const res = await paymentInfoStatement(db).all<{ key: string; value: string }>();
+  return parsePaymentInfo(res.results);
 }
 
 /**
