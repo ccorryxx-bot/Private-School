@@ -332,13 +332,17 @@ export async function handleStream(
 
   const lim = kind === "blur" ? null : claims.lim;
   const rangeHeader = req.headers.get("Range");
-  const resolved = resolveRange(rangeHeader, size, lim);
+  // A capped stream is presented as a complete file of `total` bytes (D47). Naming the
+  // real object size made browsers ask for the next byte after the cap; the 416 that
+  // followed broke playback on phones and the player reloaded in a loop.
+  const total = lim === null ? size : Math.min(lim, size);
+  const resolved = resolveRange(rangeHeader, total, null);
   if (!resolved.ok) {
     logStream(req, kind, 416, 0, timing, Date.now() - t0);
     return new Response(null, {
       status: 416,
       headers: {
-        "Content-Range": `bytes */${size}`,
+        "Content-Range": `bytes */${total}`,
         "Content-Length": "0",
         "Accept-Ranges": "bytes",
         "Cache-Control": "private, no-store",
@@ -360,7 +364,7 @@ export async function handleStream(
   timing.getMs = Date.now() - getStart;
 
   const length = resolved.end - resolved.start + 1;
-  const partial = rangeHeader !== null || resolved.end < size - 1;
+  const partial = rangeHeader !== null;
   const headers: Record<string, string> = {
     "Content-Type": "video/mp4",
     "Content-Length": String(length),
@@ -371,7 +375,7 @@ export async function handleStream(
     "Timing-Allow-Origin": "*",
   };
   if (partial) {
-    headers["Content-Range"] = `bytes ${resolved.start}-${resolved.end}/${size}`;
+    headers["Content-Range"] = `bytes ${resolved.start}-${resolved.end}/${total}`;
   }
   logStream(req, kind, partial ? 206 : 200, length, timing, Date.now() - t0);
   return new Response(obj.body, { status: partial ? 206 : 200, headers });

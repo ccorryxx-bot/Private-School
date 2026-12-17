@@ -475,14 +475,14 @@ describe("GET /stream/:id/full byte limit (roadmap acceptance)", () => {
       { range: "bytes=10-19", start: 10, end: 19 },
       { range: "bytes=99-99", start: 99, end: 99 },
       { range: "bytes=-1000", start: 0, end: 99 },
-      { range: "bytes=-950", start: 50, end: 99 },
+      { range: "bytes=-50", start: 50, end: 99 },
     ];
     for (const c of cases) {
       const res = await streamGet(fullUrl, c.range);
-      expect(res.status, c.range ?? "no range").toBe(206);
+      expect(res.status, c.range ?? "no range").toBe(c.range ? 206 : 200);
       expect(res.headers.get("Cache-Control"), c.range ?? "no range").toBe("private, no-store");
       expect(res.headers.get("Content-Range"), c.range ?? "no range").toBe(
-        `bytes ${c.start}-${c.end}/${FULL_SIZE}`,
+        c.range ? `bytes ${c.start}-${c.end}/${PREVIEW_BYTES}` : null,
       );
       const body = new Uint8Array(await res.arrayBuffer());
       expect(body.byteLength, c.range ?? "no range").toBe(c.end - c.start + 1);
@@ -495,10 +495,11 @@ describe("GET /stream/:id/full byte limit (roadmap acceptance)", () => {
     await seedVideo();
     const token = await login(42);
     const { fullUrl } = await playOk(token);
-    for (const range of ["bytes=100-", "bytes=100-9999", "bytes=500-", "bytes=9999-", "bytes=-50"]) {
+    for (const range of ["bytes=100-", "bytes=100-9999", "bytes=500-", "bytes=9999-"]) {
       const res = await streamGet(fullUrl, range);
       expect(res.status, range).toBe(416);
-      expect(res.headers.get("Content-Range"), range).toBe(`bytes */${FULL_SIZE}`);
+      // The capped stream never advertises the real object size (D47).
+      expect(res.headers.get("Content-Range"), range).toBe(`bytes */${PREVIEW_BYTES}`);
       expect(res.headers.get("Cache-Control"), range).toBe("private, no-store");
       expect(new Uint8Array(await res.arrayBuffer()).byteLength, range).toBe(0);
     }
@@ -608,12 +609,13 @@ describe("stream token rejection at the endpoint", () => {
     const token = await login(42);
     const { fullUrl } = await playOk(token);
     const lastByte = await streamGet(fullUrl, "bytes=-1");
-    expect(lastByte.status).toBe(416);
-    expect(new Uint8Array(await lastByte.arrayBuffer()).byteLength).toBe(0);
+    // A suffix counts back from the capped end (D47): the real last byte stays unreachable.
+    expect(lastByte.status).toBe(206);
+    expectBytes(new Uint8Array(await lastByte.arrayBuffer()), FULL.subarray(99, 100));
 
     const justInside = await streamGet(fullUrl, "bytes=-901");
     expect(justInside.status).toBe(206);
-    expectBytes(new Uint8Array(await justInside.arrayBuffer()), FULL.subarray(99, 100));
+    expectBytes(new Uint8Array(await justInside.arrayBuffer()), FULL.subarray(0, 100));
   });
 
   it("rejects a token minted for another video", async () => {
@@ -676,7 +678,7 @@ describe("stream route memo and timing (D34)", () => {
 
     for (const range of ["bytes=0-9", "bytes=10-19", "bytes=20-29", undefined]) {
       const res = await streamGet(fullUrl, range);
-      expect(res.status).toBe(range ? 206 : 206);
+      expect(res.status).toBe(range ? 206 : 200);
     }
     expect(reads.dbReads()).toBe(1);
     expect(reads.heads()).toBe(1);
@@ -708,7 +710,7 @@ describe("stream route memo and timing (D34)", () => {
     await streamGet(fullUrl, "bytes=0-9"); // primes the memo
     const res = await streamGet(fullUrl, "bytes=90-9999");
     expect(res.status).toBe(206);
-    expect(res.headers.get("Content-Range")).toBe(`bytes 90-99/${FULL_SIZE}`);
+    expect(res.headers.get("Content-Range")).toBe(`bytes 90-99/${PREVIEW_BYTES}`);
     const over = await streamGet(fullUrl, "bytes=100-");
     expect(over.status).toBe(416);
   });

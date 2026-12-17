@@ -210,8 +210,8 @@ let lastSaved = -1;
 let disposed = false;
 /** A full-layer error recovery is in flight. */
 let recoveringFull = false;
-/** Position of the last error recovery (D43): one reload per spot, never a loop. */
-let recoveredAt = -1;
+/** When the recent error reloads happened: a hard cap, so it can never loop (D47). */
+const recoveredTimes: number[] = [];
 /** Gate watch: last position seen near the gate, and since when it has not moved. */
 let gatePos = -1;
 let gatePosSince = 0;
@@ -860,7 +860,7 @@ async function loadInitial(): Promise<void> {
   resetStall();
   loadStartedAt = performance.now();
   recoveringFull = false;
-  recoveredAt = -1;
+  recoveredTimes.length = 0;
   try {
     const info = await loadPlay();
     const f = fullEl.value;
@@ -970,7 +970,12 @@ async function unlock(): Promise<void> {
 defineExpose({ unlock });
 
 function saveNow(force = false): void {
-  const t = visibleTime();
+  let t = visibleTime();
+  // At the end of a capped stream the element jumps to the full duration (D47):
+  // a locked viewer's saved position never passes the gate.
+  if (!entitled.value && previewSec.value > 0 && mode.value === "full") {
+    t = Math.min(t, previewSec.value);
+  }
   if (!Number.isFinite(t)) return;
   if (!force && Math.abs(t - lastSaved) < 1) return;
   lastSaved = t;
@@ -1253,7 +1258,8 @@ function onFullEnded(): void {
   playing.value = false;
   resetStall();
   saveNow(true);
-  maybeEndPreview();
+  // For a locked viewer the stream only ever ends at the byte cap: that is the gate.
+  endPreview();
 }
 
 /** Stall-edge handlers (D20): waiting/stalled/seeking begin, playing/canplay end. */
@@ -1314,13 +1320,18 @@ function onFullError(): void {
     return;
   }
   const at = ef ? ef.currentTime : currentTime.value;
-  if (recoveredAt >= 0 && Math.abs(at - recoveredAt) < 2) {
-    // The reload did not get past this spot. Reloading again would loop (D43).
+  const now = performance.now();
+  while (recoveredTimes.length > 0 && now - (recoveredTimes[0] ?? 0) > 60_000) recoveredTimes.shift();
+  if (recoveredTimes.length >= 2) {
+    // The position creeps forward between reloads, so count reloads, not spots (D47).
     if (lockedWithin(at, GATE_ZONE_SEC)) endPreview();
-    else mode.value = "error";
+    else {
+      mode.value = "error";
+      ef?.pause();
+    }
     return;
   }
-  recoveredAt = at;
+  recoveredTimes.push(now);
   recoveringFull = true;
   const wasEntitled = entitled.value;
   void (async () => {
