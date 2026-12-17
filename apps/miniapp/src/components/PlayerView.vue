@@ -5,6 +5,7 @@ import AppButton from "./AppButton.vue";
 import GlassLogo from "./GlassLogo.vue";
 import WatermarkOverlay from "./WatermarkOverlay.vue";
 import ActiveViewers from "./ActiveViewers.vue";
+import AnimatedLock from "./AnimatedLock.vue";
 import { SOCIAL_PROOF_CONFIG } from "../socialSeed";
 import {
   absUrl,
@@ -1636,7 +1637,7 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="!entitled || mode === 'blur'" class="player-chips-row">
         <span v-if="!entitled" class="chip">
-          <Icon name="lock" :size="14" />
+          <AnimatedLock :size="14" />
           {{ video.price.toLocaleString("en-US") }} {{ video.currency }}
         </span>
         <template v-if="!entitled && mode === 'full'">
