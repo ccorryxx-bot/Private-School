@@ -18,6 +18,10 @@ export const SOCIAL_PROOF_CONFIG = {
   showPromo: true,
   showMoreLikeThis: true,
   showStickyCta: true,
+  showActiveViewers: true,
+  activeViewersMin: 150,
+  activeViewersMax: 3000,
+  activeViewersIntervalMs: 10000,
   tickerIntervalMs: 3000,
   promoIntervalMs: 3000,
 } as const;

@@ -4,6 +4,8 @@ import Icon from "./Icon.vue";
 import AppButton from "./AppButton.vue";
 import GlassLogo from "./GlassLogo.vue";
 import WatermarkOverlay from "./WatermarkOverlay.vue";
+import ActiveViewers from "./ActiveViewers.vue";
+import { SOCIAL_PROOF_CONFIG } from "../socialSeed";
 import {
   absUrl,
   fetchPlay,
@@ -1637,9 +1639,14 @@ onBeforeUnmount(() => {
           <Icon name="lock" :size="14" />
           {{ video.price.toLocaleString("en-US") }} {{ video.currency }}
         </span>
-        <span v-if="!entitled && mode === 'full'" class="chip chip-amber">
-          အခမဲ့ {{ remainingPreview }} စက္ကန့်
-        </span>
+        <template v-if="!entitled && mode === 'full'">
+          <span class="chip chip-amber">
+            အခမဲ့ {{ remainingPreview }} စက္ကန့်
+          </span>
+          <ActiveViewers
+            v-if="SOCIAL_PROOF_CONFIG.enabled && SOCIAL_PROOF_CONFIG.showActiveViewers"
+          />
+        </template>
         <span v-else-if="mode === 'blur'" class="chip">
           <Icon name="muted" :size="14" /> အသံမရှိ
         </span>
