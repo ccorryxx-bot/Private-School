@@ -41,7 +41,7 @@ export interface WatermarkOverrideRow {
 export interface ResolvedWatermark extends WatermarkConfig {
   /** True when the video carries its own override instead of following the default. */
   custom: boolean;
-  /** Host shown under the logo. */
+  /** URL shown under the logo. */
   url: string;
 }
 
@@ -70,15 +70,11 @@ export async function getWatermarkDefault(db: D1Database): Promise<WatermarkConf
   };
 }
 
-/** Host of MINI_APP_URL (no scheme, no path) for the watermark line; "" when unset or unparsable. */
-export function watermarkUrlText(miniAppUrl: string | undefined): string {
-  if (!miniAppUrl) return "";
-  try {
-    return new URL(miniAppUrl).host;
-  } catch {
-    return "";
-  }
-}
+/**
+ * The URL printed under the logo (D42): the public brand URL, fixed in code so it never
+ * follows MINI_APP_URL (which is the private mini app host). Change it here only.
+ */
+export const WATERMARK_URL = "https://avlive.fans";
 
 /** Video override (per field) over the default; `custom` is true when any override is set. */
 export function resolveWatermark(

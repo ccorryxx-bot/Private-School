@@ -29,7 +29,7 @@ import {
   parseWatermarkInput,
   resolveWatermark,
   watermarkDefaultStatements,
-  watermarkUrlText,
+  WATERMARK_URL,
   type WatermarkConfig,
 } from "../lib/watermark";
 import { decideTopup, listPendingTopups, TOPUP_EXPIRY_SEC, type PendingTopupRow } from "../lib/wallet";
@@ -143,7 +143,7 @@ interface WmContext {
 }
 
 async function wmContext(env: Env): Promise<WmContext> {
-  return { def: await getWatermarkDefault(env.DB), url: watermarkUrlText(env.MINI_APP_URL) };
+  return { def: await getWatermarkDefault(env.DB), url: WATERMARK_URL };
 }
 
 function toVideoDto(video: VideoRow, job: JobRow | null, wm: WmContext): Record<string, unknown> {

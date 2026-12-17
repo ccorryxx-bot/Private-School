@@ -109,10 +109,10 @@ beforeEach(async () => {
 });
 
 describe("watermark defaults (migration 0016)", () => {
-  it("a new video follows the built-in default: 0.18 / 22 / 3, not custom, host from MINI_APP_URL", async () => {
+  it("a new video follows the built-in default: 0.18 / 22 / 3, not custom, brand URL", async () => {
     const id = await createVideo();
     const wm = (await adminVideo(id)).watermark;
-    expect(wm).toEqual({ opacity: 0.18, logoPct: 22, urlPct: 3, custom: false, url: "private.example.test" });
+    expect(wm).toEqual({ opacity: 0.18, logoPct: 22, urlPct: 3, custom: false, url: "https://avlive.fans" });
   });
 
   it("a new video row has NULL override columns", async () => {
@@ -123,19 +123,19 @@ describe("watermark defaults (migration 0016)", () => {
     expect(row).toEqual({ a: null, b: null, c: null });
   });
 
-  it("url is empty when MINI_APP_URL is unset or malformed (no throw)", async () => {
+  it("the URL is the fixed brand URL and ignores MINI_APP_URL (set, unset or malformed)", async () => {
     const id = await createVideo();
-    for (const bad of [undefined, "not a url"]) {
+    for (const mini of [MINI_APP_URL, undefined, "not a url"]) {
       const res = await handle(
         new Request("https://api.test/admin/videos", {
           headers: { Origin: ORIGIN, Authorization: `Bearer ${adminToken}` },
         }),
-        env({ MINI_APP_URL: bad }),
+        env({ MINI_APP_URL: mini }),
         NOW,
       );
       expect(res.status).toBe(200);
       const v = ((await res.json()) as { videos: AdminVideoLike[] }).videos.find((x) => x.id === id);
-      expect(v?.watermark.url).toBe("");
+      expect(v?.watermark.url).toBe("https://avlive.fans");
     }
   });
 
@@ -291,9 +291,9 @@ describe("watermark in the player catalog", () => {
       opacity: 0.18,
       logoPct: 22,
       urlPct: 3,
-      url: "private.example.test",
+      url: "https://avlive.fans",
     });
-    expect((await catalogVideo(custom))?.watermark).toEqual({ ...GOOD, url: "private.example.test" });
+    expect((await catalogVideo(custom))?.watermark).toEqual({ ...GOOD, url: "https://avlive.fans" });
   });
 
   it("saving a default is visible to the player on the next catalog load", async () => {

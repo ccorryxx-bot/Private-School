@@ -3,7 +3,7 @@ import { listUserEntitlementStates, saveProgress } from "../lib/entitlements";
 import { requireUser } from "../lib/guard";
 import { HttpError, json, readJson } from "../lib/http";
 import { getPaymentInfo } from "../lib/settings";
-import { getWatermarkDefault, resolveWatermark, watermarkUrlText } from "../lib/watermark";
+import { getWatermarkDefault, resolveWatermark, WATERMARK_URL } from "../lib/watermark";
 import { VIDEO_ID_RE } from "./stream";
 
 export const POSTER_ROUTE_RE = /^\/poster\/([^/]+)$/;
@@ -101,7 +101,7 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
     getPaymentInfo(env.DB),
     getWatermarkDefault(env.DB),
   ]);
-  const wmUrl = watermarkUrlText(env.MINI_APP_URL);
+  const wmUrl = WATERMARK_URL;
 
   const catalogVideos: CatalogVideo[] = videos.results.map((v) => {
     const st = states.get(v.id);

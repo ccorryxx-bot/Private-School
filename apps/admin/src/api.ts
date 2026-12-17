@@ -47,7 +47,7 @@ export interface AdminWatermark {
   logoPct: number;
   urlPct: number;
   custom: boolean;
-  /** Host printed under the logo ("" = logo only). */
+  /** URL printed under the logo ("" = logo only). */
   url: string;
 }
 

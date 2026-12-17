@@ -1465,11 +1465,14 @@ onBeforeUnmount(() => {
         :box-style="logoBoxStyle"
         :opacity="logoOpacity"
       />
-      <!-- Side-alternating brand watermark (D39): AV-LIVE logo + host, left side then right
+      <!-- Side-alternating brand watermark (D39): AV-LIVE logo + URL, left side then right
            side, random height in the middle band, faded in/out. Pure UI overlay on the
-           video FRAME (never burned into the file); values come from the admin dashboard. -->
+           video FRAME (never burned into the file); values come from the admin dashboard.
+           Only for a viewer who owns the full video (D42): the free preview and the blur
+           teaser with its paywall stay clean, so the overlay cannot give away that it is a UI
+           layer on top of the blurred frame. -->
       <WatermarkOverlay
-        v-if="(mode === 'full' || mode === 'blur') && videoFrame !== null"
+        v-if="mode === 'full' && entitled && videoFrame !== null"
         :frame="videoFrame"
         :opacity="wmSettings.opacity"
         :logo-pct="wmSettings.logoPct"

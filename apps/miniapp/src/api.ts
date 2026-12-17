@@ -53,7 +53,7 @@ export interface WatermarkSettings {
   opacity: number;
   logoPct: number;
   urlPct: number;
-  /** Host printed under the logo; "" = logo only. */
+  /** URL printed under the logo; "" = logo only. */
   url: string;
 }
 
