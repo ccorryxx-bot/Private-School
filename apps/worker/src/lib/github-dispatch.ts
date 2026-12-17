@@ -5,6 +5,12 @@ export const PROCESS_VIDEOS_DISPATCH_URL =
   "https://api.github.com/repos/ccorryxx-bot/Private-School/actions/workflows/process-videos.yml/dispatches";
 
 /**
+ * GitHub's REST API rejects any request without a User-Agent (403, plain-text
+ * body). Workers' fetch does not add one, so it is set explicitly.
+ */
+export const GITHUB_USER_AGENT = "private-school-worker";
+
+/**
  * Fires a `workflow_dispatch` (ref `main`) so GitHub Actions picks up a newly
  * queued upload job within seconds. A lost dispatch is retried by the Worker
  * cron (lib/queue-retry.ts); GitHub's own schedule is not relied on.
@@ -21,18 +27,26 @@ export const PROCESS_VIDEOS_DISPATCH_URL =
  * `waitUntil` could be cancelled when the response is returned.
  */
 /**
- * Why GitHub refused, for the log only. GitHub's error body is
- * {"message": "..."} (no secrets), and for a fine-grained token a 403 also
- * names the permission it needed in x-accepted-github-permissions. Both are
- * truncated. The token itself is never read here.
+ * Why GitHub refused, for the log only. GitHub's error body is usually
+ * {"message": "..."}, but some rejections (for example a missing User-Agent)
+ * are plain text, so the raw text is read once and parsed defensively. For a
+ * fine-grained token a 403 also names the permission it needed in
+ * x-accepted-github-permissions. Everything is truncated. The token itself is
+ * never read here.
  */
 async function failureDetail(res: Response): Promise<string> {
   let message = "";
   try {
-    const body = (await res.json()) as { message?: unknown };
-    if (typeof body.message === "string") message = body.message.slice(0, 160);
+    const raw = await res.text();
+    try {
+      const body = JSON.parse(raw) as { message?: unknown };
+      message =
+        typeof body.message === "string" ? body.message.slice(0, 160) : raw.slice(0, 160);
+    } catch {
+      message = raw.slice(0, 160);
+    }
   } catch {
-    // empty or non-JSON body
+    // unreadable body
   }
   const needs = (res.headers.get("x-accepted-github-permissions") ?? "").slice(0, 120);
   return JSON.stringify({ message, needs });
@@ -53,6 +67,9 @@ export async function dispatchProcessPendingWorkflow(
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: "application/vnd.github+json",
+        "User-Agent": GITHUB_USER_AGENT,
+        "X-GitHub-Api-Version": "2022-11-28",
+        "Content-Type": "application/json",
       },
       body: JSON.stringify({ ref: "main" }),
     });
@@ -60,6 +77,7 @@ export async function dispatchProcessPendingWorkflow(
       console.error("github_dispatch_failed", res.status, await failureDetail(res));
       return false;
     }
+    console.log("github_dispatch_ok");
     return true;
   } catch (err) {
     console.error(
