@@ -96,7 +96,7 @@ const ctaLabel = computed(() => {
   return "အခြေအနေကြည့်ရန်";
 });
 
-// Locked state: "Paid" (pink) + the price, shown as two spans in the template.
+// Locked state: "Unlock" (pink) + the price, shown as two spans in the template.
 const ctaLocked = computed(() => firstVideo.value?.state === "locked");
 const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.price.toLocaleString("en-US")} MMK` : ""));
 </script>
@@ -217,7 +217,7 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.pric
       <AppButton :variant="social.enabled && social.showPromo ? 'secondary' : 'primary'" block @click="emit('open', firstVideo)">
         <Icon v-if="firstVideo.state === 'active'" name="play" :size="20" />
         <AnimatedLock v-else :size="20" />
-        <span v-if="ctaLocked"><span class="cta-paid">Paid</span> {{ ctaPrice }}</span>
+        <span v-if="ctaLocked"><span class="cta-unlock">Unlock</span> {{ ctaPrice }}</span>
         <span v-else>{{ ctaLabel }}</span>
       </AppButton>
     </div>
@@ -437,7 +437,7 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.pric
   gap: 14px;
 }
 
-.cta-paid {
+.cta-unlock {
   color: var(--pink);
   font-weight: 700;
 }

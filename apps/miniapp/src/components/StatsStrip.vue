@@ -12,7 +12,7 @@ defineProps<{ views: number; rating: number }>();
   >
     <span class="stat">
       <Icon name="eye" :size="17" />
-      <span>{{ formatK(views) }} ကြည့်ပြီး</span>
+      <span>{{ formatK(views) }} Views</span>
     </span>
     <span class="stat">
       <Icon name="star" :size="17" />
