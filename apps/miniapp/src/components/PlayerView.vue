@@ -205,7 +205,14 @@ const autoResumeAt: number[] = [];
 let blurErrorRecoveryUsed = false;
 let lastSaved = -1;
 let disposed = false;
-let fullErrorRecoveryUsed = false;
+/** A full-layer error recovery is in flight. */
+let recoveringFull = false;
+/** Position of the last error recovery (D43): one reload per spot, never a loop. */
+let recoveredAt = -1;
+/** Gate watch: last position seen near the gate, and since when it has not moved. */
+let gatePos = -1;
+let gatePosSince = 0;
+let gateZoneTimer: number | null = null;
 let lastPlayInfo: PlayInfo | null = null;
 /** The blur layer downloads only when needed (D20 lazy hidden layer). */
 let blurLoaded = false;
@@ -239,6 +246,12 @@ const GATE_EDGE_SEC = 0.08;
 /** A stall / ended / error this close to the gate IS the gate: never a spinner,
  * a retry or a src swap (those cost a network round trip right at the paywall). */
 const GATE_NEAR_SEC = 1;
+/** The last seconds of the free preview: a locked stream that stays stuck or keeps
+ * failing here is the byte cap, so it goes to the paywall instead of reloading (D43). */
+const GATE_ZONE_SEC = 5;
+const GATE_ZONE_STALL_MS = 4000;
+/** Playback not moving this long within GATE_NEAR_SEC of the gate IS the gate. */
+const GATE_FREEZE_MS = 700;
 /** A cold blur layer gets this long to present the gate frame before we swap anyway. */
 const BLUR_READY_TIMEOUT_MS = 4000;
 /** Paid-show wall (owner decision 2026-12-15, mockup A). */
@@ -414,6 +427,10 @@ function resetStall(): void {
   stallSlow.value = false;
   stallLong.value = false;
   stallStartedAtMs = null;
+  if (gateZoneTimer !== null) {
+    window.clearTimeout(gateZoneTimer);
+    gateZoneTimer = null;
+  }
   if (stallSlowTimer !== null) {
     window.clearTimeout(stallSlowTimer);
     stallSlowTimer = null;
@@ -442,6 +459,14 @@ function beginStall(el: HTMLVideoElement | null, kind: "full" | "blur"): void {
   stallLongTimer = window.setTimeout(() => {
     stallLong.value = true;
   }, STALL_RETRY_MS);
+  if (kind === "full" && lockedWithin(stallStartPos, GATE_ZONE_SEC)) {
+    gateZoneTimer = window.setTimeout(endPreview, GATE_ZONE_STALL_MS);
+  }
+}
+
+/** Unpaid viewer at most `zone` seconds before the preview gate (or past it). */
+function lockedWithin(t: number, zone: number): boolean {
+  return !entitled.value && previewSec.value > 0 && t >= previewSec.value - zone;
 }
 
 function endStall(kind: "full" | "blur"): void {
@@ -457,6 +482,11 @@ function endStall(kind: "full" | "blur"): void {
 function onStallRetry(): void {
   if (disposed) return;
   resetStall();
+  // Reloading a byte-capped stream just before the gate replays the same dead end (D43).
+  if (mode.value === "full" && lockedWithin(visibleTime(), GATE_ZONE_SEC)) {
+    endPreview();
+    return;
+  }
   void refreshTokens();
 }
 
@@ -774,8 +804,9 @@ function maybeEndPreview(): boolean {
   if (!f || holding.value || mode.value !== "full" || entitled.value || previewSec.value <= 0) {
     return false;
   }
+  // Never ask `buffered` whether data is left: for a progressive src Chromium
+  // estimates it from bytes, so it reports seconds a capped stream cannot play (D43).
   if (f.currentTime < previewSec.value - GATE_NEAR_SEC) return false;
-  if (!f.ended && (bufferedAheadSec(f) ?? 0) > 0.3) return false;
   endPreview();
   return true;
 }
@@ -792,6 +823,15 @@ function gateTick(): void {
   const f = fullEl.value;
   if (mode.value !== "full" || !f || f.paused) return; // re-armed by onFullPlaying
   if (f.currentTime >= previewSec.value - GATE_EDGE_SEC) {
+    endPreview();
+    return;
+  }
+  // Some WebViews freeze short of the gate without a usable event: watch the clock too.
+  const now = performance.now();
+  if (f.currentTime !== gatePos) {
+    gatePos = f.currentTime;
+    gatePosSince = now;
+  } else if (now - gatePosSince >= GATE_FREEZE_MS && lockedWithin(gatePos, GATE_NEAR_SEC)) {
     endPreview();
     return;
   }
@@ -816,7 +856,8 @@ async function loadInitial(): Promise<void> {
   needsTap.value = false;
   resetStall();
   loadStartedAt = performance.now();
-  fullErrorRecoveryUsed = false;
+  recoveringFull = false;
+  recoveredAt = -1;
   try {
     const info = await loadPlay();
     const f = fullEl.value;
@@ -1223,7 +1264,6 @@ function onBlurWaiting(): void {
   beginStall(blurEl.value, "blur");
 }
 function onFullPlaying(): void {
-  fullErrorRecoveryUsed = false;
   endStall("full");
   playing.value = true;
   needsTap.value = false;
@@ -1262,7 +1302,7 @@ function onFullError(): void {
     void fallbackToMp4("element-error");
     return;
   }
-  if (mode.value !== "full" || holding.value || fullErrorRecoveryUsed) return;
+  if (mode.value !== "full" || holding.value || recoveringFull) return;
   // An error this close to the gate is the byte cap ending (416): that IS the gate.
   // Decide synchronously; the recovery below costs a /play round trip.
   const ef = fullEl.value;
@@ -1270,7 +1310,15 @@ function onFullError(): void {
     endPreview();
     return;
   }
-  fullErrorRecoveryUsed = true;
+  const at = ef ? ef.currentTime : currentTime.value;
+  if (recoveredAt >= 0 && Math.abs(at - recoveredAt) < 2) {
+    // The reload did not get past this spot. Reloading again would loop (D43).
+    if (lockedWithin(at, GATE_ZONE_SEC)) endPreview();
+    else mode.value = "error";
+    return;
+  }
+  recoveredAt = at;
+  recoveringFull = true;
   const wasEntitled = entitled.value;
   void (async () => {
     const t = visibleTime();
@@ -1297,15 +1345,15 @@ function onFullError(): void {
         if (needsSeek) await seekWhenReady(f, t);
         mode.value = "full";
         if (wasPlaying) {
-          try {
-            await f.play();
-          } catch {
+          void f.play().catch(() => {
             needsTap.value = true;
-          }
+          });
         }
       }
     } catch {
       mode.value = "error";
+    } finally {
+      recoveringFull = false;
     }
   })();
 }
