@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import Icon from "./Icon.vue";
+import AnimatedLock from "./AnimatedLock.vue";
 import AppButton from "./AppButton.vue";
 import ReactionBar from "./ReactionBar.vue";
 import StatsStrip from "./StatsStrip.vue";
@@ -92,9 +93,12 @@ const ctaLabel = computed(() => {
   const v = firstVideo.value;
   if (!v) return "";
   if (v.state === "active") return "ကြည့်ရန်";
-  if (v.state === "locked") return `ဖွင့်ရန် — ${v.price.toLocaleString("en-US")} MMK`;
   return "အခြေအနေကြည့်ရန်";
 });
+
+// Locked state: "Paid" (pink) + the price, shown as two spans in the template.
+const ctaLocked = computed(() => firstVideo.value?.state === "locked");
+const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.price.toLocaleString("en-US")} MMK` : ""));
 </script>
 
 <template>
@@ -165,7 +169,7 @@ const ctaLabel = computed(() => {
           <div class="card-title">{{ v.title }}</div>
           <div class="card-meta">
             <span>{{ fmtDuration(v.durationSec) }}</span>
-            <span v-if="v.previewSec > 0">· အခမဲ့ {{ v.previewSec }} စက္ကန့်</span>
+            <span v-if="v.previewSec > 0">· Preview {{ v.previewSec }} စက္ကန့်</span>
             <span class="card-price">{{ fmtPrice(v) }}</span>
           </div>
           <ReactionBar
@@ -211,8 +215,10 @@ const ctaLabel = computed(() => {
       class="catalog-cta"
     >
       <AppButton :variant="social.enabled && social.showPromo ? 'secondary' : 'primary'" block @click="emit('open', firstVideo)">
-        <Icon :name="firstVideo.state === 'active' ? 'play' : 'lock'" :size="20" />
-        <span>{{ ctaLabel }}</span>
+        <Icon v-if="firstVideo.state === 'active'" name="play" :size="20" />
+        <AnimatedLock v-else :size="20" />
+        <span v-if="ctaLocked"><span class="cta-paid">Paid</span> {{ ctaPrice }}</span>
+        <span v-else>{{ ctaLabel }}</span>
       </AppButton>
     </div>
   </div>
@@ -429,6 +435,11 @@ const ctaLabel = computed(() => {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.cta-paid {
+  color: var(--pink);
+  font-weight: 700;
 }
 
 .catalog-cta {

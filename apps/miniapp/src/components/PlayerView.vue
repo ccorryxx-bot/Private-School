@@ -1642,7 +1642,7 @@ onBeforeUnmount(() => {
         </span>
         <template v-if="!entitled && mode === 'full'">
           <span class="chip chip-amber">
-            အခမဲ့ {{ remainingPreview }} စက္ကန့်
+            Preview {{ remainingPreview }} စက္ကန့်
           </span>
           <ActiveViewers
             v-if="SOCIAL_PROOF_CONFIG.enabled && SOCIAL_PROOF_CONFIG.showActiveViewers"

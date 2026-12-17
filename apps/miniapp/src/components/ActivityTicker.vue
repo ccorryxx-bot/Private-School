@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { ActivityItem } from "../socialSeed";
 
 const props = withDefaults(
@@ -8,6 +8,7 @@ const props = withDefaults(
 );
 
 const index = ref(0);
+const prevIndex = computed(() => (index.value - 1 + props.items.length) % Math.max(props.items.length, 1));
 let timer: number | null = null;
 
 watch(
@@ -38,11 +39,17 @@ onBeforeUnmount(() => {
       <b>Recent activity</b>
     </div>
     <span class="sr-only" aria-live="off">{{ items[0] ? `${items[0].maskedName} ${items[0].text}` : "" }}</span>
-    <Transition name="ticker-fade" mode="out-in">
-      <p v-if="items[index]" :key="index" class="ticker-text" aria-hidden="true">
-        {{ items[index].maskedName }} · {{ items[index].text }}
+    <!-- Stacked in one grid cell: the box keeps the height of the longest line. -->
+    <div class="ticker-stack" aria-hidden="true">
+      <p
+        v-for="(it, i) in items"
+        :key="i"
+        class="ticker-text"
+        :class="{ 'is-active': i === index, 'is-prev': i === prevIndex }"
+      >
+        {{ it.maskedName }} · {{ it.text }}
       </p>
-    </Transition>
+    </div>
   </div>
 </template>
 
@@ -82,26 +89,35 @@ onBeforeUnmount(() => {
   }
 }
 
-.ticker-text {
-  margin: 4px 0 0;
-  min-height: 21px;
+.ticker-stack {
+  display: grid;
+  margin-top: 4px;
 }
 
-.ticker-fade-enter-active,
-.ticker-fade-leave-active {
+.ticker-text {
+  grid-area: 1 / 1;
+  margin: 0;
+  min-height: 21px;
+  opacity: 0;
+  transform: translateY(8px);
   transition:
     opacity 250ms var(--ease-out),
     transform 250ms var(--ease-out);
 }
 
-.ticker-fade-enter-from {
-  opacity: 0;
-  transform: translateY(8px);
+.ticker-text.is-prev {
+  transform: translateY(-8px);
 }
 
-.ticker-fade-leave-to {
-  opacity: 0;
-  transform: translateY(-8px);
+.ticker-text.is-active {
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ticker-text {
+    transition: none;
+  }
 }
 
 .sr-only {

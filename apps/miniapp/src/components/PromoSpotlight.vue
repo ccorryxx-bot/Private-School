@@ -60,6 +60,7 @@ const slides = computed<PromoSlide[]>(() => [
 ]);
 
 const index = ref(0);
+const prevIndex = computed(() => (index.value - 1 + slides.value.length) % slides.value.length);
 const paused = ref(false);
 let timer: number | null = null;
 
@@ -99,28 +100,39 @@ function onCta(slideIdx: number): void {
     @focusin="paused = true"
     @focusout="paused = false"
   >
-    <Transition name="promo-slide" mode="out-in">
-      <article :key="index" class="promo-card">
+    <!-- All slides share ONE grid cell, so the box is always as tall as the
+         tallest slide. Swapping slides never changes the page height, which is
+         what made the sticky CTA below jump (the old out-in Transition removed
+         the card for a moment). -->
+    <div class="promo-stack">
+      <article
+        v-for="(s, i) in slides"
+        :key="s.heading"
+        class="promo-card"
+        :class="{ 'is-active': i === index, 'is-prev': i === prevIndex }"
+        :aria-hidden="i !== index"
+        :inert="i !== index || undefined"
+      >
         <div class="promo-top">
-          <span class="badge" :class="`badge-${slides[index].accent}`" aria-hidden="true">
-            <Icon :name="slides[index].icon" :size="26" />
+          <span class="badge" :class="`badge-${s.accent}`" aria-hidden="true">
+            <Icon :name="s.icon" :size="26" />
           </span>
           <div class="promo-head">
-            <h3 class="promo-heading">{{ slides[index].heading }}</h3>
-            <p class="promo-sub">{{ slides[index].sub }}</p>
+            <h3 class="promo-heading">{{ s.heading }}</h3>
+            <p class="promo-sub">{{ s.sub }}</p>
           </div>
         </div>
         <ul class="promo-benefits">
-          <li v-for="b in slides[index].benefits" :key="b">
+          <li v-for="b in s.benefits" :key="b">
             <Icon name="check" :size="17" />
             <span>{{ b }}</span>
           </li>
         </ul>
-        <AppButton variant="primary" class="promo-cta" @click="onCta(index)">
-          {{ slides[index].ctaLabel }}
+        <AppButton variant="primary" class="promo-cta" @click="onCta(i)">
+          {{ s.ctaLabel }}
         </AppButton>
       </article>
-    </Transition>
+    </div>
     <div class="promo-dots">
       <button
         v-for="(s, i) in slides"
@@ -258,20 +270,40 @@ function onCta(slideIdx: number): void {
   transform: translate(-50%, -50%) scale(1.25);
 }
 
-.promo-slide-enter-active,
-.promo-slide-leave-active {
-  transition:
-    opacity 350ms var(--ease-out),
-    transform 350ms var(--ease-out);
+/* Stacked slides: the box keeps the height of the tallest slide. */
+.promo-stack {
+  display: grid;
 }
 
-.promo-slide-enter-from {
+.promo-card {
+  grid-area: 1 / 1;
   opacity: 0;
+  visibility: hidden;
   transform: translateX(28px) scale(0.98);
+  transition:
+    opacity 200ms var(--ease-out),
+    transform 350ms var(--ease-out),
+    visibility 0s linear 350ms;
 }
 
-.promo-slide-leave-to {
-  opacity: 0;
+.promo-card.is-prev {
   transform: translateX(-28px) scale(0.98);
+}
+
+.promo-card.is-active {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition:
+    opacity 300ms var(--ease-out) 120ms,
+    transform 350ms var(--ease-out),
+    visibility 0s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .promo-card,
+  .promo-card.is-active {
+    transition: none;
+  }
 }
 </style>
