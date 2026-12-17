@@ -7,7 +7,7 @@
 
 import { notifyAdminsPendingTopup } from "../bot/handlers";
 import type { Env } from "../env";
-import { deriveUserVideoState, normalizeTxnId } from "../lib/entitlements";
+import { deriveUserVideoState } from "../lib/entitlements";
 import { requireUser } from "../lib/guard";
 import { HttpError, json, readJson } from "../lib/http";
 import { getPaymentInfo } from "../lib/settings";
@@ -19,6 +19,7 @@ import {
   getBalance,
   isTopupProvider,
   latestTopup,
+  normalizeTopupTxn,
   TOPUP_EXPIRY_SEC,
   TOPUP_MAX_MMK,
   TOPUP_MIN_MMK,
@@ -36,8 +37,9 @@ export const TOPUP_STATE_ROUTE_RE = /^\/api\/topups\/(\d{1,12})\/state$/;
  *    server-side (never trusted from the client); admin confirm credits it AND buys the
  *    video in the same decision, so nothing is left on the account.
  * The user paid KBZ Pay / Wave out of band; only an admin decision (dashboard or the
- * bot's tc:/tr: callback) moves money, and an undecided request auto-cancels after
- * 10 minutes. Banned users never reach the body parse (requireUser 403s first).
+ * shared admin bot's ps_ok:/ps_no: tap via admin-router, or the main bot's tc:/tr:)
+ * moves money, and an undecided request auto-cancels after 10 minutes.
+ * KBZ Pay / Wave txn ids are digits only (Worker-enforced, see normalizeTopupTxn). Banned users never reach the body parse (requireUser 403s first).
  */
 export async function handleCreateTopup(
   req: Request,
@@ -80,8 +82,9 @@ export async function handleCreateTopup(
     amountMmk = rawAmount;
   }
 
-  const txnRef = normalizeTxnId(body.txnId);
-  if (!txnRef) throw new HttpError(400, "bad_txn_id");
+  const txn = normalizeTopupTxn(body.txnId, provider);
+  if (!txn.ok) throw new HttpError(400, txn.error);
+  const txnRef = txn.txnRef;
 
   const result = await createTopup(env.DB, {
     tgId: user.tg_id,
@@ -100,9 +103,10 @@ export async function handleCreateTopup(
 
   // Best effort — a failed Telegram call must never block the flow (rule 18);
   // admins also see the request in the dashboard queue and via /pending in the bot.
+  // The notice goes out through the shared admin bot (admin-router), never the main bot.
   try {
     const pending = await findPendingTopupRow(env.DB, result.id);
-    if (pending) await notifyAdminsPendingTopup(deps.api, pending);
+    if (pending) await notifyAdminsPendingTopup(deps.routerApi, pending);
   } catch (err) {
     console.warn(
       "topup_notify_failed",

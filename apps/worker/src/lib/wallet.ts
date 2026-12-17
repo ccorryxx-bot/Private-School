@@ -7,7 +7,7 @@
  * balance_mmk >= amount is the gate, so concurrent buys cannot overdraw.
  */
 
-import { expireEntitlement } from "./entitlements";
+import { expireEntitlement, normalizeTxnId } from "./entitlements";
 
 /** Sane bounds for a manual top-up (change here + docs if the owner vetoes). */
 export const TOPUP_MIN_MMK = 1_000;
@@ -22,6 +22,32 @@ export type TopupProvider = "kbz" | "wave";
 
 export function isTopupProvider(value: unknown): value is TopupProvider {
   return value === "kbz" || value === "wave";
+}
+
+/** KBZ Pay and Wave receipts are plain numbers, so their txn id must be digits only. */
+const DIGITS_ONLY_PROVIDERS: readonly TopupProvider[] = ["kbz", "wave"];
+const DIGITS_TXN_RE = /^\d{4,64}$/;
+
+export type TopupTxnCheck =
+  | { ok: true; txnRef: string }
+  | { ok: false; error: "bad_txn_id" | "txn_digits_only" };
+
+/**
+ * Validates and normalizes the txn id of a manual payment (CLAUDE rule 7). The mini app also filters
+ * the input, but the client is untrusted, so the Worker is the real gate. `txn_digits_only` is a
+ * separate code so the app can show "Number သာ ထည့်ပါ"; length problems stay `bad_txn_id`.
+ * Surrounding whitespace is trimmed; anything else that is not 0-9 is refused.
+ */
+export function normalizeTopupTxn(raw: unknown, provider: TopupProvider): TopupTxnCheck {
+  if (typeof raw !== "string") return { ok: false, error: "bad_txn_id" };
+  const trimmed = raw.trim();
+  if (!DIGITS_ONLY_PROVIDERS.includes(provider)) {
+    const legacy = normalizeTxnId(trimmed);
+    return legacy ? { ok: true, txnRef: legacy } : { ok: false, error: "bad_txn_id" };
+  }
+  if (trimmed === "") return { ok: false, error: "bad_txn_id" };
+  if (/\D/.test(trimmed)) return { ok: false, error: "txn_digits_only" };
+  return DIGITS_TXN_RE.test(trimmed) ? { ok: true, txnRef: trimmed } : { ok: false, error: "bad_txn_id" };
 }
 
 /** Everything an admin needs to decide one payment (dashboard card + bot message). */

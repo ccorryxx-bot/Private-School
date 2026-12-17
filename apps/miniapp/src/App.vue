@@ -523,6 +523,12 @@ async function onSubmitTopup(provider: TopupProvider): Promise<void> {
     showAlert("ပြေစာ iD ထည့်သွင်းပါ");
     return;
   }
+  // KBZ Pay / Wave receipts are numbers only (the Worker checks again: txn_digits_only).
+  if (!/^\d+$/.test(txnId)) {
+    hapticError();
+    showAlert("Number သာ ထည့်ပါ");
+    return;
+  }
   const video = topupMode.value === "video" ? selected.value : null;
   let amount = 0;
   if (!video) {
@@ -558,6 +564,9 @@ async function onSubmitTopup(provider: TopupProvider): Promise<void> {
         break;
       case "bad_txn_id":
         topupError.value = "txn id ပုံစံ မမှန်ဘူး";
+        break;
+      case "txn_digits_only":
+        topupError.value = "Number သာ ထည့်ပါ";
         break;
       case "rate_limited":
         topupError.value = "ခဏစောင့်ပြီး ပြန်ကြိုးစားပါ";

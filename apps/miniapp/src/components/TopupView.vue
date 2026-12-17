@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref } from "vue";
 import AppButton from "./AppButton.vue";
 import Icon from "./Icon.vue";
-import { copyText, hapticError, hapticSelection, hapticSuccess } from "../telegram";
+import { copyText, hapticError, hapticSelection, hapticSuccess, showAlert } from "../telegram";
 import type { PaidState, PaymentInfo, TopupProvider } from "../api";
 import StarsPay from "./StarsPay.vue";
 import starsLogo from "../assets/pay/stars.webp";
@@ -48,6 +48,34 @@ const number = computed(() => {
   if (method.value === "wave") return props.paymentInfo.waveNumber;
   return "";
 });
+
+/**
+ * KBZ Pay and Wave receipts are plain numbers. The box keeps digits only and warns the moment
+ * anything else is typed or pasted. Cosmetic only: the Worker enforces it again (txn_digits_only).
+ * Whitespace is dropped silently (a pasted receipt often carries a trailing space).
+ */
+const NUMBER_ONLY_MSG = "Number သာ ထည့်ပါ";
+const ALERT_GAP_MS = 1500;
+let lastAlertAt = 0;
+
+function onTxnInput(e: Event): void {
+  // Do not rewrite the field while an IME is composing; compositionend runs this again.
+  if ((e as InputEvent).isComposing) return;
+  const el = e.target as HTMLInputElement;
+  const noSpace = el.value.replace(/\s+/g, "");
+  const digits = noSpace.replace(/\D+/g, "");
+  if (el.value !== digits) el.value = digits;
+  txn.value = digits;
+  if (digits !== noSpace) {
+    hapticError();
+    // A second native popup while one is open throws and would fall back to window.alert.
+    const now = Date.now();
+    if (now - lastAlertAt > ALERT_GAP_MS) {
+      lastAlertAt = now;
+      showAlert(NUMBER_ONLY_MSG);
+    }
+  }
+}
 
 function onFormSubmit(): void {
   if (method.value && method.value !== "stars") emit("submit", method.value);
@@ -187,14 +215,16 @@ onBeforeUnmount(() => {
             <label class="field-label" for="topup-txn">Payment Txn ID</label>
             <input
               id="topup-txn"
-              v-model="txn"
+              :value="txn"
               class="text-input"
               type="text"
-              inputmode="text"
+              inputmode="numeric"
+              maxlength="64"
               autocomplete="off"
-              autocapitalize="characters"
               spellcheck="false"
               placeholder="ပြေစာ ၅ လုံးထည့်ပါ"
+              @input="onTxnInput"
+              @compositionend="onTxnInput"
             />
           </div>
         </div>

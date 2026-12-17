@@ -100,11 +100,16 @@ export async function notifyAdminsPending(api: TgApi, p: PendingRow): Promise<vo
 const PROVIDER_NAME = { kbz: "KBZ Pay", wave: "Wave Money" } as const;
 const LABEL_NAME = { "ai-generation": "AI Generation", classic: "Classic", honors: "Honors" } as const;
 
+/** "tst ac {@testing_IsR} (9133071497)"; the name and {@username} parts are skipped when unknown. */
+export function formatAccount(t: Pick<PendingTopupRow, "first_name" | "username" | "tg_id">): string {
+  const parts = [t.first_name?.trim(), t.username ? `{@${t.username}}` : ""].filter(Boolean);
+  return `${parts.length > 0 ? `${parts.join(" ")} ` : ""}(${t.tg_id})`;
+}
+
 export function formatPendingTopup(t: PendingTopupRow): string {
-  const name = t.first_name ? `${t.first_name} ` : "";
   const lines = [
     `${t.video_id ? "Video payment" : "Top-up"} #${t.id}`,
-    `Account: ${name}${who(t.username, t.tg_id)}`,
+    `Account: ${formatAccount(t)}`,
     `Provider: ${t.provider ? PROVIDER_NAME[t.provider] : "-"}`,
     `Txn: ${t.txn_ref}`,
     `Amount: ${t.amount_mmk} MMK`,
@@ -117,6 +122,7 @@ export function formatPendingTopup(t: PendingTopupRow): string {
   return lines.join("\n");
 }
 
+/** Buttons for the MAIN bot (/pending list). Handled by the main bot webhook. */
 export function topupButtons(id: number) {
   return [
     [
@@ -126,11 +132,42 @@ export function topupButtons(id: number) {
   ];
 }
 
-/** Used by the top-up flow to alert every admin about a new pending top-up. */
-export async function notifyAdminsPendingTopup(api: TgApi, t: PendingTopupRow): Promise<void> {
+/**
+ * Buttons for the shared admin bot. admin-router matches the ps_ok:/ps_no: prefixes and forwards the
+ * tap to POST /api/telegram/admin-actions. Prefixes must stay in sync with admin-router/src/routes.ts.
+ */
+export const ROUTER_CB_RE = /^(ps_ok|ps_no):(\d{1,12})$/;
+
+export function routerTopupButtons(id: number) {
+  return [
+    [
+      { text: "✅ Confirm", callback_data: `ps_ok:${id}` },
+      { text: "❌ Reject", callback_data: `ps_no:${id}` },
+    ],
+  ];
+}
+
+/** The message every admin gets when a payment request arrives (shared admin bot only). */
+export function formatTopupNotice(t: PendingTopupRow): string {
+  return `Payment Request Received!\n\n${formatPendingTopup(t)}`;
+}
+
+/**
+ * Alerts every admin about a new pending payment through the SHARED admin bot (admin-router).
+ * The main bot is never used for this notice: with no router client configured nothing is sent
+ * (logged), and admins can still decide from the dashboard queue or /pending in the main bot.
+ */
+export async function notifyAdminsPendingTopup(
+  api: TgApi | null | undefined,
+  t: PendingTopupRow,
+): Promise<void> {
+  if (!api) {
+    console.error("admin_router_bot_not_configured", JSON.stringify({ topupId: t.id }));
+    return;
+  }
   for (const adminId of ADMIN_IDS) {
     try {
-      await api.sendMessage(adminId, formatPendingTopup(t), { buttons: topupButtons(t.id) });
+      await api.sendMessage(adminId, formatTopupNotice(t), { buttons: routerTopupButtons(t.id) });
     } catch (err) {
       // one unreachable admin must not block the others
       console.warn(
@@ -371,8 +408,30 @@ export async function handleUpdate(
   }
 }
 
+type TgCallback = NonNullable<TgUpdate["callback_query"]>;
+
+/**
+ * Answers the tap and rewrites the message with the outcome. Editing without reply_markup removes
+ * the buttons, so a second tap is impossible (and the decision itself is idempotent anyway).
+ * `api` must be the bot that OWNS the message: the main bot for tc:/tr:, the shared bot for ps_*.
+ */
+async function finishCallback(api: TgApi, cb: TgCallback, id: number, result: string): Promise<void> {
+  await api.answerCallbackQuery(cb.id, result);
+  if (cb.message) {
+    try {
+      await api.editMessageText(cb.message.chat.id, cb.message.message_id, `${cb.message.text ?? `#${id}`}\n\n${result} (${cb.from.id})`);
+    } catch (err) {
+      // message may be unchanged or too old to edit; the decision itself already applied
+      console.warn(
+        "callback_edit_failed",
+        JSON.stringify({ entitlementId: id, name: err instanceof Error ? err.name : "unknown" }),
+      );
+    }
+  }
+}
+
 async function handleCallback(
-  cb: NonNullable<TgUpdate["callback_query"]>,
+  cb: TgCallback,
   env: Env,
   deps: BotDeps,
   now: number,
@@ -395,16 +454,44 @@ async function handleCallback(
       ? await decide(env, deps, id, prefix === "cf" ? "active" : "rejected", cb.from.id, now)
       : await applyTopupDecision(env, deps, id, prefix === "tc" ? "confirmed" : "rejected", cb.from.id, now);
 
-  await api.answerCallbackQuery(cb.id, result);
-  if (cb.message) {
-    try {
-      await api.editMessageText(cb.message.chat.id, cb.message.message_id, `${cb.message.text ?? `#${id}`}\n\n${result} (${cb.from.id})`);
-    } catch (err) {
-      // message may be unchanged or too old to edit; the decision itself already applied
-      console.warn(
-        "callback_edit_failed",
-        JSON.stringify({ entitlementId: id, name: err instanceof Error ? err.name : "unknown" }),
-      );
-    }
+  await finishCallback(api, cb, id, result);
+}
+
+/**
+ * An admin tap on the payment notice, forwarded by admin-router (ps_ok:/ps_no:). The router only
+ * routes; the admin check, the decision and the idempotency live here. The paying user is told
+ * through the main bot (deps.api), while the tap is answered and the notice edited through the
+ * shared bot (deps.routerApi), because that bot owns the message.
+ */
+export async function handleRouterCallback(
+  cb: TgCallback,
+  env: Env,
+  deps: BotDeps,
+  now: number,
+): Promise<void> {
+  const api = deps.routerApi;
+  if (!api) {
+    console.error("admin_router_bot_not_configured", JSON.stringify({ action: "tap" }));
+    return;
   }
+  // Non-admins get no reply, so the buttons stay hidden (rule 13).
+  if (!isAdmin(cb.from.id)) {
+    await api.answerCallbackQuery(cb.id);
+    return;
+  }
+  const match = ROUTER_CB_RE.exec(cb.data ?? "");
+  if (!match) {
+    await api.answerCallbackQuery(cb.id);
+    return;
+  }
+  const id = Number(match[2]);
+  const result = await applyTopupDecision(
+    env,
+    deps,
+    id,
+    match[1] === "ps_ok" ? "confirmed" : "rejected",
+    cb.from.id,
+    now,
+  );
+  await finishCallback(api, cb, id, result);
 }

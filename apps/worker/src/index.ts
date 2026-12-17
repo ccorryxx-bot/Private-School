@@ -21,6 +21,7 @@ import { apiServerTiming, logApiTiming, withDbMetrics, type DbMetrics } from "./
 import { handleHls, HLS_ROUTE_RE } from "./routes/hls";
 import {
   defaultDeps,
+  handleRouterAdminActions,
   handleSetup,
   handleWebhook,
   type Deps,
@@ -40,6 +41,8 @@ const routes: Record<string, Handler> = {
   "POST /api/progress": handleProgress,
   "GET /api/videos": handleCatalog,
   "GET /tg/setup": handleSetup,
+  // admin-router forwards payment-notice taps here (header-secret protected).
+  "POST /api/telegram/admin-actions": handleRouterAdminActions,
 };
 
 const WEBHOOK_PREFIX = "/tg/webhook/";

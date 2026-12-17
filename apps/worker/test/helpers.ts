@@ -223,6 +223,6 @@ export class FakeTgApi implements TgApi {
 }
 
 /** Deps for the Worker. Extra bots have no API client: they are ids only. */
-export function makeDeps(api: FakeTgApi): BotDeps {
-  return { api };
+export function makeDeps(api: FakeTgApi, routerApi: FakeTgApi | null = null): BotDeps {
+  return { api, routerApi };
 }

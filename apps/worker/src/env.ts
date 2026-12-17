@@ -4,6 +4,13 @@ export interface Env {
   MEDIA?: R2Bucket;
   /** Telegram bot token (secret). */
   BOT_TOKEN: string;
+  /** Token (secret) of the shared admin bot whose webhook is the admin-router Worker.
+   *  Used ONLY to send the payment notice to admins and to answer/edit their taps.
+   *  Absent = no admin notice is sent (it never falls back to the main bot). */
+  ROUTER_BOT_TOKEN?: string;
+  /** Secret that admin-router presents in x-telegram-bot-api-secret-token when it forwards an
+   *  admin tap to POST /api/telegram/admin-actions. Same value as the router's SECRET_PS. */
+  ROUTER_HANDLER_SECRET?: string;
   /** Optional override. When absent, the session key is derived from BOT_TOKEN. */
   SESSION_SECRET?: string;
   /** Hex Ed25519 public key used to verify initData signatures. Defaults to Telegram production. */

@@ -63,6 +63,8 @@ npm run deploy
 18. Admin commands exist on the main bot only. Notifications are best effort and never block an unlock.
 19. Live bots are capped at 20 including main (`MAX_BOTS_TOTAL`).
 20. Tests run the real migration SQL through `node:sqlite`. Add a test for every new query.
+21. The payment notice goes only through the shared admin bot (`ROUTER_BOT_TOKEN`, wrangler secret) via admin-router, with `ps_ok:`/`ps_no:` buttons; never through the main bot. `POST /api/telegram/admin-actions` requires the `ROUTER_HANDLER_SECRET` header (wrong = 404), then the `ADMIN_IDS` check. Keep the prefixes in sync with admin-router `src/routes.ts`.
+22. KBZ Pay and Wave txn ids are digits only (4-64). The Worker enforces it; the mini app filter is cosmetic.
 
 ## UI direction
 

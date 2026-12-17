@@ -17,3 +17,7 @@ ENVIRONMENT=development
 # R2_S3_ENDPOINT=https://<account>.r2.cloudflarestorage.com
 # R2_S3_ACCESS_KEY_ID=replace-with-dedicated-r2-token-access-key
 # R2_S3_SECRET_ACCESS_KEY=replace-with-dedicated-r2-token-secret
+# Shared admin bot (admin-router): payment notice + Confirm/Reject taps (D49).
+# Unset = no admin notice is sent (it never falls back to the main bot).
+# ROUTER_BOT_TOKEN=123456:replace-with-shared-admin-bot-token
+# ROUTER_HANDLER_SECRET=replace-with-same-value-as-admin-router-SECRET_PS
