@@ -1420,6 +1420,7 @@ onBeforeUnmount(() => {
     <div
       ref="stageEl"
       class="player-stage"
+      @contextmenu.prevent
       :class="{ unlocking, 'fit-cover': fitCover, 'wall-tight': wallTight }"
       :style="{ '--blur-extra': `${blurExtraPx}px` }"
     >
@@ -1432,6 +1433,11 @@ onBeforeUnmount(() => {
       </div>
       <video
         ref="blurEl"
+        controlslist="nodownload noremoteplayback"
+        disablePictureInPicture
+        disableRemotePlayback
+        x-webkit-airplay="deny"
+        @contextmenu.prevent
         class="player-video"
         :class="{ 'is-hidden': mode === 'full' || mode === 'loading' }"
         muted
@@ -1450,6 +1456,11 @@ onBeforeUnmount(() => {
       />
       <video
         ref="fullEl"
+        controlslist="nodownload noremoteplayback"
+        disablePictureInPicture
+        disableRemotePlayback
+        x-webkit-airplay="deny"
+        @contextmenu.prevent
         class="player-video player-full"
         :class="{ 'is-hidden': mode === 'blur' || mode === 'loading', 'is-holding': holding }"
         :poster="posterSrc ?? undefined"

@@ -42,6 +42,40 @@ body {
   min-height: 100dvh;
 }
 
+/* D50: no text selection, no long-press callout, no media drag/download popup.
+   Set on the roots only: user-select and -webkit-touch-callout inherit. */
+html,
+body,
+#app {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Inputs must stay usable (iOS Safari cannot type into user-select:none inputs). */
+input,
+textarea {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+img,
+video,
+canvas,
+svg {
+  -webkit-user-drag: none;
+  user-drag: none;
+  -webkit-touch-callout: none;
+}
+
+/* Taps pass through to the parent button/card; the media itself is never the
+   long-press target, so WebView has no image/video to offer a download for. */
+img,
+video {
+  pointer-events: none;
+}
+
 button {
   font-family: inherit;
 }
