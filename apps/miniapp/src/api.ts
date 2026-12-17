@@ -139,6 +139,18 @@ export interface PlayInfo {
   logoBottomPct?: number;
   logoRightPct?: number;
   window: { startedAt: number | null; expiresAt: number | null };
+  /**
+   * Adaptive HLS ladder (D38). Present only when a ladder exists AND the server's
+   * rollout reaches this viewer; `previewSec` here is the effective free preview on
+   * the 2s segment grid (up to one segment shorter than the top-level previewSec).
+   */
+  hls?: {
+    url: string;
+    tokenExpiresAt: number;
+    segSec: number;
+    previewSec: number;
+    rungs: string[];
+  } | null;
 }
 
 export class ApiError extends Error {

@@ -12,6 +12,7 @@ import {
   type PlayInfo,
 } from "../api";
 import { hapticSuccess } from "../telegram";
+import { attachHls, tokenOf, type HlsHandle } from "../hlsPlayer";
 import { computeContainRect, computeLogoBoxPx, type Rect } from "../logoGeometry";
 
 /**
@@ -215,6 +216,10 @@ let blurAssignedUrl = "";
 let blurParked = false;
 let gateRaf = 0;
 let holdStartedAt = 0;
+/** Adaptive HLS on the full layer (D38). null = the progressive MP4 is playing. */
+let hlsHandle: HlsHandle | null = null;
+/** A failed HLS start/stream is not retried in this session: the MP4 carries it. */
+let hlsFailed = false;
 let loadStartedAt = 0;
 let stallStartedAtMs: number | null = null;
 let stallStartPos = 0;
@@ -223,6 +228,7 @@ let stallLongTimer: number | null = null;
 
 const TOKEN_REFRESH_MARGIN_SEC = 30;
 const FIRST_FRAME_TIMEOUT_MS = 8000;
+const HLS_FIRST_FRAME_TIMEOUT_MS = 15000;
 const STALL_SLOW_MS = 5000;
 const STALL_RETRY_MS = 10000;
 /** Park the hidden blur layer on the gate this long before the preview ends. */
@@ -492,7 +498,7 @@ async function loadPlay(): Promise<PlayInfo> {
   const info = await fetchPlay(props.video.id);
   // window is non-null exactly when the server considers us entitled.
   entitled.value = info.window.expiresAt !== null;
-  previewSec.value = info.previewSec;
+  previewSec.value = effectivePreviewSec(info);
   durationSec.value = info.durationSec;
   durationShown.value = info.durationSec;
   lastPlayInfo = info;
@@ -500,9 +506,83 @@ async function loadPlay(): Promise<PlayInfo> {
   return info;
 }
 
-function applyFullSource(info: PlayInfo): void {
+/** The free preview the player should honour: the segment-grid value while HLS is in play. */
+function effectivePreviewSec(info: PlayInfo): number {
+  return info.hls && !hlsFailed ? info.hls.previewSec : info.previewSec;
+}
+
+function teardownHls(): void {
+  hlsHandle?.destroy();
+  hlsHandle = null;
+}
+
+/**
+ * Point the full layer at this play info: HLS when the server offers a ladder and
+ * this device can use it, the progressive MP4 otherwise. `startAt` is where playback
+ * should be. Returns true when the caller must still seek the element itself (MP4,
+ * native HLS); false when hls.js already owns the position (D38).
+ * how = "refresh": only the tokens changed, so hls.js just takes the new token and the
+ * buffer is untouched; "load": the source itself changes (first load, purchase).
+ */
+async function applyFullSource(
+  info: PlayInfo,
+  startAt: number,
+  how: "load" | "refresh" = "load",
+  mp4Only = false,
+): Promise<boolean> {
   const f = fullEl.value;
-  if (f) f.src = absUrl(info.fullUrl);
+  if (!f) return false;
+  if (!mp4Only && info.hls && !hlsFailed) {
+    const url = absUrl(info.hls.url);
+    if (hlsHandle) {
+      if (how === "refresh" && hlsHandle.kind === "mse") {
+        hlsHandle.setToken(tokenOf(info.hls.url));
+        return false;
+      }
+      hlsHandle.reload(url, startAt);
+      return hlsHandle.kind === "native";
+    }
+    const handle = await attachHls(f, url, {
+      startAt,
+      onFatal: (reason) => {
+        void fallbackToMp4(reason);
+      },
+      onLevel: (level) => perfLog("hls-level", level),
+    });
+    if (handle) {
+      hlsHandle = handle;
+      perfLog("hls-start", { kind: handle.kind, startAt: Math.round(startAt) });
+      return handle.kind === "native";
+    }
+    hlsFailed = true;
+    previewSec.value = info.previewSec;
+  }
+  teardownHls();
+  f.src = absUrl(info.fullUrl);
+  return true;
+}
+
+/** HLS broke (or never started): carry on from the same spot on the progressive MP4. */
+async function fallbackToMp4(reason: string): Promise<void> {
+  const info = lastPlayInfo;
+  const f = fullEl.value;
+  if (disposed || !info || !f || hlsFailed) return;
+  hlsFailed = true;
+  perfLog("hls-fallback", { reason });
+  const loading = mode.value === "loading";
+  const t = loading ? currentTime.value : visibleTime();
+  const wasPlaying = loading || (!userPaused.value && (isPlayingNow() || playing.value));
+  teardownHls();
+  previewSec.value = info.previewSec;
+  f.src = absUrl(info.fullUrl);
+  await seekWhenReady(f, t);
+  if (wasPlaying && !holding.value && mode.value !== "blur") {
+    try {
+      await f.play();
+    } catch {
+      needsTap.value = true;
+    }
+  }
 }
 
 /**
@@ -547,7 +627,9 @@ async function refreshTokens(): Promise<void> {
     const f = fullEl.value;
     const b = blurEl.value;
     if (!f || !b) return;
-    applyFullSource(info);
+    // hls.js takes the new token without touching its buffer; only the MP4 and native
+    // HLS swap src and need the seek / play below (D38).
+    const needsSeek = await applyFullSource(info, t, "refresh");
     // Only swap the blur src if it is already in play; a hidden, never-loaded
     // blur layer must not start downloading just because tokens refreshed.
     if (blurLoaded || wasMode === "blur") {
@@ -556,17 +638,17 @@ async function refreshTokens(): Promise<void> {
     currentTime.value = t;
     if (wasMode === "blur") {
       await seekWhenReady(b, t);
-      void seekWhenReady(f, t);
+      if (needsSeek) void seekWhenReady(f, t);
       if (wasPlaying) void b.play().catch(() => undefined);
     } else {
-      await seekWhenReady(f, t);
+      if (needsSeek) await seekWhenReady(f, t);
       if (blurLoaded) {
         // Locked viewer: keep the warm blur parked ON the gate, not at the full layer's time.
         const park = !entitled.value && previewSec.value > 0;
         void seekWhenReady(b, park ? previewSec.value : t);
         blurParked = park;
       }
-      if (wasPlaying) {
+      if (wasPlaying && needsSeek) {
         try {
           await f.play();
         } catch {
@@ -740,17 +822,18 @@ async function loadInitial(): Promise<void> {
     const f = fullEl.value;
     const b = blurEl.value;
     if (!f || !b) throw new Error("player elements missing");
-    applyFullSource(info);
+    // previewSec is the effective gate (segment grid while HLS is offered, D38).
+    const gate = previewSec.value;
     const previewUsed =
       !entitled.value &&
-      info.previewSec > 0 &&
-      (info.resumePositionSec >= info.previewSec - GATE_NEAR_SEC || wasPreviewUsed(props.video.id));
+      gate > 0 &&
+      (info.resumePositionSec >= gate - GATE_NEAR_SEC || wasPreviewUsed(props.video.id));
     // A used preview never replays: re-entry lands on the blur at or after the gate.
-    const resume = previewUsed
-      ? Math.max(info.resumePositionSec, info.previewSec)
-      : info.resumePositionSec;
+    const resume = previewUsed ? Math.max(info.resumePositionSec, gate) : info.resumePositionSec;
     currentTime.value = resume;
     lastSaved = resume;
+    // A locked viewer past the preview never needs the paid layer's stream, so it stays on the MP4.
+    const needsSeek = await applyFullSource(info, resume, "load", previewUsed);
     if (previewUsed) {
       // Locked viewer with a used preview: start on the blurred layer.
       ensureBlurLoaded(info);
@@ -777,12 +860,19 @@ async function loadInitial(): Promise<void> {
       emit("need-payment");
       return;
     }
-    await seekWhenReady(f, resume);
-    const frameP = waitForFirstFrame(f, FIRST_FRAME_TIMEOUT_MS);
+    if (needsSeek) await seekWhenReady(f, resume);
+    // HLS needs the manifest, a level playlist, the init and a segment before a frame:
+    // give it longer, then fall back to the MP4 instead of failing the load.
+    const frameP = waitForFirstFrame(f, hlsHandle ? HLS_FIRST_FRAME_TIMEOUT_MS : FIRST_FRAME_TIMEOUT_MS);
     void f.play().catch(() => {
       needsTap.value = true;
     });
-    if (!(await frameP)) {
+    let gotFrame = await frameP;
+    if (!gotFrame && hlsHandle) {
+      await fallbackToMp4("first-frame-timeout");
+      gotFrame = await waitForFirstFrame(f, FIRST_FRAME_TIMEOUT_MS);
+    }
+    if (!gotFrame) {
       mode.value = "error";
       return;
     }
@@ -811,8 +901,8 @@ async function unlock(): Promise<void> {
   const b = blurEl.value;
   if (!f || !b) return;
   entitled.value = true; // parent verified via /state; play may race the window row
-  applyFullSource(info);
-  await seekWhenReady(f, t);
+  const needsSeek = await applyFullSource(info, t, "load");
+  if (needsSeek) await seekWhenReady(f, t);
   if (blurLoaded) void seekWhenReady(b, t);
   b.pause();
   holding.value = false;
@@ -1167,6 +1257,11 @@ function onBlurCanPlay(): void {
  * continue; no longer entitled -> drop to blur and tell the app (expired).
  */
 function onFullError(): void {
+  if (hlsHandle && !holding.value) {
+    // An element error under HLS is not the byte cap: switch to the MP4 and carry on.
+    void fallbackToMp4("element-error");
+    return;
+  }
   if (mode.value !== "full" || holding.value || fullErrorRecoveryUsed) return;
   // An error this close to the gate is the byte cap ending (416): that IS the gate.
   // Decide synchronously; the recovery below costs a /play round trip.
@@ -1196,10 +1291,10 @@ function onFullError(): void {
           return;
         }
       }
-      applyFullSource(info);
+      const needsSeek = await applyFullSource(info, t, "load");
       const f = fullEl.value;
       if (f) {
-        await seekWhenReady(f, t);
+        if (needsSeek) await seekWhenReady(f, t);
         mode.value = "full";
         if (wasPlaying) {
           try {
@@ -1233,6 +1328,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   disposed = true;
+  teardownHls();
   stopGateWatch();
   resetStall();
   clearTokenTimer();
