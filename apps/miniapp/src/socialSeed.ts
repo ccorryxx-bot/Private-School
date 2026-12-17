@@ -115,20 +115,21 @@ interface ActivitySeedEntry {
 
 /** Curated recent-activity pool; names are masked before render. */
 const ACTIVITY_SEED: ActivitySeedEntry[] = [
-  { name: "Aungthet", action: "ဝယ်ယူလိုက်သည်", minutesAgo: 2, withAmount: true },
-  { name: "Khineko", action: "preview ကြည့်ပြီးနောက် ဖွင့်လိုက်သည်", minutesAgo: 5, withAmount: false },
-  { name: "Maynandar", action: "❤️ reaction ပေးလိုက်သည်", minutesAgo: 8, withAmount: false },
-  { name: "Thura", action: "ဝယ်ယူလိုက်သည်", minutesAgo: 13, withAmount: true },
-  { name: "Nanda", action: "preview ကြည့်ပြီးနောက် ဖွင့်လိုက်သည်", minutesAgo: 19, withAmount: false },
-  { name: "Zwehtet", action: "ဝယ်ယူလိုက်သည်", minutesAgo: 27, withAmount: true },
+  { name: "Aungthet", action: "bought", minutesAgo: 2, withAmount: true },
+  { name: "Khineko", action: "unlocked after Preview", minutesAgo: 5, withAmount: false },
+  { name: "Maynandar", action: "reacted ❤️", minutesAgo: 8, withAmount: false },
+  { name: "Thura", action: "bought", minutesAgo: 13, withAmount: true },
+  { name: "Nanda", action: "unlocked after Preview", minutesAgo: 19, withAmount: false },
+  { name: "Zwehtet", action: "bought", minutesAgo: 27, withAmount: true },
 ];
 
 export function buildActivityItems(video: CatalogVideo): ActivityItem[] {
   return ACTIVITY_SEED.map((e) => {
-    const amount = e.withAmount ? ` — ${video.price.toLocaleString("en-US")} MMK` : "";
+    const amount = e.withAmount ? ` ${video.price.toLocaleString("en-US")} MMK` : "";
     return {
       maskedName: maskName(e.name),
-      text: `${video.title} ${e.action}${amount} · ${formatMinutesAgo(e.minutesAgo)}`,
+      // Short English line: "bought 5,999 MMK · 2 min ago" (the title is left out on purpose).
+      text: `${e.action}${amount} · ${formatMinutesAgo(e.minutesAgo)}`,
     };
   });
 }
