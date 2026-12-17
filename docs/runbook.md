@@ -16,6 +16,10 @@ Fallback (manual): `apps/miniapp` တွင် `VITE_API_BASE=https://private-sc
 worker deploy မတိုင်မီ `npx wrangler d1 migrations apply private-school --remote`
 ကို အရင် မောင်းပါ။
 
+Admin dashboard သည် main သို့ `apps/admin/**` push လျှင် `.github/workflows/deploy-admin.yml`
+ဖြင့် auto deploy ဖြစ်သည် (D41; mini app နှင့် secret `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`,
+`API_BASE` တူတူသုံး)။ အထက်ပါ `private-school-admin` command သည် fallback သာ ဖြစ်သည်။
+
 > `<...>` သည် ဖြည့်ရမည့် တန်ဖိုးဖြစ်သည်။ SQL များကို မပြောင်းလဲမီ အမြဲ
 > `SELECT` ဖြင့် အရင်စစ်ပါ။
 
