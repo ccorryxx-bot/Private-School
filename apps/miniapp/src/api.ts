@@ -103,6 +103,10 @@ export interface ProfileGroup {
   picUrl: string | null;
   /** Content label (0009); absent on older workers. Effective label falls back to videos. */
   label?: ContentLabel | null;
+  /** Optional real social fields; when absent, socialSeed.ts supplies UI-only baselines. */
+  rating?: number;
+  ratingCount?: number;
+  onShow?: boolean;
   videoCount: number;
   videos: CatalogVideo[];
 }

@@ -8,7 +8,7 @@
  * `CatalogVideo` fields win over the seeded baselines below and the pool
  * can be replaced by fetched data.
  */
-import type { CatalogVideo, VideoReactions } from "./api";
+import type { CatalogVideo, ProfileGroup, VideoReactions } from "./api";
 
 export const SOCIAL_PROOF_CONFIG = {
   enabled: true,
@@ -19,6 +19,9 @@ export const SOCIAL_PROOF_CONFIG = {
   showMoreLikeThis: true,
   showStickyCta: true,
   showActiveViewers: true,
+  showProfileRatings: true,
+  /** UI-only: marks a seeded subset of profiles "On Show". Set false (or send onShow from the server) before production. */
+  seedOnShow: true,
   activeViewersMin: 150,
   activeViewersMax: 3000,
   activeViewersIntervalMs: 10000,
@@ -132,4 +135,23 @@ export function buildActivityItems(video: CatalogVideo): ActivityItem[] {
       text: `${e.action}${amount} · ${formatMinutesAgo(e.minutesAgo)}`,
     };
   });
+}
+
+export interface ProfileSocialStats {
+  rating: number;
+  ratingCount: number;
+  onShow: boolean;
+}
+
+/** Server fields win; otherwise deterministic per-profile-id baselines (stable across renders). */
+export function getProfileSocialStats(profile: ProfileGroup): ProfileSocialStats {
+  const rnd = seededRng(`profile:${profile.id}`);
+  const rating = Math.round((4.5 + rnd() * 0.5) * 10) / 10;
+  const ratingCount = Math.round(18 + rnd() * 302);
+  const seededOnShow = SOCIAL_PROOF_CONFIG.seedOnShow && rnd() < 0.34;
+  return {
+    rating: profile.rating ?? rating,
+    ratingCount: profile.ratingCount ?? ratingCount,
+    onShow: profile.onShow ?? seededOnShow,
+  };
 }

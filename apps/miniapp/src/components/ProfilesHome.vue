@@ -4,6 +4,7 @@ import BrandLogo from "./BrandLogo.vue";
 import Icon from "./Icon.vue";
 import { absUrl, type ContentLabel, type ProfileGroup } from "../api";
 import { LABEL_META, effectiveProfileLabel } from "../labels";
+import { SOCIAL_PROOF_CONFIG, getProfileSocialStats } from "../socialSeed";
 
 const props = defineProps<{ profiles: ProfileGroup[]; balanceMmk: number }>();
 const emit = defineEmits<{ open: [profile: ProfileGroup]; topup: [] }>();
@@ -77,6 +78,12 @@ function countText(s: LabelSection): string {
   return `${pn} ${plural(pn, "profile", "profiles")} · ${vn} ${plural(vn, "video", "videos")}`;
 }
 
+const showRatings = SOCIAL_PROOF_CONFIG.enabled && SOCIAL_PROOF_CONFIG.showProfileRatings;
+
+function statsOf(p: ProfileGroup) {
+  return getProfileSocialStats(p);
+}
+
 function initial(name: string): string {
   return [...name][0] ?? "?";
 }
@@ -136,23 +143,37 @@ function onKeydown(event: KeyboardEvent, p: ProfileGroup): void {
             @click="emit('open', p)"
             @keydown="onKeydown($event, p)"
           >
-            <img
-              v-if="p.picUrl"
-              :src="absUrl(p.picUrl)"
-              :alt="p.name"
-              class="profile-pic"
-              loading="lazy"
-            />
-            <span v-else class="profile-pic-fallback" aria-hidden="true">{{ initial(p.name) }}</span>
-            <span
-              v-if="labelOf(p)"
-              class="chip profile-label-chip"
-              :style="{
-                color: LABEL_META[labelOf(p)!].color,
-                borderColor: LABEL_META[labelOf(p)!].color,
-              }"
-            ><Icon :name="LABEL_META[labelOf(p)!].icon" :size="11" />{{ LABEL_META[labelOf(p)!].chipText }}</span>
-            <span class="chip profile-count-chip">{{ p.videoCount }} {{ plural(p.videoCount, "Video", "Videos") }}</span>
+            <span class="profile-thumb" :class="{ 'is-on-show': showRatings && statsOf(p).onShow }">
+              <img
+                v-if="p.picUrl"
+                :src="absUrl(p.picUrl)"
+                :alt="p.name"
+                class="profile-pic"
+                loading="lazy"
+              />
+              <span v-else class="profile-pic-fallback" aria-hidden="true">{{ initial(p.name) }}</span>
+              <span
+                v-if="labelOf(p)"
+                class="chip profile-label-chip"
+                :style="{
+                  color: LABEL_META[labelOf(p)!].color,
+                  borderColor: LABEL_META[labelOf(p)!].color,
+                }"
+              ><Icon :name="LABEL_META[labelOf(p)!].icon" :size="11" />{{ LABEL_META[labelOf(p)!].chipText }}</span>
+              <span class="chip profile-count-chip">{{ p.videoCount }} {{ plural(p.videoCount, "Video", "Videos") }}</span>
+            </span>
+            <span v-if="showRatings" class="profile-meta">
+              <span class="profile-name-row">
+                <span class="profile-name">{{ p.name }}</span>
+                <span v-if="statsOf(p).onShow" class="on-show-pill"><span class="on-show-dot" aria-hidden="true"></span>On Show</span>
+              </span>
+              <span class="profile-rating">
+                <b>{{ statsOf(p).rating.toFixed(1) }}</b>
+                <Icon name="star" :size="14" class="rating-star" />
+                <span>{{ statsOf(p).ratingCount }} ratings</span>
+                <span class="rating-chevron" aria-hidden="true">›</span>
+              </span>
+            </span>
           </button>
         </div>
       </section>
@@ -288,21 +309,34 @@ function onKeydown(event: KeyboardEvent, p: ProfileGroup): void {
 .profiles-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 14px;
+  gap: 18px 14px;
+  --on-show: #e11d48;
 }
 
 .profile-card {
   position: relative;
-  aspect-ratio: 4 / 5;
+  display: block;
   border: none;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+  color: var(--text);
+  transition: transform 150ms var(--ease-out);
+}
+
+.profile-thumb {
+  position: relative;
+  display: block;
+  aspect-ratio: 4 / 5;
   border-radius: var(--radius-card);
   background: var(--surface-deep);
   overflow: hidden;
-  cursor: pointer;
-  padding: 0;
-  font-family: inherit;
-  text-align: left;
-  transition: transform 150ms var(--ease-out);
+}
+
+.profile-thumb.is-on-show {
+  box-shadow: 0 0 0 2px var(--on-show);
 }
 
 .profile-card:active {
@@ -357,5 +391,112 @@ function onKeydown(event: KeyboardEvent, p: ProfileGroup): void {
   font-weight: 700;
   padding: 4px 7px;
   white-space: nowrap;
+}
+
+.profile-meta {
+  display: block;
+  margin: 9px 2px 0;
+}
+
+.profile-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.profile-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.on-show-pill {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--on-show);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.on-show-pill::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  border: 2px solid var(--on-show);
+  animation: on-show-pulse 1.6s ease-out infinite;
+  pointer-events: none;
+}
+
+.on-show-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fff;
+  animation: on-show-blink 1.2s ease-in-out infinite;
+}
+
+.profile-rating {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 3px;
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.profile-rating b {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.rating-star {
+  color: var(--amber);
+  fill: currentColor;
+  flex: none;
+}
+
+.rating-chevron {
+  font-size: 16px;
+  line-height: 1;
+}
+
+@keyframes on-show-pulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.14);
+    opacity: 0;
+  }
+}
+
+@keyframes on-show-blink {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .on-show-pill::after,
+  .on-show-dot {
+    animation: none;
+  }
 }
 </style>
