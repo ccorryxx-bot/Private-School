@@ -19,6 +19,8 @@ import {
 import type { StreamKind } from "./lib/stream-token";
 import { apiServerTiming, logApiTiming, withDbMetrics, type DbMetrics } from "./lib/db-metrics";
 import { handleHls, HLS_ROUTE_RE } from "./routes/hls";
+import { handleTrack } from "./routes/track";
+import { purgeClientEvents } from "./lib/client-events";
 import {
   defaultDeps,
   handleRouterAdminActions,
@@ -40,6 +42,8 @@ const routes: Record<string, Handler> = {
   "POST /api/stars/orders": handleCreateStarOrder,
   "POST /api/progress": handleProgress,
   "GET /api/videos": handleCatalog,
+  // D51: public client tracking beacon (no auth, strict validation, always 204).
+  "POST /track": handleTrack,
   "GET /tg/setup": handleSetup,
   // admin-router forwards payment-notice taps here (header-secret protected).
   "POST /api/telegram/admin-actions": handleRouterAdminActions,
@@ -165,6 +169,12 @@ export default {
       if (result !== "idle") console.log("queue_retry", result);
     } catch (err) {
       console.error("queue_retry_error", err instanceof Error ? err.message.slice(0, 200) : "unknown");
+    }
+    try {
+      const removed = await purgeClientEvents(env, Math.floor(Date.now() / 1000));
+      if (removed > 0) console.log("client_events_purged", removed);
+    } catch (err) {
+      console.error("client_events_purge_error", err instanceof Error ? err.message.slice(0, 200) : "unknown");
     }
   },
 } satisfies ExportedHandler<Env>;

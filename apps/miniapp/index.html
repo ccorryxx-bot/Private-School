@@ -4,6 +4,128 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#000000" />
+    <!-- D51 tracking beacon. Inline and first on purpose: it must run even when the app bundle, the
+         font CSS or telegram.org never load. Everything is try/catch: tracking can never break the page. -->
+    <script>
+      (function () {
+        var W = window, N = navigator, D = document;
+        var base = "%VITE_API_BASE%";
+        if (!base || base.charAt(0) === "%") base = "";
+        var url = base.replace(/\/+$/, "") + "/track";
+        var QK = "ps_track_q", T0 = Date.now(), SLOW_MS = 10000;
+        var sid = "";
+        for (var i = 0; i < 3; i++) sid += Math.random().toString(36).slice(2, 7);
+        sid = (sid + "00000000").slice(0, 12).replace(/[^a-z0-9]/g, "0");
+        var ready = false, sent = {}, CAPS = { js_error: 3, res_fail: 5, api_fail: 5 };
+
+        function store() { try { return W.localStorage; } catch (e) { return null; } }
+        function readQ() {
+          var s = store();
+          if (!s) return [];
+          try { var q = JSON.parse(s.getItem(QK) || "[]"); return Array.isArray(q) ? q : []; } catch (e) { return []; }
+        }
+        function writeQ(q) {
+          var s = store();
+          if (!s) return;
+          try { if (q.length) s.setItem(QK, JSON.stringify(q.slice(-20))); else s.removeItem(QK); } catch (e) {}
+        }
+        function tgId() {
+          try { var u = W.Telegram.WebApp.initDataUnsafe.user; return u && u.id > 0 ? u.id : undefined; } catch (e) { return undefined; }
+        }
+        function netType() {
+          try { return (N.connection && N.connection.effectiveType) || undefined; } catch (e) { return undefined; }
+        }
+        function mk(ev, ms, detail) {
+          return {
+            ev: ev, sid: sid, ts: Date.now(), host: W.location.host, tg: tgId(), ms: ms, net: netType(),
+            online: N.onLine, detail: detail ? String(detail).replace(/[?#]\S*/g, "").slice(0, 300) : undefined
+          };
+        }
+        function wire(list) {
+          var now = Date.now();
+          return list.map(function (e) {
+            var o = {};
+            for (var k in e) o[k] = e[k];
+            o.ago = Math.max(0, Math.round((now - e.ts) / 1000));
+            delete o.ts;
+            return o;
+          });
+        }
+        // cb(true) = delivered or permanently rejected (do not retry); cb(false) = network/5xx/429 (queue it).
+        function post(list, cb) {
+          var body = JSON.stringify({ events: wire(list) });
+          if (typeof fetch === "function") {
+            fetch(url, { method: "POST", body: body, headers: { "Content-Type": "text/plain;charset=UTF-8" }, keepalive: true, credentials: "omit" })
+              .then(function (r) { cb(r.status < 500 && r.status !== 429); }, function () { cb(false); });
+          } else if (N.sendBeacon) {
+            cb(N.sendBeacon(url, body));
+          } else {
+            cb(false);
+          }
+        }
+        function enqueue(e) { var q = readQ(); q.push(e); writeQ(q); }
+        function flush() {
+          if (N.onLine === false) return;
+          var q = readQ();
+          if (!q.length) return;
+          var batch = q.slice(0, 10);
+          post(batch, function (ok) { if (ok) writeQ(readQ().slice(batch.length)); });
+        }
+        function track(ev, ms, detail) {
+          try {
+            if (CAPS[ev]) { sent[ev] = (sent[ev] || 0) + 1; if (sent[ev] > CAPS[ev]) return; }
+            var e = mk(ev, ms, detail);
+            if (N.onLine === false) { enqueue(e); return; }
+            post([e], function (ok) { if (!ok) enqueue(e); });
+          } catch (x) {}
+        }
+        function diag() {
+          var out = ["rs=" + D.readyState, "tg=" + (W.Telegram ? 1 : 0)];
+          try {
+            var es = W.performance.getEntriesByType("resource"), seen = {}, slow = [];
+            for (var i = 0; i < es.length; i++) {
+              var n = es[i].name;
+              if (/fonts\.googleapis\.com/.test(n)) seen.fcss = 1;
+              else if (/fonts\.gstatic\.com/.test(n)) seen.fwoff = 1;
+              else if (/telegram\.org/.test(n)) seen.tgjs = 1;
+              else if (/\/assets\/index-[^/]*\.js/.test(n)) seen.app = 1;
+              if (es[i].duration > 3000) slow.push(n.split("/")[2] + ":" + Math.round(es[i].duration));
+            }
+            out.push("fcss=" + (seen.fcss ? 1 : 0), "fwoff=" + (seen.fwoff ? 1 : 0), "tgjs=" + (seen.tgjs ? 1 : 0), "app=" + (seen.app ? 1 : 0));
+            if (slow.length) out.push("slow=" + slow.slice(0, 3).join(","));
+          } catch (x) {}
+          return out.join(";");
+        }
+
+        // Resource failures (script/link) in the capture phase, JS errors, promise rejections.
+        W.addEventListener("error", function (e) {
+          try {
+            var t = e && e.target;
+            if (t && t !== W && (t.tagName === "SCRIPT" || t.tagName === "LINK")) {
+              track("res_fail", undefined, t.tagName.toLowerCase() + " " + (t.src || t.href || ""));
+            } else if (e && e.message) {
+              track("js_error", undefined, e.message + " @" + String(e.filename || "").split("/").slice(-1)[0] + ":" + (e.lineno || 0));
+            }
+          } catch (x) {}
+        }, true);
+        W.addEventListener("unhandledrejection", function (e) {
+          try { var r = e && e.reason; track("js_error", undefined, "rejection " + ((r && r.message) || r)); } catch (x) {}
+        });
+        W.addEventListener("online", flush);
+
+        // The app calls this: __psTrack("ready"), __psTrack("boot_error", detail), __psTrack("api_fail", path).
+        W.__psTrack = function (ev, detail) {
+          try {
+            if (ev === "ready") { if (ready) return; ready = true; track("ready", Date.now() - T0); return; }
+            track(ev, undefined, detail);
+          } catch (x) {}
+        };
+
+        setTimeout(function () { if (!ready) track("slow_boot", SLOW_MS, diag()); }, SLOW_MS);
+        track("boot");
+        flush();
+      })();
+    </script>
     <title>Private School</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
