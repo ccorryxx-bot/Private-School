@@ -35,6 +35,7 @@ import {
   setupTelegram,
   showAlert,
 } from "./telegram";
+import { track } from "./lib/track";
 
 /**
  * Screen state machine (no router):
@@ -216,6 +217,7 @@ async function boot(auto = 0): Promise<void> {
   const data = initDataString();
   setCredentials(data, botIdFromUrl());
   if (!data) {
+    track("boot_error", "no_initdata");
     screen.value = "auth-error";
     return;
   }
@@ -236,6 +238,7 @@ async function boot(auto = 0): Promise<void> {
     gateReady.value = false;
     gateOpen.value = true;
     screen.value = "age";
+    track("ready");
   } catch (err) {
     if (err instanceof ApiError && err.code === "banned") {
       screen.value = "banned";
@@ -248,6 +251,7 @@ async function boot(auto = 0): Promise<void> {
     } else {
       const kind = err instanceof ApiError ? `${err.status} ${err.code}` : err instanceof Error ? err.name : "unknown";
       bootDiag.value = `${window.location.origin} · bot ${botIdFromUrl() ?? "main"} · ${kind}`;
+      track("boot_error", kind);
       screen.value = "boot-error";
     }
   }

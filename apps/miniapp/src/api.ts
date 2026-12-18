@@ -12,6 +12,8 @@
  * network), which keeps the reopen screen as a real fallback.
  */
 
+import { track } from "./lib/track";
+
 export const API_BASE = (
   (import.meta.env.VITE_API_BASE as string | undefined) ?? ""
 ).replace(/\/+$/, "");
@@ -260,7 +262,14 @@ async function rawJson<T>(path: string, init?: RequestInit): Promise<T> {
     ...(init?.body ? { "Content-Type": "application/json" } : {}),
   };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(`${API_BASE}${path}`, { headers, ...init });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, { headers, ...init });
+  } catch (err) {
+    // No answer at all (network down, domain unreachable). Path only: no query, no token.
+    track("api_fail", path.split("?")[0]);
+    throw err;
+  }
   if (!res.ok) throw await toApiError(res);
   return (await res.json()) as T;
 }
