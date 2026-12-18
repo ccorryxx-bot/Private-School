@@ -4,12 +4,13 @@ export interface Env {
   MEDIA?: R2Bucket;
   /** Telegram bot token (secret). */
   BOT_TOKEN: string;
-  /** Token (secret) of the shared admin bot whose webhook is the admin-router Worker.
-   *  Used ONLY to send the payment notice to admins and to answer/edit their taps.
-   *  Absent = no admin notice is sent (it never falls back to the main bot). */
-  ROUTER_BOT_TOKEN?: string;
-  /** Secret that admin-router presents in x-telegram-bot-api-secret-token when it forwards an
-   *  admin tap to POST /api/telegram/admin-actions. Same value as the router's SECRET_PS. */
+  /** Service binding to the admin-router Worker (wrangler.toml [[services]]). The shared admin bot's token
+   *  lives ONLY in the router; this Worker reaches Telegram through POST /relay/ps on it. */
+  ROUTER?: Fetcher;
+  /** Secret shared with admin-router (its SECRET_PS), used both ways: the router presents it in
+   *  x-telegram-bot-api-secret-token when it forwards an admin tap to POST /api/telegram/admin-actions,
+   *  and this Worker presents it in x-relay-secret when it sends the notice. Without the binding or
+   *  this secret no admin notice is sent (it never falls back to the main bot). */
   ROUTER_HANDLER_SECRET?: string;
   /** Optional override. When absent, the session key is derived from BOT_TOKEN. */
   SESSION_SECRET?: string;

@@ -17,7 +17,7 @@ import {
 } from "../lib/wallet";
 import { addBots, listBotsText, removeBot, type BotDeps } from "./multi";
 import { syncMenus } from "./sync";
-import type { TgApi } from "./tg-api";
+import type { NoticeApi, TgApi } from "./tg-api";
 
 export interface TgUpdate {
   update_id: number;
@@ -158,7 +158,7 @@ export function formatTopupNotice(t: PendingTopupRow): string {
  * (logged), and admins can still decide from the dashboard queue or /pending in the main bot.
  */
 export async function notifyAdminsPendingTopup(
-  api: TgApi | null | undefined,
+  api: NoticeApi | null | undefined,
   t: PendingTopupRow,
 ): Promise<void> {
   if (!api) {
@@ -415,7 +415,7 @@ type TgCallback = NonNullable<TgUpdate["callback_query"]>;
  * the buttons, so a second tap is impossible (and the decision itself is idempotent anyway).
  * `api` must be the bot that OWNS the message: the main bot for tc:/tr:, the shared bot for ps_*.
  */
-async function finishCallback(api: TgApi, cb: TgCallback, id: number, result: string): Promise<void> {
+async function finishCallback(api: NoticeApi, cb: TgCallback, id: number, result: string): Promise<void> {
   await api.answerCallbackQuery(cb.id, result);
   if (cb.message) {
     try {

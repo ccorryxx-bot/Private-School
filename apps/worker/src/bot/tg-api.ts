@@ -29,6 +29,9 @@ export interface TgApi {
   refundStarPayment(userId: number, chargeId: string): Promise<void>;
 }
 
+/** What the payment notice needs from a bot client. TgApi satisfies it, and so does the router relay. */
+export type NoticeApi = Pick<TgApi, "sendMessage" | "editMessageText" | "answerCallbackQuery">;
+
 export class TgApiError extends Error {
   constructor(
     public readonly method: string,
@@ -117,6 +120,51 @@ export function createTgApi(token: string, doFetch: typeof fetch = fetch): TgApi
     },
     async setChatMenuButton(url, text) {
       await call("setChatMenuButton", { menu_button: { type: "web_app", text, web_app: { url } } });
+    },
+  };
+}
+
+const RELAY_TIMEOUT_MS = 8000;
+
+/**
+ * Client for the SHARED admin bot that never holds its token. Calls go over the `ROUTER` service binding to
+ * admin-router `POST /relay/ps`; the router owns the token and calls Telegram, then passes Telegram's answer
+ * back, so errors look like the real API's. `secret` is ROUTER_HANDLER_SECRET (the router's SECRET_PS).
+ * A 404 (wrong or unset secret, relay not deployed) surfaces as TgApiError `relay_http_404`.
+ */
+export function createRouterRelayApi(router: Pick<Fetcher, "fetch">, secret: string): NoticeApi {
+  async function call(method: string, params: Record<string, unknown>): Promise<void> {
+    // The host is ignored by a service binding; the path is what the router matches.
+    const res = await router.fetch("https://admin-router/relay/ps", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-relay-secret": secret },
+      body: JSON.stringify({ method, params }),
+      signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
+    });
+    type RelayAnswer = { ok?: boolean; description?: string; error_code?: number };
+    // Not JSON (e.g. the router's plain-text 404) becomes null.
+    const data: RelayAnswer | null = await res.json().then(
+      (v) => v as RelayAnswer,
+      () => null,
+    );
+    if (!res.ok || data?.ok !== true) {
+      throw new TgApiError(method, data?.description ?? `relay_http_${res.status}`, data?.error_code ?? res.status);
+    }
+  }
+
+  return {
+    async sendMessage(chatId, text, opts) {
+      await call("sendMessage", {
+        chat_id: chatId,
+        text,
+        ...(opts?.buttons ? { reply_markup: { inline_keyboard: opts.buttons } } : {}),
+      });
+    },
+    async editMessageText(chatId, messageId, text) {
+      await call("editMessageText", { chat_id: chatId, message_id: messageId, text });
+    },
+    async answerCallbackQuery(callbackId, text) {
+      await call("answerCallbackQuery", { callback_query_id: callbackId, ...(text ? { text } : {}) });
     },
   };
 }

@@ -4,8 +4,8 @@ import { countActiveBots, disableBot, getBotRow, listBots, mainBotId, upsertBot 
 
 export interface BotDeps {
   api: import("./tg-api").TgApi;
-  /** Client for the shared admin bot (admin-router). Null/absent when ROUTER_BOT_TOKEN is not set. */
-  routerApi?: import("./tg-api").TgApi | null;
+  /** Client for the shared admin bot via admin-router. Null/absent when the ROUTER binding or secret is missing. */
+  routerApi?: import("./tg-api").NoticeApi | null;
 }
 
 const MAX_LINES_PER_MESSAGE = 10;

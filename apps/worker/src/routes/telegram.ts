@@ -1,5 +1,5 @@
 import { ADMIN_COMMANDS, ADMIN_IDS, PUBLIC_COMMANDS } from "../config";
-import { createTgApi, TgApiError } from "../bot/tg-api";
+import { createRouterRelayApi, createTgApi, TgApiError } from "../bot/tg-api";
 import { handleRouterCallback, handleUpdate, type TgUpdate } from "../bot/handlers";
 import type { BotDeps } from "../bot/multi";
 import type { Env } from "../env";
@@ -12,7 +12,7 @@ export type Deps = BotDeps;
 export function defaultDeps(env: Env): Deps {
   return {
     api: createTgApi(env.BOT_TOKEN),
-    routerApi: env.ROUTER_BOT_TOKEN ? createTgApi(env.ROUTER_BOT_TOKEN) : null,
+    routerApi: env.ROUTER && env.ROUTER_HANDLER_SECRET ? createRouterRelayApi(env.ROUTER, env.ROUTER_HANDLER_SECRET) : null,
   };
 }
 
