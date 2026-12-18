@@ -196,7 +196,7 @@ npx wrangler d1 execute private-school --remote --command "<SQL>"
      အကုန်သည်အထိ ဆက်တိုက် process လုပ်သည် (run တစ်ခု `MAX_JOBS` —
      default ၂၅ job — ထက် မကျော်ပါ; claim ၃ ကြိမ်ဆက် fail လျှင် ရပ်သည်)။
      Job တစ်ခု queued အကြာကြီး ကျန်နေလျှင် Actions tab တွင် run ရှိမရှိ အရင် စစ်ပါ။
-   - **Cron backstop**: ၂ နာရီတစ်ကြိမ် `17 */2 * * *` auto-run ဖြစ်သည်
+   - **Cron backstop**: တစ်ရက်တစ်ကြိမ် `17 3 * * *` (UTC) auto-run ဖြစ်သည် (D52 — Worker dispatch + Worker cron `*/10` retry ရှိပြီးဖြစ်၍)
      (safety net — GitHub schedule သည် မိနစ် ၃၀ အထိ နောက်ကျနိုင်ပြီး
      tick လုံးဝ ပျောက်သွားတာလည်း ရှိသောကြောင့် event trigger က primary ဖြစ်သည်)။
      Dispatch fail လျှင်လည်း upload-complete က အောင်မြင်၍သာ ပြန်သည်

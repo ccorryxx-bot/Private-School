@@ -3,7 +3,7 @@ name: Process pending video
 on:
   workflow_dispatch:
   schedule:
-    - cron: "17 */2 * * *"
+    - cron: "17 3 * * *"
 
 concurrency:
   group: process-videos
