@@ -2,6 +2,7 @@
 
 Answers three questions from real traffic: how many people open the app, who cannot get in, and why.
 Data lives in D1 table `client_events` (migration `0017`), is kept 30 days, then purged by the cron.
+Read it in the admin dashboard: **Tracking** tab (D58). The SQL below is for digging deeper.
 
 ## What is recorded
 

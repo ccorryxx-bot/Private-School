@@ -790,3 +790,96 @@ select.input {
   font-weight: 400;
   color: var(--text-dim);
 }
+
+/* ---- Tabs + stats (D58: Tracking and Users views) ---- */
+.tab-bar {
+  display: flex;
+  gap: 8px;
+  margin: 18px 0 4px;
+  flex-wrap: wrap;
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.stat {
+  background: var(--surface-soft);
+  border-radius: var(--radius-card);
+  padding: 14px 18px;
+}
+
+.stat-num {
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.stat-label {
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.stat-good {
+  color: var(--lime);
+}
+
+.stat-bad {
+  color: var(--danger);
+}
+
+.list-card {
+  margin-bottom: 10px;
+  padding: 14px 18px;
+}
+
+.line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.meta {
+  color: var(--text-dim);
+  font-size: 13px;
+  word-break: break-word;
+}
+
+.bar {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  overflow: hidden;
+  margin-top: 6px;
+}
+
+.bar > i {
+  display: block;
+  height: 100%;
+  background: var(--lime);
+}
+
+.bar-bad > i {
+  background: var(--danger);
+}
+
+.toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.pager {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
