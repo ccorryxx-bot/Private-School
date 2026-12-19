@@ -474,6 +474,14 @@ export function setPublished(videoId: string, isPublished: boolean): Promise<{ v
   });
 }
 
+/** Renames a video (any status). Worker rule: trimmed 1–200 characters; the id never changes. */
+export function renameVideo(videoId: string, title: string): Promise<{ video: AdminVideo }> {
+  return apiJson<{ video: AdminVideo }>(`/admin/videos/${encodeURIComponent(videoId)}/title`, {
+    method: "PATCH",
+    body: JSON.stringify({ title }),
+  });
+}
+
 /** Saves the per-video glass logo overlay (worker bounds: width 10–50, height 5–25, opacity 0.4–1, bottom 0–45, right 0–45). */
 export function patchLogoOverlay(
   videoId: string,

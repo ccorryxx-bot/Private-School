@@ -909,6 +909,35 @@ async function handlePublish(
   return json({ video: updated ? toVideoDto(updated, job, await wmContext(env)) : null });
 }
 
+/**
+ * PATCH /admin/videos/:id/title {title} — rename at any time (draft, processing, ready or
+ * published). Only the display title changes: the id (slug) and every stored object key stay,
+ * so nothing already shared or processed breaks. Same 1-200 char rule as create.
+ */
+async function handleRenameVideo(
+  req: Request,
+  env: Env,
+  now: number,
+  videoIdRaw: string,
+): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const videoId = paramId(videoIdRaw);
+  if (!VIDEO_ID_RE.test(videoId)) throw new HttpError(400, "bad_id");
+
+  const body = await readJson(req);
+  const title = stringValue(body, "title")?.trim() ?? "";
+  if (title.length < 1 || title.length > 200) throw new HttpError(400, "bad_title");
+
+  const video = await getVideo(env, videoId);
+  if (!video) throw new HttpError(404, "not_found");
+
+  await env.DB.prepare("UPDATE videos SET title = ?1 WHERE id = ?2").bind(title, videoId).run();
+
+  const updated = await getVideo(env, videoId);
+  const job = await latestJob(env, videoId);
+  return json({ video: updated ? toVideoDto(updated, job, await wmContext(env)) : null });
+}
+
 /** Glass logo overlay bounds (0010 size, 0011 vertical offset, 0012
  *  horizontal offset); mirrored by the DB CHECK constraints and the
  *  dashboard sliders. Bottom 0 = flush with the frame bottom edge; right
@@ -1298,6 +1327,12 @@ export async function handleAdmin(
     method === "PATCH"
   ) {
     return handlePublish(req, env, now, seg[2] ?? "");
+  }
+  if (
+    seg[0] === "admin" && seg.length === 4 && seg[1] === "videos" && seg[3] === "title" &&
+    method === "PATCH"
+  ) {
+    return handleRenameVideo(req, env, now, seg[2] ?? "");
   }
   if (
     seg[0] === "admin" && seg.length === 3 && seg[1] === "videos" && seg[2] === "hls-missing" &&

@@ -966,6 +966,59 @@ describe("publish gate", () => {
   });
 });
 
+describe("rename video", () => {
+  const rename = (id: string, title: unknown, auth: object = admin()) =>
+    call("PATCH", `/admin/videos/${id}/title`, { ...auth, json: { title } });
+
+  it("renames a draft at any time, trims it, and keeps the id", async () => {
+    const videoId = await createVideo({ title: "Old name", price: 5000 });
+    const res = await rename(videoId, "  New name  ");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { video: { id: string; title: string; price: number } };
+    expect(body.video).toMatchObject({ id: videoId, title: "New name", price: 5000 });
+
+    const list = (await (await call("GET", "/admin/videos", admin())).json()) as {
+      videos: { id: string; title: string }[];
+    };
+    expect(list.videos.find((v) => v.id === videoId)?.title).toBe("New name");
+    // renaming again (e.g. to fix a typo) keeps working
+    expect((await rename(videoId, "Fixed typo")).status).toBe(200);
+  });
+
+  it("renames a published video without touching its publish state", async () => {
+    const videoId = await createVideo({ preview_sec: 30 });
+    const jobId = await uploadViaMultipart(videoId);
+    await call("GET", "/admin/jobs/next", processor());
+    await call("POST", `/admin/jobs/${jobId}/complete`, {
+      ...processor(),
+      json: {
+        duration_sec: 120,
+        preview_bytes: 100,
+        full_key: `full/${videoId}.mp4`,
+        blur_key: `blur/${videoId}.mp4`,
+        poster_key: `poster/${videoId}.jpg`,
+      },
+    });
+    await call("PATCH", `/admin/videos/${videoId}/publish`, { ...admin(), json: { is_published: true } });
+
+    const res = await rename(videoId, "Published rename");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { video: { title: string; displayStatus: string } };
+    expect(body.video).toMatchObject({ title: "Published rename", displayStatus: "published" });
+  });
+
+  it("validates the title, the video id and the admin session", async () => {
+    const videoId = await createVideo();
+    expect((await rename(videoId, "")).status).toBe(400);
+    expect((await rename(videoId, "   ")).status).toBe(400);
+    expect((await rename(videoId, "x".repeat(201))).status).toBe(400);
+    expect((await rename(videoId, 123)).status).toBe(400);
+    expect((await rename(videoId, "x".repeat(200))).status).toBe(200);
+    expect((await rename("ghost", "Whatever")).status).toBe(404);
+    expect((await rename(videoId, "No auth", {})).status).toBe(401);
+  });
+});
+
 describe("videos list", () => {
   it("shows each video with its latest job status", async () => {
     const videoId = await createVideo({ title: "Listed clip", price: 7000 });

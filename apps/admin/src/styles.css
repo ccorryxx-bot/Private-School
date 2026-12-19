@@ -464,6 +464,14 @@ select.input {
   }
 }
 
+.title-edit {
+  min-width: 0;
+}
+
+.title-edit .row-actions {
+  margin-top: 8px;
+}
+
 .row-actions {
   display: flex;
   gap: 10px;

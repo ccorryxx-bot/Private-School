@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   ApiError,
   createProfile,
@@ -14,6 +14,7 @@ import {
   patchLogoOverlay,
   patchWatermark,
   profilePicAbsUrl,
+  renameVideo,
   retryJob,
   setPublished,
   updatePaymentSettings,
@@ -480,6 +481,37 @@ function togglePublish(video: AdminVideo) {
   const next = !video.isPublished;
   void runAction(video.id, async () => {
     await setPublished(video.id, next);
+  });
+}
+
+// ----- rename a video title (any status, any time) -----
+const editingTitleId = ref<string | null>(null);
+const titleDraft = ref("");
+
+function startEditTitle(video: AdminVideo) {
+  editingTitleId.value = video.id;
+  titleDraft.value = video.title;
+  void nextTick(() => document.getElementById(`title-${video.id}`)?.focus());
+}
+
+function cancelEditTitle() {
+  editingTitleId.value = null;
+  titleDraft.value = "";
+}
+
+function saveTitle(video: AdminVideo) {
+  const next = titleDraft.value.trim();
+  if (next === video.title) {
+    cancelEditTitle();
+    return;
+  }
+  if (next.length < 1 || next.length > 200) {
+    actionError.value = "Title ကို 1–200 characters ထည့်ပါ";
+    return;
+  }
+  void runAction(video.id, async () => {
+    await renameVideo(video.id, next);
+    cancelEditTitle();
   });
 }
 
@@ -1158,7 +1190,38 @@ onUnmounted(() => {
       <article v-for="video in videos" :key="video.id" class="video-row">
         <div class="video-head">
           <div>
-            <div class="video-title">{{ video.title }}</div>
+            <div v-if="editingTitleId === video.id" class="title-edit">
+              <input
+                :id="`title-${video.id}`"
+                v-model="titleDraft"
+                class="input"
+                maxlength="200"
+                aria-label="Video title"
+                :disabled="isBusy(video.id)"
+                @keydown.enter.prevent="saveTitle(video)"
+                @keydown.esc.prevent="cancelEditTitle()"
+              />
+              <div class="row-actions">
+                <button
+                  type="button"
+                  class="btn btn-primary btn-small"
+                  :disabled="isBusy(video.id)"
+                  @click="saveTitle(video)"
+                >
+                  <span v-if="isBusy(video.id)" class="spinner" aria-hidden="true"></span>
+                  Save
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-small"
+                  :disabled="isBusy(video.id)"
+                  @click="cancelEditTitle()"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+            <div v-else class="video-title">{{ video.title }}</div>
             <div class="video-meta">
               {{ video.price.toLocaleString() }} {{ video.currency }} · preview {{ video.previewSec }}s ·
               {{ profileNameOf(video) }} · {{ durationLabel(video) }}
@@ -1206,6 +1269,15 @@ onUnmounted(() => {
           >
             <span v-if="isBusy(video.id)" class="spinner" aria-hidden="true"></span>
             Unpublish
+          </button>
+          <button
+            v-if="editingTitleId !== video.id"
+            type="button"
+            class="btn btn-secondary btn-small"
+            :disabled="isBusy(video.id)"
+            @click="startEditTitle(video)"
+          >
+            Title ပြင်ရန်
           </button>
           <button
             type="button"
