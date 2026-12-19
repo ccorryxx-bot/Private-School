@@ -20,6 +20,11 @@ export interface AdminVideo {
   price: number;
   currency: string;
   previewSec: number;
+  /** Thumbnail clip pick (0018): null = no clip asked for. */
+  clipStartSec: number | null;
+  clipLenSec: number | null;
+  /** True once the processor produced the clip. */
+  hasClip: boolean;
   durationSec: number;
   previewBytes: number;
   fullKey: string;
@@ -171,6 +176,9 @@ export function createVideo(input: {
   profileId?: string | null;
   /** Content label (0009); omitted/null = unlabeled. */
   label?: ContentLabel | null;
+  /** Thumbnail clip (0018): start second + 3-6 s length; omitted/null = no clip. */
+  clipStartSec?: number | null;
+  clipLenSec?: number;
 }): Promise<{ video: AdminVideo }> {
   return apiJson<{ video: AdminVideo }>("/admin/videos", {
     method: "POST",
@@ -181,6 +189,9 @@ export function createVideo(input: {
       preview_sec: input.previewSec,
       ...(input.profileId ? { profile_id: input.profileId } : {}),
       ...(input.label ? { label: input.label } : {}),
+      ...(input.clipStartSec !== null && input.clipStartSec !== undefined
+        ? { clipStartSec: input.clipStartSec, clipLenSec: input.clipLenSec ?? 4 }
+        : {}),
     }),
   });
 }

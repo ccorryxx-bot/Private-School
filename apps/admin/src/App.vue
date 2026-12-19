@@ -79,6 +79,10 @@ const title = ref("");
 const price = ref<number | string>("");
 const currency = ref("MMK");
 const previewSec = ref<number | string>(30);
+/** Thumbnail clip (0018): start as typed ("85" or "1:25"; empty = no clip) + length 3-6 s. */
+const clipStart = ref("");
+const clipLen = ref(4);
+const CLIP_LENGTHS = [3, 4, 5, 6];
 /** Tag for the next video upload; follows the selected profile's label (else Classic). */
 const videoLabel = ref<ContentLabel>("classic");
 const file = ref<File | null>(null);
@@ -158,6 +162,9 @@ function humanError(err: unknown): string {
         return "စျေးနှုန်း မှန်မှန်ထည့်ပါ";
       case "bad_preview_sec":
         return "Preview စက္ကန့် မှန်မှန်ထည့်ပါ (0–86400)";
+      case "bad_clip_start_sec":
+      case "bad_clip_len_sec":
+        return "Clip စတင်ချိန် / အရှည် မှန်မှန်ထည့်ပါ (အရှည် 3–6 စက္ကန့်)";
       case "bad_currency":
         return "Currency ကို 3–5 letters ထည့်ပါ";
       case "bad_logo_overlay":
@@ -185,12 +192,48 @@ function humanError(err: unknown): string {
   return err instanceof Error ? err.message : "မမျှော်လင့်တဲ့ error ဖြစ်သွားတယ်";
 }
 
+/** "85", "1:25" or "1:02:03" (what a video player shows) -> seconds; null when it is not a time. */
+function parseClipStart(text: string): number | null {
+  const t = text.trim();
+  if (/^\d+$/.test(t)) return Number(t);
+  const m = /^(\d+):([0-5]?\d)(?::([0-5]?\d))?$/.exec(t);
+  if (!m) return null;
+  return m[3] === undefined
+    ? Number(m[1]) * 60 + Number(m[2])
+    : Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+}
+
+function fmtClock(sec: number): string {
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const ss = String(sec % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+}
+
+const clipStartSec = computed<number | null>(() => {
+  const t = clipStart.value.trim();
+  return t === "" ? null : parseClipStart(t);
+});
+const clipStartInvalid = computed(
+  () => clipStart.value.trim() !== "" && (clipStartSec.value === null || clipStartSec.value > PREVIEW_MAX),
+);
+
+function clipBadge(video: AdminVideo): string {
+  if (video.clipStartSec === null) return "";
+  const pick = `${fmtClock(video.clipStartSec)}+${video.clipLenSec ?? 4}s`;
+  if (video.hasClip) return `clip ${pick} ✓`;
+  return video.displayStatus === "ready" || video.displayStatus === "published"
+    ? `clip ${pick} ✗ (မဖြတ်နိုင်ခဲ့)`
+    : `clip ${pick} …`;
+}
+
 function validateForm(): string {
   if (!title.value.trim()) return "Title ထည့်ပါ";
   const p = toInt(price.value);
   if (p === null || p <= 0) return "စျေးနှုန်း မှန်မှန်ထည့်ပါ (0 ထက် ကြီးတဲ့ integer)";
   const pv = toInt(previewSec.value);
   if (pv === null || pv < 0 || pv > PREVIEW_MAX) return "Preview စက္ကန့် မှန်မှန်ထည့်ပါ (0–86400)";
+  if (clipStartInvalid.value) return "Clip စတင်ချိန် မှန်မှန်ထည့်ပါ (ဥပမာ 85 သို့ 1:25)";
   if (!file.value) return "MP4 ဖိုင် ရွေးပါ";
   if (!/\.mp4$/i.test(file.value.name)) return "MP4 ဖိုင်ပဲ ရွေးပါ";
   return "";
@@ -506,6 +549,8 @@ function newForm() {
   price.value = "";
   currency.value = "MMK";
   previewSec.value = 30;
+  clipStart.value = "";
+  clipLen.value = 4;
   file.value = null;
   if (fileInput.value) fileInput.value.value = "";
   formErr.value = "";
@@ -530,6 +575,8 @@ async function submit() {
         price: toInt(price.value) as number,
         currency: currency.value,
         previewSec: toInt(previewSec.value) as number,
+        clipStartSec: clipStartSec.value,
+        clipLenSec: clipLen.value,
         profileId: selectedProfileId.value || null,
         label: videoLabel.value,
       });
@@ -1213,6 +1260,37 @@ onUnmounted(() => {
         </div>
 
         <div class="field">
+          <label for="clip-start">၄ · Thumbnail clip (On Show ပေါ်မှာ ပြမယ်)</label>
+          <input
+            id="clip-start"
+            v-model="clipStart"
+            class="input"
+            type="text"
+            inputmode="text"
+            autocomplete="off"
+            placeholder="စတင်မယ့် စက္ကန့် (ဥပမာ 85 သို့ 1:25) — အလွတ်ထားရင် clip မပါဘူး"
+            :disabled="uploading"
+          />
+          <p v-if="clipStartInvalid" class="hint">ဥပမာ 85 (စက္ကန့်) သို့ 1:25 (မိနစ်:စက္ကန့်) လို ရိုက်ပါ</p>
+          <p v-else-if="clipStartSec !== null" class="hint">
+            {{ fmtClock(clipStartSec) }} ({{ clipStartSec }}s) ကနေ {{ clipLen }} စက္ကန့် ဖြတ်မယ်
+          </p>
+          <div v-if="clipStartSec !== null" class="presets">
+            <button
+              v-for="n in CLIP_LENGTHS"
+              :key="n"
+              type="button"
+              class="preset"
+              :class="{ 'preset-on': clipLen === n }"
+              :disabled="uploading"
+              @click="clipLen = n"
+            >
+              {{ n }}s
+            </button>
+          </div>
+        </div>
+
+        <div class="field">
           <label for="video-label">Label</label>
           <select id="video-label" v-model="videoLabel" class="input" :disabled="uploading">
             <option value="ai-generation">AI-Generation</option>
@@ -1342,6 +1420,7 @@ onUnmounted(() => {
               {{ video.price.toLocaleString() }} {{ video.currency }} · preview {{ video.previewSec }}s ·
               {{ profileNameOf(video) }} · {{ durationLabel(video) }}
             </div>
+            <div v-if="clipBadge(video)" class="video-meta">{{ clipBadge(video) }}</div>
             <div class="video-meta video-id">{{ video.id }}</div>
           </div>
           <span class="badge" :class="`badge-${video.displayStatus}`">
