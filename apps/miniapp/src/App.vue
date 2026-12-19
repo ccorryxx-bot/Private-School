@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import CatalogView from "./components/CatalogView.vue";
 import PlayerView from "./components/PlayerView.vue";
 import ProfilesHome from "./components/ProfilesHome.vue";
+import { SOCIAL_PROOF_CONFIG, resolveOnShowIds } from "./socialSeed";
 import AgeGate from "./components/AgeGate.vue";
 import AppButton from "./components/AppButton.vue";
 import TopupView from "./components/TopupView.vue";
@@ -69,6 +70,14 @@ const canSeek = ref(false);
 const videos = ref<CatalogVideo[]>([]);
 const profiles = ref<ProfileGroup[]>([]);
 const selectedProfile = ref<ProfileGroup | null>(null);
+/** Same rule as the On Show pill on the profile grid (socialSeed rotation or server onShow). */
+const selectedOnShow = computed(
+  () =>
+    SOCIAL_PROOF_CONFIG.enabled &&
+    SOCIAL_PROOF_CONFIG.showProfileRatings &&
+    !!selectedProfile.value &&
+    resolveOnShowIds(profiles.value).has(selectedProfile.value.id),
+);
 const paymentInfo = ref<PaymentInfo>({
   kbzLabel: "",
   kbzNumber: "",
@@ -741,6 +750,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     :videos="profileVideos"
     :balance-mmk="balanceMmk"
     :profile-label="selectedProfile?.label ?? null"
+    :on-show="selectedOnShow"
     :title="selectedProfile?.name ?? 'ဗီဒီယိုအားလုံး'"
     show-back
     @open="openVideo"

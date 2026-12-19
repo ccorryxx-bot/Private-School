@@ -24,8 +24,10 @@ const props = withDefaults(
     showBack?: boolean;
     /** Owning profile label (0009); card chip falls back to it per video. */
     profileLabel?: ContentLabel | null;
+    /** The open profile is "On Show": every poster gets the breathing play toggle. */
+    onShow?: boolean;
   }>(),
-  { title: "ဗီဒီယိုများ", showBack: false, profileLabel: null },
+  { title: "ဗီဒီယိုများ", showBack: false, profileLabel: null, onShow: false },
 );
 const emit = defineEmits<{ open: [video: CatalogVideo]; topup: []; back: [] }>();
 
@@ -153,6 +155,11 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.pric
               borderColor: LABEL_META[labelOf(v)!].color,
             }"
           ><Icon :name="LABEL_META[labelOf(v)!].icon" :size="12" />{{ LABEL_META[labelOf(v)!].chipText }}</span>
+          <span
+            v-if="props.onShow && v.posterUrl"
+            class="surface show-toggle"
+            aria-hidden="true"
+          ><Icon name="play" :size="24" /></span>
           <span v-if="idx === 0 && social.enabled" class="poster-float" aria-hidden="true">❤️</span>
           <span v-if="idx === 0 && social.enabled" class="poster-float f2" aria-hidden="true">🔥</span>
           <span v-if="idx === 0 && social.enabled" class="poster-float f3" aria-hidden="true">😮</span>
@@ -327,6 +334,41 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.pric
   font-size: 17px;
   font-weight: 700;
   line-height: 1.45;
+}
+
+/* "On Show" profile: the same glass toggle as the player controls, slowly
+   warming to red and back. The whole card is the tap target (it opens the video). */
+.show-toggle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 52px;
+  height: 52px;
+  margin: -26px 0 0 -26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text);
+  pointer-events: none;
+  z-index: 2;
+  animation: show-warm 2.6s ease-in-out infinite;
+}
+
+@keyframes show-warm {
+  0%,
+  100% {
+    background: var(--surface);
+  }
+  50% {
+    background: rgba(225, 29, 72, 0.88);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .show-toggle {
+    animation: none;
+    background: rgba(225, 29, 72, 0.7);
+  }
 }
 
 .card-state-chip {
