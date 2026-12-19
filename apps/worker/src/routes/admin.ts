@@ -6,6 +6,7 @@ import {
   requireProcessor,
   verifyDashboardPassword,
 } from "../lib/admin-auth";
+import { handleAdminTracking, handleAdminUsers } from "./admin-insights";
 import { bytesToHex } from "../lib/encoding";
 import { dispatchProcessPendingWorkflow } from "../lib/github-dispatch";
 import { HLS_MAX_RUNGS, HLS_PREFIX_RE, HLS_RUNG_RE, previewSegments } from "../lib/hls";
@@ -1379,6 +1380,13 @@ export async function handleAdmin(
     method === "PUT"
   ) {
     return handleUploadProfilePic(req, env, now, seg[2] ?? "");
+  }
+  // D58: read-only insight views for the dashboard Tracking and Users tabs.
+  if (seg[0] === "admin" && seg.length === 2 && seg[1] === "tracking" && method === "GET") {
+    return handleAdminTracking(req, env, now);
+  }
+  if (seg[0] === "admin" && seg.length === 2 && seg[1] === "users" && method === "GET") {
+    return handleAdminUsers(req, env, now);
   }
   if (seg[0] === "admin" && seg.length === 2 && seg[1] === "topups" && method === "GET") {
     return handleListPayments(req, env, now);

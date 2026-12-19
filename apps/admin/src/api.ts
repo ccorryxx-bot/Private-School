@@ -562,6 +562,104 @@ export function decidePayment(
   });
 }
 
+// ---- Tracking + Users views (D58, read-only) ----
+
+export type TrackingEvent =
+  | "boot"
+  | "ready"
+  | "slow_boot"
+  | "res_fail"
+  | "js_error"
+  | "boot_error"
+  | "api_fail";
+
+export interface TrackingResponse {
+  windowHours: number;
+  serverNow: number;
+  totals: {
+    visits: number;
+    ready: number;
+    successPct: number | null;
+    users: number;
+    problems: number;
+    late: number;
+    p50Ms: number | null;
+    p90Ms: number | null;
+  };
+  days: Array<{ day: string; visits: number; ready: number }>;
+  domains: Array<{ host: string | null; visits: number; ready: number }>;
+  failures: Array<{
+    ev: TrackingEvent;
+    host: string | null;
+    net: string | null;
+    online: boolean | null;
+    detail: string | null;
+    n: number;
+    lastAt: number;
+  }>;
+  recent: Array<{
+    id: number;
+    at: number;
+    ev: TrackingEvent;
+    sid: string;
+    host: string | null;
+    tgId: number | null;
+    ms: number | null;
+    net: string | null;
+    online: boolean | null;
+    late: boolean;
+    colo: string | null;
+    country: string | null;
+    detail: string | null;
+  }>;
+}
+
+/** ev: "" = all, "problems" = every failure event, or one event name. tzMin = browser UTC offset in minutes. */
+export function getTracking(hours: number, tzMin: number, ev: string): Promise<TrackingResponse> {
+  const qs = new URLSearchParams({ hours: String(hours), tz: String(tzMin) });
+  if (ev) qs.set("ev", ev);
+  return apiJson(`/admin/tracking?${qs.toString()}`);
+}
+
+export type UserFilter = "all" | "buyers" | "banned";
+
+export interface UsersResponse {
+  serverNow: number;
+  summary: {
+    total: number;
+    new24h: number;
+    new7d: number;
+    banned: number;
+    ageConfirmed: number;
+    withActive: number;
+    balanceTotalMmk: number;
+    pendingTopups: number;
+  };
+  matching: number;
+  limit: number;
+  offset: number;
+  users: Array<{
+    tgId: number;
+    username: string | null;
+    firstName: string | null;
+    firstSeenAt: number;
+    ageConfirmed: boolean;
+    banned: boolean;
+    balanceMmk: number;
+    botId: number | null;
+    activeVideos: number;
+    pendingVideos: number;
+    toppedUpMmk: number;
+    lastWatchAt: number | null;
+  }>;
+}
+
+export function getUsers(q: string, filter: UserFilter, limit: number, offset: number): Promise<UsersResponse> {
+  const qs = new URLSearchParams({ filter, limit: String(limit), offset: String(offset) });
+  if (q.trim()) qs.set("q", q.trim());
+  return apiJson(`/admin/users?${qs.toString()}`);
+}
+
 export function absUrl(path: string | null): string | null {
   return path ? `${API_BASE}${path}` : null;
 }

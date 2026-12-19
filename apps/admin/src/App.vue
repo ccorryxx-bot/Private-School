@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import {
   ApiError,
   createProfile,
@@ -27,6 +27,8 @@ import {
   type PaymentInfo,
 } from "./api";
 import PaymentsQueue from "./components/PaymentsQueue.vue";
+import TrackingPanel from "./components/TrackingPanel.vue";
+import UsersPanel from "./components/UsersPanel.vue";
 import {
   ClipboardImageError,
   fitProfilePic,
@@ -43,6 +45,21 @@ const PREVIEW_SLIDER_MAX = 600;
 
 type MeState = "loading" | "login" | "ok" | "error";
 const meState = ref<MeState>("loading");
+
+// D58: dashboard tabs. The Tracking and Users panels mount the first time they are opened and then stay
+// mounted (v-show), so switching tabs never interrupts an upload that is running on the Content tab.
+type Tab = "content" | "users" | "tracking";
+function tabFromHash(): Tab {
+  const h = window.location.hash.replace("#", "");
+  return h === "users" || h === "tracking" ? h : "content";
+}
+const tab = ref<Tab>(tabFromHash());
+const seenTabs = reactive({ users: tab.value === "users", tracking: tab.value === "tracking" });
+function selectTab(next: Tab): void {
+  tab.value = next;
+  if (next !== "content") seenTabs[next] = true;
+  window.history.replaceState(null, "", next === "content" ? window.location.pathname + window.location.search : `#${next}`);
+}
 const me = ref<AdminMe | null>(null);
 const meError = ref("");
 const password = ref("");
@@ -899,6 +916,54 @@ onUnmounted(() => {
       <!-- Pending payments: confirm / reject (D33) -->
       <PaymentsQueue @unauthorized="handle401(new ApiError(401, 'unauthorized', ''))" />
 
+      <!-- D58: tabs. Payments stay above them on purpose: a pending payment times out in 10 minutes. -->
+      <div class="tab-bar" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          class="preset"
+          :class="{ 'preset-on': tab === 'content' }"
+          :aria-selected="tab === 'content'"
+          @click="selectTab('content')"
+        >
+          Content
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="preset"
+          :class="{ 'preset-on': tab === 'users' }"
+          :aria-selected="tab === 'users'"
+          @click="selectTab('users')"
+        >
+          Users
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="preset"
+          :class="{ 'preset-on': tab === 'tracking' }"
+          :aria-selected="tab === 'tracking'"
+          @click="selectTab('tracking')"
+        >
+          Tracking
+        </button>
+      </div>
+
+      <UsersPanel
+        v-if="seenTabs.users"
+        v-show="tab === 'users'"
+        :active="tab === 'users'"
+        @unauthorized="handle401(new ApiError(401, 'unauthorized', ''))"
+      />
+      <TrackingPanel
+        v-if="seenTabs.tracking"
+        v-show="tab === 'tracking'"
+        :active="tab === 'tracking'"
+        @unauthorized="handle401(new ApiError(401, 'unauthorized', ''))"
+      />
+
+      <div v-show="tab === 'content'">
       <!-- STEP 1: profile -->
       <h2 class="section-title">၁ · Profile</h2>
       <div class="card" @paste="onProfilePanelPaste">
@@ -1641,6 +1706,7 @@ onUnmounted(() => {
       <p class="footer-note">
         Processor ကို run မှ queued → ready ဖြစ်မယ် · scripts/process-pending.mjs --once
       </p>
+      </div>
     </template>
   </div>
 </template>
