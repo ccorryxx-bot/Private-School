@@ -4,7 +4,7 @@ import BrandLogo from "./BrandLogo.vue";
 import Icon from "./Icon.vue";
 import { absUrl, type ContentLabel, type ProfileGroup } from "../api";
 import { LABEL_META, effectiveProfileLabel } from "../labels";
-import { SOCIAL_PROOF_CONFIG, getProfileSocialStats } from "../socialSeed";
+import { SOCIAL_PROOF_CONFIG, getProfileSocialStats, resolveOnShowIds } from "../socialSeed";
 
 const props = defineProps<{ profiles: ProfileGroup[]; balanceMmk: number }>();
 const emit = defineEmits<{ open: [profile: ProfileGroup]; topup: [] }>();
@@ -84,6 +84,12 @@ function statsOf(p: ProfileGroup) {
   return getProfileSocialStats(p);
 }
 
+const onShowIds = computed(() => resolveOnShowIds(props.profiles));
+
+function isOnShow(p: ProfileGroup): boolean {
+  return showRatings && onShowIds.value.has(p.id);
+}
+
 function initial(name: string): string {
   return [...name][0] ?? "?";
 }
@@ -143,7 +149,7 @@ function onKeydown(event: KeyboardEvent, p: ProfileGroup): void {
             @click="emit('open', p)"
             @keydown="onKeydown($event, p)"
           >
-            <span class="profile-thumb" :class="{ 'is-on-show': showRatings && statsOf(p).onShow }">
+            <span class="profile-thumb" :class="{ 'is-on-show': isOnShow(p) }">
               <img
                 v-if="p.picUrl"
                 :src="absUrl(p.picUrl)"
@@ -165,7 +171,7 @@ function onKeydown(event: KeyboardEvent, p: ProfileGroup): void {
             <span v-if="showRatings" class="profile-meta">
               <span class="profile-name-row">
                 <span class="profile-name">{{ p.name }}</span>
-                <span v-if="statsOf(p).onShow" class="on-show-pill"><span class="on-show-dot" aria-hidden="true"></span>On Show</span>
+                <span v-if="isOnShow(p)" class="on-show-pill"><span class="on-show-dot" aria-hidden="true"></span>On Show</span>
               </span>
               <span class="profile-rating">
                 <b>{{ statsOf(p).rating.toFixed(1) }}</b>

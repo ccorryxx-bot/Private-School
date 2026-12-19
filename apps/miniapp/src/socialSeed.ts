@@ -20,8 +20,10 @@ export const SOCIAL_PROOF_CONFIG = {
   showStickyCta: true,
   showActiveViewers: true,
   showProfileRatings: true,
-  /** UI-only: marks a seeded subset of profiles "On Show". Set false (or send onShow from the server) before production. */
+  /** UI-only: rotates "On Show" across profiles per visit. Set false (or send onShow from the server) before production. */
   seedOnShow: true,
+  /** How many profiles are On Show at once. */
+  onShowCount: 2,
   activeViewersMin: 150,
   activeViewersMax: 3000,
   activeViewersIntervalMs: 10000,
@@ -140,7 +142,6 @@ export function buildActivityItems(video: CatalogVideo): ActivityItem[] {
 export interface ProfileSocialStats {
   rating: number;
   ratingCount: number;
-  onShow: boolean;
 }
 
 /** Server fields win; otherwise deterministic per-profile-id baselines (stable across renders). */
@@ -148,10 +149,102 @@ export function getProfileSocialStats(profile: ProfileGroup): ProfileSocialStats
   const rnd = seededRng(`profile:${profile.id}`);
   const rating = Math.round((4.5 + rnd() * 0.5) * 10) / 10;
   const ratingCount = Math.round(18 + rnd() * 302);
-  const seededOnShow = SOCIAL_PROOF_CONFIG.seedOnShow && rnd() < 0.34;
   return {
     rating: profile.rating ?? rating,
     ratingCount: profile.ratingCount ?? ratingCount,
-    onShow: profile.onShow ?? seededOnShow,
   };
+}
+
+/* ---------- "On Show" rotation (UI-only seed) ---------- */
+
+export interface OnShowState {
+  /** Ids already shown in the current cycle (every profile gets a turn before any repeats). */
+  seen: string[];
+  /** Ids shown on the previous visit; avoided at cycle boundaries. */
+  last: string[];
+}
+
+function shuffled<T>(list: T[], rnd: () => number): T[] {
+  const a = [...list];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    [a[i], a[j]] = [a[j]!, a[i]!];
+  }
+  return a;
+}
+
+/**
+ * Picks `count` profiles for this visit. Each profile is shown once per cycle,
+ * and two consecutive visits never share a profile (when enough profiles exist).
+ * New profiles join the next pick automatically because the pool is rebuilt from `ids`.
+ */
+export function pickOnShow(
+  ids: string[],
+  state: OnShowState,
+  count: number,
+  rnd: () => number = Math.random,
+): { picked: string[]; state: OnShowState } {
+  const n = Math.min(count, ids.length);
+  if (n <= 0) return { picked: [], state: { seen: [], last: [] } };
+  let seen = state.seen.filter((id) => ids.includes(id));
+  const last = state.last.filter((id) => ids.includes(id));
+  const pool = ids.filter((id) => !seen.includes(id) && !last.includes(id));
+  let picked = shuffled(pool, rnd).slice(0, n);
+  if (picked.length < n) {
+    // Cycle exhausted: start a new one, topping up from profiles not shown last visit.
+    seen = [];
+    const rest = ids.filter((id) => !picked.includes(id));
+    const fresh = rest.filter((id) => !last.includes(id));
+    const filler = [...shuffled(fresh, rnd), ...shuffled(rest.filter((id) => last.includes(id)), rnd)];
+    picked = picked.concat(filler.slice(0, n - picked.length));
+  }
+  return { picked, state: { seen: [...seen, ...picked], last: picked } };
+}
+
+const ON_SHOW_STORAGE_KEY = "ps_on_show_v1";
+let sessionOnShow: Set<string> | null = null;
+
+function loadOnShowState(): OnShowState {
+  try {
+    const raw = window.localStorage.getItem(ON_SHOW_STORAGE_KEY);
+    if (raw) {
+      const v = JSON.parse(raw) as Partial<OnShowState>;
+      if (Array.isArray(v.seen) && Array.isArray(v.last)) {
+        return { seen: v.seen.map(String), last: v.last.map(String) };
+      }
+    }
+  } catch {
+    /* storage unavailable: fall through to a fresh state */
+  }
+  return { seen: [], last: [] };
+}
+
+function saveOnShowState(state: OnShowState): void {
+  try {
+    window.localStorage.setItem(ON_SHOW_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * Which profiles are On Show right now. A server-sent `onShow` always wins.
+ * Otherwise the seeded rotation is picked once per page load (stable while the
+ * user browses) and remembered so the next visit shows different profiles.
+ */
+export function resolveOnShowIds(profiles: ProfileGroup[]): Set<string> {
+  if (profiles.some((p) => p.onShow !== undefined)) {
+    return new Set(profiles.filter((p) => p.onShow === true).map((p) => p.id));
+  }
+  if (!SOCIAL_PROOF_CONFIG.enabled || !SOCIAL_PROOF_CONFIG.seedOnShow) return new Set();
+  const ids = profiles.map((p) => p.id).filter((id) => id !== "__all__");
+  if (ids.length === 0) return new Set();
+  if (sessionOnShow) {
+    const still = new Set(ids.filter((id) => sessionOnShow!.has(id)));
+    if (still.size > 0) return still;
+  }
+  const { picked, state } = pickOnShow(ids, loadOnShowState(), SOCIAL_PROOF_CONFIG.onShowCount);
+  saveOnShowState(state);
+  sessionOnShow = new Set(picked);
+  return sessionOnShow;
 }
