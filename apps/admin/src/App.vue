@@ -48,17 +48,21 @@ const meState = ref<MeState>("loading");
 
 // D58: dashboard tabs. The Tracking and Users panels mount the first time they are opened and then stay
 // mounted (v-show), so switching tabs never interrupts an upload that is running on the Content tab.
-type Tab = "content" | "users" | "tracking";
+type Tab = "content" | "payment" | "users" | "tracking";
 function tabFromHash(): Tab {
   const h = window.location.hash.replace("#", "");
-  return h === "users" || h === "tracking" ? h : "content";
+  return h === "payment" || h === "users" || h === "tracking" ? h : "content";
 }
 const tab = ref<Tab>(tabFromHash());
 const seenTabs = reactive({ users: tab.value === "users", tracking: tab.value === "tracking" });
 function selectTab(next: Tab): void {
   tab.value = next;
-  if (next !== "content") seenTabs[next] = true;
-  window.history.replaceState(null, "", next === "content" ? window.location.pathname + window.location.search : `#${next}`);
+  if (next === "users" || next === "tracking") seenTabs[next] = true;
+  window.history.replaceState(
+    null,
+    "",
+    next === "content" ? window.location.pathname + window.location.search : `#${next}`,
+  );
 }
 const me = ref<AdminMe | null>(null);
 const meError = ref("");
@@ -932,6 +936,16 @@ onUnmounted(() => {
           type="button"
           role="tab"
           class="preset"
+          :class="{ 'preset-on': tab === 'payment' }"
+          :aria-selected="tab === 'payment'"
+          @click="selectTab('payment')"
+        >
+          Payment
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="preset"
           :class="{ 'preset-on': tab === 'users' }"
           :aria-selected="tab === 'users'"
           @click="selectTab('users')"
@@ -1266,90 +1280,6 @@ onUnmounted(() => {
         </p>
       </form>
 
-      <!-- payment settings -->
-      <h2 class="section-title">ငွေလွှဲ Top Up အချက်အလက်</h2>
-      <form class="card" @submit.prevent="savePaymentSettings">
-        <div class="field">
-          <label for="kbz-label">KBZPay အမည်</label>
-          <input
-            id="kbz-label"
-            v-model="payInfo.kbzLabel"
-            class="input"
-            type="text"
-            maxlength="64"
-            placeholder="KBZPay"
-            autocomplete="off"
-            :disabled="paySaving"
-          />
-        </div>
-
-        <div class="field">
-          <label for="kbz-number">KBZPay နံပါတ်</label>
-          <input
-            id="kbz-number"
-            v-model="payInfo.kbzNumber"
-            class="input"
-            type="text"
-            maxlength="64"
-            placeholder="09-xxxxxxxxx"
-            autocomplete="off"
-            :disabled="paySaving"
-          />
-        </div>
-
-        <div class="field">
-          <label for="wave-label">WavePay အမည်</label>
-          <input
-            id="wave-label"
-            v-model="payInfo.waveLabel"
-            class="input"
-            type="text"
-            maxlength="64"
-            placeholder="WavePay"
-            autocomplete="off"
-            :disabled="paySaving"
-          />
-        </div>
-
-        <div class="field">
-          <label for="wave-number">WavePay နံပါတ်</label>
-          <input
-            id="wave-number"
-            v-model="payInfo.waveNumber"
-            class="input"
-            type="text"
-            maxlength="64"
-            placeholder="09-xxxxxxxxx"
-            autocomplete="off"
-            :disabled="paySaving"
-          />
-        </div>
-
-        <div class="field">
-          <label for="pay-instructions">ညွှန်ကြားချက် (Instructions)</label>
-          <textarea
-            id="pay-instructions"
-            v-model="payInfo.instructions"
-            class="input"
-            rows="3"
-            maxlength="1000"
-            placeholder="ဥပမာ ငွေလွှဲပြီးရင် txn id ထည့်ပါ"
-            :disabled="paySaving"
-          />
-        </div>
-
-        <p v-if="payError" class="error-text">{{ payError }}</p>
-        <p v-if="payMsg" class="success-text">{{ payMsg }}</p>
-
-        <button class="btn btn-primary btn-block" type="submit" :disabled="paySaving || payLoading">
-          <span v-if="paySaving" class="spinner" aria-hidden="true"></span>
-          <span>{{ paySaving ? "သိမ်းနေသည်…" : "သိမ်းမည်" }}</span>
-        </button>
-
-        <p class="hint" style="margin-top: 14px">
-          ဒီအချက်အလက်တွေကို mini app Top Up screen မှာ ပြပေးမယ်။
-        </p>
-      </form>
 
       <!-- videos list -->
       <h2 class="section-title">
@@ -1706,6 +1636,94 @@ onUnmounted(() => {
       <p class="footer-note">
         Processor ကို run မှ queued → ready ဖြစ်မယ် · scripts/process-pending.mjs --once
       </p>
+      </div>
+
+      <!-- D59: payment info has its own tab (it is not content). State and loading stay in this component. -->
+      <div v-show="tab === 'payment'">
+      <!-- payment settings -->
+      <h2 class="section-title">ငွေလွှဲ Top Up အချက်အလက်</h2>
+      <form class="card" @submit.prevent="savePaymentSettings">
+        <div class="field">
+          <label for="kbz-label">KBZPay အမည်</label>
+          <input
+            id="kbz-label"
+            v-model="payInfo.kbzLabel"
+            class="input"
+            type="text"
+            maxlength="64"
+            placeholder="KBZPay"
+            autocomplete="off"
+            :disabled="paySaving"
+          />
+        </div>
+
+        <div class="field">
+          <label for="kbz-number">KBZPay နံပါတ်</label>
+          <input
+            id="kbz-number"
+            v-model="payInfo.kbzNumber"
+            class="input"
+            type="text"
+            maxlength="64"
+            placeholder="09-xxxxxxxxx"
+            autocomplete="off"
+            :disabled="paySaving"
+          />
+        </div>
+
+        <div class="field">
+          <label for="wave-label">WavePay အမည်</label>
+          <input
+            id="wave-label"
+            v-model="payInfo.waveLabel"
+            class="input"
+            type="text"
+            maxlength="64"
+            placeholder="WavePay"
+            autocomplete="off"
+            :disabled="paySaving"
+          />
+        </div>
+
+        <div class="field">
+          <label for="wave-number">WavePay နံပါတ်</label>
+          <input
+            id="wave-number"
+            v-model="payInfo.waveNumber"
+            class="input"
+            type="text"
+            maxlength="64"
+            placeholder="09-xxxxxxxxx"
+            autocomplete="off"
+            :disabled="paySaving"
+          />
+        </div>
+
+        <div class="field">
+          <label for="pay-instructions">ညွှန်ကြားချက် (Instructions)</label>
+          <textarea
+            id="pay-instructions"
+            v-model="payInfo.instructions"
+            class="input"
+            rows="3"
+            maxlength="1000"
+            placeholder="ဥပမာ ငွေလွှဲပြီးရင် txn id ထည့်ပါ"
+            :disabled="paySaving"
+          />
+        </div>
+
+        <p v-if="payError" class="error-text">{{ payError }}</p>
+        <p v-if="payMsg" class="success-text">{{ payMsg }}</p>
+
+        <button class="btn btn-primary btn-block" type="submit" :disabled="paySaving || payLoading">
+          <span v-if="paySaving" class="spinner" aria-hidden="true"></span>
+          <span>{{ paySaving ? "သိမ်းနေသည်…" : "သိမ်းမည်" }}</span>
+        </button>
+
+        <p class="hint" style="margin-top: 14px">
+          ဒီအချက်အလက်တွေကို mini app Top Up screen မှာ ပြပေးမယ်။
+        </p>
+      </form>
       </div>
     </template>
   </div>

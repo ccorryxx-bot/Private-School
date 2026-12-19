@@ -18,15 +18,16 @@ browser, then run the processor once per batch on your PC.
 
 ## Tabs (D58)
 
-The dashboard has three tabs. The pending-payments queue sits above them and is always visible.
+The dashboard has four tabs. The pending-payments queue sits above them and is always visible.
 
 | Tab | What it shows |
 |---|---|
-| Content | Profiles, video upload, payment info, video list (everything that used to be on the page). Stays mounted, so an upload keeps running while you look at another tab. |
+| Content | Profiles, video upload and the video list. Stays mounted, so an upload keeps running while you look at another tab. |
+| Payment | The Top Up details the mini app shows (KBZPay / WavePay name and number, instructions). Moved out of Content in D59. |
 | Users | Totals (all, new 24 h / 7 d, buyers, banned, pending top-ups, wallet total) and a searchable list: id, @username or name; filter all / buyers / banned; newest first, 25 per page. Read-only. |
 | Tracking | Visits, how many got in (%), median and p90 load time, per day and per domain, why people could not enter, and the newest events. Window 1 h to 7 days. Refreshes every 30 s while open. See `docs/tracking.md`. |
 
-The open tab is kept in the URL (`#users`, `#tracking`), so a refresh stays on it.
+The open tab is kept in the URL (`#payment`, `#users`, `#tracking`), so a refresh stays on it.
 
 ## Status pipeline
 
