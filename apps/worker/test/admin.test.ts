@@ -1019,6 +1019,81 @@ describe("rename video", () => {
   });
 });
 
+describe("thumbnail clip pick (0018)", () => {
+  async function create(extra: Record<string, unknown>) {
+    return call("POST", "/admin/videos", { ...admin(), json: { title: "Clip test", price: 5000, preview_sec: 30, ...extra } });
+  }
+
+  it("stores a clip pick on create, defaults the length to 4 s, and leaves it null when absent", async () => {
+    const a = (await (await create({ clipStartSec: 75 })).json()) as { video: Record<string, unknown> };
+    expect(a.video).toMatchObject({ clipStartSec: 75, clipLenSec: 4, hasClip: false });
+    const b = (await (await create({ clipStartSec: 0, clipLenSec: 6 })).json()) as { video: Record<string, unknown> };
+    expect(b.video).toMatchObject({ clipStartSec: 0, clipLenSec: 6 });
+    const c = (await (await create({})).json()) as { video: Record<string, unknown> };
+    expect(c.video).toMatchObject({ clipStartSec: null, clipLenSec: null, hasClip: false });
+    const d = (await (await create({ clipStartSec: "" })).json()) as { video: Record<string, unknown> };
+    expect(d.video).toMatchObject({ clipStartSec: null });
+  });
+
+  it("validates the pick", async () => {
+    expect((await create({ clipStartSec: -1 })).status).toBe(400);
+    expect((await create({ clipStartSec: 1.5 })).status).toBe(400);
+    expect((await create({ clipStartSec: "abc" })).status).toBe(400);
+    expect((await create({ clipStartSec: 86401 })).status).toBe(400);
+    expect((await create({ clipStartSec: 10, clipLenSec: 2 })).status).toBe(400);
+    expect((await create({ clipStartSec: 10, clipLenSec: 7 })).status).toBe(400);
+  });
+
+  it("hands the pick to the processor and accepts clip_key only for a video that asked for one", async () => {
+    const videoId = await createVideo({ preview_sec: 30, clipStartSec: 20, clipLenSec: 5 });
+    const jobId = await uploadViaMultipart(videoId);
+    const claim = (await (await call("GET", "/admin/jobs/next", processor())).json()) as {
+      job: { clipStartSec: number | null; clipLenSec: number | null };
+    };
+    expect(claim.job).toMatchObject({ clipStartSec: 20, clipLenSec: 5 });
+
+    const base = {
+      duration_sec: 120,
+      preview_bytes: 100,
+      full_key: `full/${videoId}.mp4`,
+      blur_key: `blur/${videoId}.mp4`,
+      poster_key: `poster/${videoId}.jpg`,
+    };
+    const wrong = await call("POST", `/admin/jobs/${jobId}/complete`, {
+      ...processor(),
+      json: { ...base, clip_key: "clip/someone-else.mp4" },
+    });
+    expect(wrong.status).toBe(400);
+    const ok = await call("POST", `/admin/jobs/${jobId}/complete`, {
+      ...processor(),
+      json: { ...base, clip_key: `clip/${videoId}.mp4` },
+    });
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as { video: { hasClip: boolean } }).video.hasClip).toBe(true);
+  });
+
+  it("rejects clip_key for a video with no clip pick, and completes fine without one", async () => {
+    const videoId = await createVideo({ preview_sec: 30 });
+    const jobId = await uploadViaMultipart(videoId);
+    await call("GET", "/admin/jobs/next", processor());
+    const base = {
+      duration_sec: 120,
+      preview_bytes: 100,
+      full_key: `full/${videoId}.mp4`,
+      blur_key: `blur/${videoId}.mp4`,
+      poster_key: `poster/${videoId}.jpg`,
+    };
+    const bad = await call("POST", `/admin/jobs/${jobId}/complete`, {
+      ...processor(),
+      json: { ...base, clip_key: `clip/${videoId}.mp4` },
+    });
+    expect(bad.status).toBe(400);
+    const ok = await call("POST", `/admin/jobs/${jobId}/complete`, { ...processor(), json: base });
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as { video: { hasClip: boolean } }).video.hasClip).toBe(false);
+  });
+});
+
 describe("videos list", () => {
   it("shows each video with its latest job status", async () => {
     const videoId = await createVideo({ title: "Listed clip", price: 7000 });

@@ -491,6 +491,80 @@ describe("GET /poster/:id", () => {
   });
 });
 
+describe("GET /clip/:id (thumbnail preview clip, 0018)", () => {
+  const CLIP = new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 1, 2, 3, 4, 5, 6, 7, 8]);
+
+  async function clip(id: string, range?: string): Promise<Response> {
+    return handle(
+      new Request(`https://api.test/clip/${id}`, range ? { headers: { Range: range } } : undefined),
+      env,
+      NOW,
+      makeDeps(api),
+    );
+  }
+
+  function seedClip(id: string, published = 1): void {
+    seedVideo(id, { published });
+    db.exec(`UPDATE videos SET clip_start_sec = 30, clip_len_sec = 4, clip_key = 'clip/${id}.mp4' WHERE id = '${id}'`);
+  }
+
+  it("serves the whole file with 200 and Accept-Ranges when no Range is sent", async () => {
+    seedClip("v1");
+    await media.put("clip/v1.mp4", CLIP);
+    const res = await clip("v1");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("video/mp4");
+    expect(res.headers.get("Accept-Ranges")).toBe("bytes");
+    expect(res.headers.get("Cache-Control")).toBe("public, max-age=3600");
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(CLIP);
+  });
+
+  it("answers Range with 206 + Content-Range (iPhone WebViews need it), and 416 past the end", async () => {
+    seedClip("v1");
+    await media.put("clip/v1.mp4", CLIP);
+
+    const first = await clip("v1", "bytes=0-1");
+    expect(first.status).toBe(206);
+    expect(first.headers.get("Content-Range")).toBe(`bytes 0-1/${CLIP.length}`);
+    expect(first.headers.get("Content-Length")).toBe("2");
+    expect(new Uint8Array(await first.arrayBuffer())).toEqual(CLIP.slice(0, 2));
+
+    const rest = await clip("v1", "bytes=8-");
+    expect(rest.status).toBe(206);
+    expect(new Uint8Array(await rest.arrayBuffer())).toEqual(CLIP.slice(8));
+
+    const past = await clip("v1", `bytes=${CLIP.length + 5}-`);
+    expect(past.status).toBe(416);
+    expect(past.headers.get("Content-Range")).toBe(`bytes */${CLIP.length}`);
+  });
+
+  it("404s for drafts, videos with no clip, a missing object and malformed ids", async () => {
+    seedClip("draft", 0);
+    await media.put("clip/draft.mp4", CLIP);
+    seedVideo("plain");
+    seedClip("gone"); // object never uploaded
+    expect((await clip("draft")).status).toBe(404);
+    expect((await clip("plain")).status).toBe(404);
+    expect((await clip("gone")).status).toBe(404);
+    expect((await clip("Bad%20Id")).status).toBe(404);
+  });
+
+  it("lists clipUrl in the catalog only for videos that have a clip", async () => {
+    seedClip("with");
+    seedVideo("without");
+    const token = await login();
+    const res = await handle(
+      new Request("https://api.test/api/videos", { headers: { Authorization: `Bearer ${token}` } }),
+      env,
+      NOW,
+      makeDeps(api),
+    );
+    const body = (await res.json()) as { videos: { id: string; clipUrl: string | null }[] };
+    expect(body.videos.find((v) => v.id === "with")?.clipUrl).toBe("/clip/with");
+    expect(body.videos.find((v) => v.id === "without")?.clipUrl).toBeNull();
+  });
+});
+
 describe("CORS allowlist", () => {
   it("allows comma-separated origins and rejects unknown ones", async () => {
     env.ALLOWED_ORIGIN = "https://admin.example.test, https://app.example.dev";

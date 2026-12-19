@@ -287,6 +287,48 @@ export function buildBlurArgs(input, output, summary) {
   ];
 }
 
+// Thumbnail preview clip (0018): a tiny silent loop the mini app plays on top of the poster
+// in "On Show" rooms. Cut from `full` (like blur/poster), never from the raw source.
+export const CLIP_SHORT_SIDE = 360;
+export const CLIP_MAX_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Where to cut. The owner picks the start second and a 3-6 s length in the dashboard before
+ * the real duration is known, so clamp here: the whole window must sit inside the video.
+ * Returns null when no clip was asked for (older videos) or the video is too short for one.
+ */
+export function clipWindow(clipStartSec, clipLenSec, durationSec) {
+  if (clipStartSec === null || clipStartSec === undefined || clipStartSec === "") return null;
+  const start0 = Math.floor(Number(clipStartSec));
+  if (!Number.isFinite(start0) || start0 < 0) return null;
+  const duration = Number(durationSec);
+  if (!Number.isFinite(duration) || duration < 1) return null;
+  const noLen = clipLenSec === null || clipLenSec === undefined || clipLenSec === "";
+  const lenRaw = Math.round(Number(clipLenSec));
+  const asked = !noLen && Number.isFinite(lenRaw) ? Math.min(6, Math.max(3, lenRaw)) : 4;
+  const len = Math.min(asked, Math.floor(duration));
+  const start = Math.max(0, Math.min(start0, Math.floor(duration - len)));
+  return { start, len };
+}
+
+/** Short side CLIP_SHORT_SIDE (never upscaled), aspect kept, even dimensions for yuv420p. */
+export function clipDimensions(width, height) {
+  const scale = Math.min(1, CLIP_SHORT_SIDE / Math.min(width, height));
+  return { width: evenFloor(width * scale), height: evenFloor(height * scale) };
+}
+
+/** ffmpeg args for the thumbnail clip: H.264 MP4 (plays in every WebView), no audio, faststart. */
+export function buildClipArgs(input, output, summary, win) {
+  const out = clipDimensions(summary.width, summary.height);
+  return [
+    "-y", "-ss", String(win.start), "-i", input, "-t", String(win.len), "-an",
+    "-vf", `scale=${out.width}:${out.height}:flags=lanczos,format=yuv420p`,
+    "-c:v", "libx264", "-profile:v", "main", "-crf", "30", "-preset", "veryfast",
+    "-maxrate", "900k", "-bufsize", "1800k", "-pix_fmt", "yuv420p",
+    "-map_metadata", "-1", "-movflags", "+faststart", output,
+  ];
+}
+
 /** Guards against a silently truncated encode (corrupt source, killed ffmpeg). */
 export function assertDurationClose(sourceSec, outputSec) {
   if (sourceSec === null || sourceSec === undefined) return;
@@ -535,6 +577,24 @@ async function processJob(job, ctx) {
       "-frames:v", "1", "-q:v", "3", poster,
     ]);
 
+    // Thumbnail clip (0018): optional, and never allowed to fail the job. Any problem just
+    // means this video has no clip (the mini app falls back to the poster).
+    let clipKey = null;
+    const win = clipWindow(job.clipStartSec, job.clipLenSec, durationSec);
+    if (win) {
+      try {
+        console.log(`[job ${job.id}] ffmpeg thumbnail clip start=${win.start}s len=${win.len}s`);
+        const clip = join(dir, "clip.mp4");
+        await runCommand("ffmpeg", buildClipArgs(full, clip, summary, win));
+        const { size } = await stat(clip);
+        if (size <= 0 || size > CLIP_MAX_BYTES) throw new Error(`clip is ${size} bytes (limit ${CLIP_MAX_BYTES})`);
+        await runCommand("rclone", ["copyto", clip, remotePath(remote, `clip/${videoId}.mp4`)]);
+        clipKey = `clip/${videoId}.mp4`;
+      } catch (err) {
+        console.warn(`[job ${job.id}] thumbnail clip skipped: ${truncateTail(String(err?.message ?? err), 300)}`);
+      }
+    }
+
     console.log(`[job ${job.id}] rclone upload full/blur/poster`);
     await runCommand("rclone", ["copyto", full, remotePath(remote, fullKey)]);
     await runCommand("rclone", ["copyto", blur, remotePath(remote, blurKey)]);
@@ -548,9 +608,10 @@ async function processJob(job, ctx) {
         full_key: fullKey,
         blur_key: blurKey,
         poster_key: posterKey,
+        ...(clipKey ? { clip_key: clipKey } : {}),
       },
     });
-    console.log(`[job ${job.id}] ready: ${fullKey}, ${blurKey}, ${posterKey}`);
+    console.log(`[job ${job.id}] ready: ${fullKey}, ${blurKey}, ${posterKey}${clipKey ? `, ${clipKey}` : ""}`);
 
     // Adaptive HLS ladder (D38), built from the delivery MP4 we already have. The job
     // is already ready: any failure here only means this video has no ladder yet

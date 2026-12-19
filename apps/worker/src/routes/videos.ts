@@ -13,9 +13,11 @@ import {
   watermarkDefaultStatement,
   WATERMARK_URL,
 } from "../lib/watermark";
+import { resolveRange } from "../lib/range";
 import { VIDEO_ID_RE } from "./stream";
 
 export const POSTER_ROUTE_RE = /^\/poster\/([^/]+)$/;
+export const CLIP_ROUTE_RE = /^\/clip\/([^/]+)$/;
 export const PROFILE_PIC_ROUTE_RE = /^\/profile-pic\/([^/]+)$/;
 export const PROFILE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 /** Synthetic catalog group id for published videos without a profile (D15). */
@@ -38,6 +40,7 @@ interface CatalogRow {
   duration_sec: number;
   preview_sec: number;
   poster_key: string | null;
+  clip_key: string | null;
   profile_id: string | null;
   label: string | null;
   created_at: number;
@@ -62,6 +65,8 @@ interface CatalogVideo {
   durationSec: number;
   previewSec: number;
   posterUrl: string | null;
+  /** Silent 3-6 s loop for On Show rooms (0018); null = none (older videos). */
+  clipUrl: string | null;
   profileId: string | null;
   label: ContentLabel | null;
   createdAt: number;
@@ -92,7 +97,7 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
   // from Myanmar to the database region before the first byte.
   const { user, results } = await requireUserBatch(req, env, now, (tgId) => [
     env.DB.prepare(
-      `SELECT v.id, v.title, v.price, v.currency, v.duration_sec, v.preview_sec, v.poster_key,
+      `SELECT v.id, v.title, v.price, v.currency, v.duration_sec, v.preview_sec, v.poster_key, v.clip_key,
               v.profile_id, v.label, v.created_at, p.position_sec,
               v.logo_width_pct, v.logo_height_pct, v.logo_opacity, v.logo_bottom_pct, v.logo_right_pct,
               v.wm_opacity, v.wm_logo_pct, v.wm_url_pct
@@ -136,6 +141,7 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
       durationSec: v.duration_sec,
       previewSec: v.preview_sec,
       posterUrl: v.poster_key ? `/poster/${v.id}` : null,
+      clipUrl: v.clip_key ? `/clip/${v.id}` : null,
       profileId: v.profile_id ?? null,
       label: isContentLabel(v.label) ? v.label : null,
       createdAt: v.created_at,
@@ -268,6 +274,58 @@ export async function handlePoster(req: Request, env: Env, videoId: string): Pro
       "Content-Length": String(obj.size),
       "Cache-Control": "public, max-age=3600",
       "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+/**
+ * GET /clip/:id
+ * Public silent 3-6 s loop for a published video (0018), shown on top of the poster in
+ * "On Show" rooms. Like the poster it is a teaser, not paid bytes, and a <video> tag sends
+ * no Bearer header, so it is unauthenticated (drafts 404). iPhone WebViews refuse to play
+ * a <video> whose server ignores Range, so this honours Range (206) even though the file
+ * is tiny; no Range header gets the whole file with 200.
+ */
+export async function handleClip(req: Request, env: Env, videoId: string): Promise<Response> {
+  if (!VIDEO_ID_RE.test(videoId)) throw new HttpError(404, "not_found");
+  if (!env.MEDIA) throw new HttpError(500, "storage_not_configured");
+
+  const video = await env.DB.prepare(
+    "SELECT clip_key FROM videos WHERE id = ?1 AND is_published = 1",
+  )
+    .bind(videoId)
+    .first<{ clip_key: string | null }>();
+  if (!video?.clip_key) throw new HttpError(404, "not_found");
+
+  const head = await env.MEDIA.head(video.clip_key);
+  if (!head) throw new HttpError(404, "not_found");
+
+  const base = {
+    "Content-Type": "video/mp4",
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "public, max-age=3600",
+    "X-Content-Type-Options": "nosniff",
+  };
+  const rangeHeader = req.headers.get("Range");
+  const resolved = resolveRange(rangeHeader, head.size, null);
+  if (!resolved.ok) {
+    return new Response(null, {
+      status: 416,
+      headers: { ...base, "Content-Range": `bytes */${head.size}`, "Content-Length": "0" },
+    });
+  }
+
+  const length = resolved.end - resolved.start + 1;
+  const obj = await env.MEDIA.get(video.clip_key, { range: { offset: resolved.start, length } });
+  if (!obj) throw new HttpError(404, "not_found");
+
+  const partial = rangeHeader !== null;
+  return new Response(obj.body, {
+    status: partial ? 206 : 200,
+    headers: {
+      ...base,
+      "Content-Length": String(length),
+      ...(partial ? { "Content-Range": `bytes ${resolved.start}-${resolved.end}/${head.size}` } : {}),
     },
   });
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -10,8 +10,11 @@ import {
   assertDurationClose,
   blurDimensions,
   buildBlurArgs,
+  buildClipArgs,
   buildEncodeArgs,
   chooseEncodePlan,
+  clipDimensions,
+  clipWindow,
   drainQueue,
   parseArgs,
   parseDurationSec,
@@ -390,6 +393,72 @@ test("real ffmpeg: smooth blur keeps aspect, no audio, even dims", { skip: ffSki
     assert.equal(v.width, 852);
     assert.equal(v.height, 480);
     assert.ok(Math.abs(Number(probed.format.duration) - 3) < 0.5);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// ------------------------------------------------------------ thumbnail clip (0018)
+
+test("clipWindow: no pick = no clip, otherwise the window is clamped inside the video", () => {
+  assert.equal(clipWindow(null, 4, 120), null);
+  assert.equal(clipWindow(undefined, 4, 120), null);
+  assert.equal(clipWindow("", 4, 120), null);
+  assert.equal(clipWindow(-3, 4, 120), null);
+  assert.deepEqual(clipWindow(30, 5, 120), { start: 30, len: 5 });
+  assert.deepEqual(clipWindow(30, null, 120), { start: 30, len: 4 }); // default length
+  assert.deepEqual(clipWindow(30, 99, 120), { start: 30, len: 6 }); // length bounded 3..6
+  assert.deepEqual(clipWindow(30, 1, 120), { start: 30, len: 3 });
+  // start past the end: pull the whole window back so it still fits
+  assert.deepEqual(clipWindow(500, 4, 120), { start: 116, len: 4 });
+  assert.deepEqual(clipWindow(118, 6, 120), { start: 114, len: 6 });
+  // very short video: shrink the length, start at 0
+  assert.deepEqual(clipWindow(10, 6, 4.5), { start: 0, len: 4 });
+  assert.equal(clipWindow(0, 4, 0.5), null);
+});
+
+test("clipDimensions: short side 360, never upscaled, even numbers", () => {
+  assert.deepEqual(clipDimensions(1920, 1080), { width: 640, height: 360 });
+  assert.deepEqual(clipDimensions(1080, 1920), { width: 360, height: 640 });
+  assert.deepEqual(clipDimensions(3840, 2160), { width: 640, height: 360 });
+  assert.deepEqual(clipDimensions(320, 240), { width: 320, height: 240 });
+  const odd = clipDimensions(1001, 563);
+  assert.equal(odd.width % 2, 0);
+  assert.equal(odd.height % 2, 0);
+});
+
+test("buildClipArgs: fast seek before -i, exact length, no audio, H.264 MP4 faststart", () => {
+  const args = buildClipArgs("full.mp4", "clip.mp4", { width: 1280, height: 720 }, { start: 42, len: 4 });
+  const at = (flag) => args[args.indexOf(flag) + 1];
+  assert.ok(args.indexOf("-ss") < args.indexOf("-i"));
+  assert.equal(at("-ss"), "42");
+  assert.equal(at("-i"), "full.mp4");
+  assert.equal(at("-t"), "4");
+  assert.ok(args.includes("-an"));
+  assert.equal(at("-vf"), "scale=640:360:flags=lanczos,format=yuv420p");
+  assert.equal(at("-c:v"), "libx264");
+  assert.equal(at("-movflags"), "+faststart");
+  assert.equal(args.at(-1), "clip.mp4");
+});
+
+test("real ffmpeg: thumbnail clip is a short silent 640x360 H.264 file well under 2 MB", { skip: ffSkip }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pschool-clip-"));
+  try {
+    const src = await makeClip(dir, "long.mp4", { size: "1920x1080", kbps: 6000, seconds: 12 });
+    const summary = summarizeSource(await probeFile(src));
+    const win = clipWindow(5, 4, 12);
+    const clip = join(dir, "clip.mp4");
+    await runCommand("ffmpeg", buildClipArgs(src, clip, summary, win));
+    const probed = await probeFile(clip);
+    const v = probed.streams.find((s) => s.codec_type === "video");
+    assert.equal(probed.streams.find((s) => s.codec_type === "audio"), undefined);
+    assert.equal(v.codec_name, "h264");
+    assert.equal(v.pix_fmt, "yuv420p");
+    assert.equal(v.width, 640);
+    assert.equal(v.height, 360);
+    assert.ok(Math.abs(Number(probed.format.duration) - 4) < 0.6, `duration ${probed.format.duration}`);
+    const { size } = await stat(clip);
+    assert.ok(size > 0 && size < 2 * 1024 * 1024, `size ${size}`);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

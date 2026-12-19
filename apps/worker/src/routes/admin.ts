@@ -84,6 +84,10 @@ interface VideoRow {
   wm_opacity: number | null;
   wm_logo_pct: number | null;
   wm_url_pct: number | null;
+  /** Thumbnail preview clip (0018): owner-picked cut + the object the processor produced. */
+  clip_start_sec: number | null;
+  clip_len_sec: number | null;
+  clip_key: string | null;
 }
 
 interface ProfileRow {
@@ -109,7 +113,7 @@ interface JobRow {
 }
 
 const VIDEO_COLS =
-  "id, title, price, currency, duration_sec, preview_sec, preview_bytes, full_key, blur_key, poster_key, profile_id, label, is_published, created_at, logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct, wm_opacity, wm_logo_pct, wm_url_pct";
+  "id, title, price, currency, duration_sec, preview_sec, preview_bytes, full_key, blur_key, poster_key, profile_id, label, is_published, created_at, logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct, wm_opacity, wm_logo_pct, wm_url_pct, clip_start_sec, clip_len_sec, clip_key";
 const PROFILE_COLS = "id, name, pic_key, label, sort_order, created_at";
 
 /** Optional `label` body field (0009): absent/empty = NULL, anything else must be a known label. */
@@ -179,6 +183,10 @@ function toVideoDto(video: VideoRow, job: JobRow | null, wm: WmContext): Record<
       wm.def,
       wm.url,
     ),
+    // Thumbnail preview clip (0018). Only the pick + a flag go to the dashboard.
+    clipStartSec: video.clip_start_sec ?? null,
+    clipLenSec: video.clip_len_sec ?? null,
+    hasClip: !!video.clip_key,
     createdAt: video.created_at,
     displayStatus,
     job: job ? toJobDto(job) : null,
@@ -310,7 +318,7 @@ async function handleListVideos(req: Request, env: Env, now: number): Promise<Re
     `SELECT v.id, v.title, v.price, v.currency, v.duration_sec, v.preview_sec,
             v.preview_bytes, v.full_key, v.blur_key, v.poster_key, v.profile_id, v.label, v.is_published, v.created_at,
             v.logo_width_pct, v.logo_height_pct, v.logo_opacity, v.logo_bottom_pct, v.logo_right_pct,
-            v.wm_opacity, v.wm_logo_pct, v.wm_url_pct,
+            v.wm_opacity, v.wm_logo_pct, v.wm_url_pct, v.clip_start_sec, v.clip_len_sec, v.clip_key,
             j.id AS job_id, j.video_id AS job_video_id, j.raw_key AS job_raw_key,
             j.status AS job_status, j.error_text AS job_error_text,
             j.created_by AS job_created_by, j.created_at AS job_created_at,
@@ -378,6 +386,7 @@ async function handleCreateVideo(req: Request, env: Env, now: number): Promise<R
   // Optional content label (0009). Absent = NULL; the processor's complete-job
   // UPDATE never touches this column, so the draft value survives processing.
   const label = parseLabelInput(body);
+  const clip = parseClipInput(body);
   let id: string;
   if (requestedId) {
     if (!VIDEO_ID_RE.test(requestedId)) throw new HttpError(400, "bad_id");
@@ -396,16 +405,38 @@ async function handleCreateVideo(req: Request, env: Env, now: number): Promise<R
   // fills the real values. Publish is gated on a ready job, so placeholders never ship.
   const video = await env.DB.prepare(
     `INSERT INTO videos (id, title, price, currency, duration_sec, preview_sec,
-                         preview_bytes, full_key, blur_key, poster_key, profile_id, is_published, created_at, label)
-     VALUES (?1, ?2, ?3, ?4, 1, ?5, 0, '', '', NULL, ?6, 0, ?7, ?8)
+                         preview_bytes, full_key, blur_key, poster_key, profile_id, is_published, created_at, label,
+                         clip_start_sec, clip_len_sec)
+     VALUES (?1, ?2, ?3, ?4, 1, ?5, 0, '', '', NULL, ?6, 0, ?7, ?8, ?9, ?10)
      RETURNING ${VIDEO_COLS}`,
   )
-    .bind(id, title, price, currency, previewSec, profileId, now, label)
+    .bind(id, title, price, currency, previewSec, profileId, now, label, clip.startSec, clip.lenSec)
     .first<VideoRow>();
   if (!video) throw new HttpError(500, "video_create_failed");
 
   void admin;
   return json({ video: toVideoDto(video, null, await wmContext(env)) }, 201);
+}
+
+const CLIP_DEFAULT_LEN_SEC = 4;
+
+/**
+ * Optional thumbnail clip pick for a new video (0018). Absent / null / "" start = no clip.
+ * A start must be a whole second 0..86400 and the length 3..6 s (default 4): the processor
+ * clamps the cut to the real duration, so only sanity bounds are checked here.
+ */
+function parseClipInput(body: Record<string, unknown>): { startSec: number | null; lenSec: number | null } {
+  const raw = body.clipStartSec ?? body.clip_start_sec;
+  if (raw === undefined || raw === null || raw === "") return { startSec: null, lenSec: null };
+  const startSec = intValue(body, "clipStartSec", "clip_start_sec");
+  if (startSec === null || startSec < 0 || startSec > 86400) throw new HttpError(400, "bad_clip_start_sec");
+  const lenRaw = body.clipLenSec ?? body.clip_len_sec;
+  if (lenRaw === undefined || lenRaw === null || lenRaw === "") {
+    return { startSec, lenSec: CLIP_DEFAULT_LEN_SEC };
+  }
+  const lenSec = intValue(body, "clipLenSec", "clip_len_sec");
+  if (lenSec === null || lenSec < 3 || lenSec > 6) throw new HttpError(400, "bad_clip_len_sec");
+  return { startSec, lenSec };
 }
 
 function maxUploadBytes(env: Env): number {
@@ -661,6 +692,8 @@ async function handleClaimNext(req: Request, env: Env, now: number): Promise<Res
       ...toJobDto(job),
       title: video?.title ?? null,
       previewSec: video?.preview_sec ?? null,
+      clipStartSec: video?.clip_start_sec ?? null,
+      clipLenSec: video?.clip_len_sec ?? null,
     },
   });
 }
@@ -706,16 +739,27 @@ async function handleCompleteJob(
     posterKey = posterRaw as string;
   }
 
+  // Optional thumbnail clip (0018): only accepted when the owner asked for one, and only
+  // at this video's own key. A failed cut simply omits it (the job still succeeds).
+  const clipRaw = body.clip_key ?? body.clipKey;
+  let clipKey: string | null = null;
+  if (clipRaw !== undefined && clipRaw !== null && clipRaw !== "") {
+    if (clipRaw !== `clip/${video.id}.mp4` || video.clip_start_sec === null) {
+      throw new HttpError(400, "bad_clip_key");
+    }
+    clipKey = clipRaw as string;
+  }
+
   if (!(video.preview_sec < durationSec)) {
     throw new HttpError(400, "preview_not_shorter_than_duration");
   }
 
   await env.DB.prepare(
     `UPDATE videos SET duration_sec = ?1, preview_bytes = ?2, full_key = ?3,
-                       blur_key = ?4, poster_key = ?5
-     WHERE id = ?6`,
+                       blur_key = ?4, poster_key = ?5, clip_key = ?6
+     WHERE id = ?7`,
   )
-    .bind(durationSec, previewBytes, fullKey, blurKey, posterKey, video.id)
+    .bind(durationSec, previewBytes, fullKey, blurKey, posterKey, clipKey, video.id)
     .run();
 
   const done = await env.DB.prepare(

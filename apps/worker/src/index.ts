@@ -6,7 +6,16 @@ import { handleAdmin } from "./routes/admin";
 import { handleCreateStarOrder, handleStarOrderState, STAR_ORDER_ROUTE_RE } from "./routes/stars";
 import { handlePay, handleState, STATE_ROUTE_RE } from "./routes/payments";
 import { handleCreateTopup, handleTopupState, handleWallet, TOPUP_STATE_ROUTE_RE } from "./routes/wallet";
-import { handleCatalog, handlePoster, handleProfilePic, handleProgress, POSTER_ROUTE_RE, PROFILE_PIC_ROUTE_RE } from "./routes/videos";
+import {
+  CLIP_ROUTE_RE,
+  handleCatalog,
+  handleClip,
+  handlePoster,
+  handleProfilePic,
+  handleProgress,
+  POSTER_ROUTE_RE,
+  PROFILE_PIC_ROUTE_RE,
+} from "./routes/videos";
 import {
   handlePlay,
   handleStream,
@@ -119,6 +128,8 @@ export async function handle(
       res = await handleStarOrderState(req, apiEnv, now);
     } else if (req.method === "GET" && POSTER_ROUTE_RE.test(pathname)) {
       res = await handlePoster(req, env, POSTER_ROUTE_RE.exec(pathname)?.[1] ?? "");
+    } else if (req.method === "GET" && CLIP_ROUTE_RE.test(pathname)) {
+      res = await handleClip(req, env, CLIP_ROUTE_RE.exec(pathname)?.[1] ?? "");
     } else if (req.method === "GET" && PROFILE_PIC_ROUTE_RE.test(pathname)) {
       res = await handleProfilePic(req, env, PROFILE_PIC_ROUTE_RE.exec(pathname)?.[1] ?? "");
     } else {
