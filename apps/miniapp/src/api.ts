@@ -67,6 +67,8 @@ export interface CatalogVideo {
   durationSec: number;
   previewSec: number;
   posterUrl: string | null;
+  /** Silent 3-6 s loop for On Show rooms (0018); null = none (older videos). */
+  clipUrl: string | null;
   state: UserVideoState;
   startedAt: number | null;
   expiresAt: number | null;

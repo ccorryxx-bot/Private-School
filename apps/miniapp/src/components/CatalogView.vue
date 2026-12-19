@@ -7,6 +7,7 @@ import ReactionBar from "./ReactionBar.vue";
 import StatsStrip from "./StatsStrip.vue";
 import ActivityTicker from "./ActivityTicker.vue";
 import PromoSpotlight from "./PromoSpotlight.vue";
+import ThumbClip from "./ThumbClip.vue";
 import MoreLikeThis from "./MoreLikeThis.vue";
 import { absUrl, type CatalogVideo, type ContentLabel } from "../api";
 import { LABEL_META, effectiveVideoLabel } from "../labels";
@@ -130,6 +131,7 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.pric
       <template v-for="(v, idx) in props.videos" :key="v.id">
       <article
         class="card"
+        data-clip-host
         role="button"
         tabindex="0"
         @click="emit('open', v)"
@@ -147,6 +149,10 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.pric
             <Icon name="play" :size="40" />
             <span class="card-poster-title">{{ v.title }}</span>
           </div>
+          <ThumbClip
+            v-if="props.onShow && v.clipUrl && v.posterUrl"
+            :src="absUrl(v.clipUrl)"
+          />
           <span
             v-if="labelOf(v)"
             class="chip card-label-chip"
