@@ -27,6 +27,12 @@ import {
   type PaymentInfo,
 } from "./api";
 import PaymentsQueue from "./components/PaymentsQueue.vue";
+import {
+  ClipboardImageError,
+  fitProfilePic,
+  imageFromPasteEvent,
+  readClipboardImage,
+} from "./clipboardImage";
 import WatermarkMark from "./components/WatermarkMark.vue";
 
 const PRESETS = [15, 30, 60, 90];
@@ -308,9 +314,89 @@ function profileNameOf(video: AdminVideo): string {
   return profiles.value.find((p) => p.id === video.profileId)?.name ?? "Unassigned";
 }
 
-function onNewProfilePicChange(event: Event) {
+/** Preview of the picked/pasted new-profile image (revoked when it changes). */
+const newPicPreview = ref<string | null>(null);
+watch(newProfilePic, (file, _old, onCleanup) => {
+  if (!file) {
+    newPicPreview.value = null;
+    return;
+  }
+  const url = URL.createObjectURL(file);
+  newPicPreview.value = url;
+  onCleanup(() => URL.revokeObjectURL(url));
+});
+
+function picErrorText(err: unknown): string {
+  if (err instanceof ClipboardImageError) {
+    switch (err.code) {
+      case "unsupported":
+        return "ဒီ browser မှာ Clipboard button မရဘူး — ပုံ copy လုပ်ပြီး Ctrl+V နှိပ်ပါ";
+      case "denied":
+        return "Browser က clipboard ဖတ်ခွင့် မပေးဘူး — ခွင့်ပြုပါ၊ ဒါမှမဟုတ် Ctrl+V နှိပ်ပါ";
+      case "empty":
+        return "Clipboard ထဲမှာ ပုံမရှိဘူး — ပုံကို အရင် copy လုပ်ပါ";
+      case "bad_image":
+        return "ဒီပုံကို ဖတ်မရဘူး (သို့) 5MB အောက် ချုံ့မရဘူး — တခြားပုံ စမ်းပါ";
+    }
+  }
+  return humanError(err);
+}
+
+/** Every new-profile image (file picker, button, Ctrl+V) goes through here. */
+async function setNewPic(file: File) {
+  profileErr.value = "";
+  profileMsg.value = "";
+  try {
+    newProfilePic.value = await fitProfilePic(file);
+    if (newProfilePicInput.value) newProfilePicInput.value.value = "";
+  } catch (err) {
+    profileErr.value = picErrorText(err);
+  }
+}
+
+async function onNewProfilePicChange(event: Event) {
   const input = event.target as HTMLInputElement;
-  newProfilePic.value = input.files?.[0] ?? null;
+  const file = input.files?.[0] ?? null;
+  if (!file) {
+    newProfilePic.value = null;
+    return;
+  }
+  await setNewPic(file);
+}
+
+async function pasteNewPic() {
+  if (profileBusy.value) return;
+  try {
+    await setNewPic(await readClipboardImage());
+  } catch (err) {
+    profileErr.value = picErrorText(err);
+  }
+}
+
+/** Ctrl+V anywhere in the profile panel: an image goes to the new-profile slot; text pastes normally. */
+function onProfilePanelPaste(event: ClipboardEvent) {
+  if (profileBusy.value) return;
+  const file = imageFromPasteEvent(event);
+  if (!file) return;
+  event.preventDefault();
+  void setNewPic(file);
+}
+
+async function pasteReplacePic() {
+  if (!selectedProfileId.value || profileBusy.value) return;
+  profileErr.value = "";
+  profileMsg.value = "";
+  profileBusy.value = true;
+  try {
+    const file = await fitProfilePic(await readClipboardImage());
+    const profile = (await uploadProfilePic(selectedProfileId.value, file)).profile;
+    mergeProfile(profile);
+    profileMsg.value = "Profile ပုံ ပြောင်းပြီးပြီ (clipboard)";
+  } catch (err) {
+    if (!handle401(err)) profileErr.value = picErrorText(err);
+  } finally {
+    profileBusy.value = false;
+  }
 }
 
 async function submitNewProfile() {
@@ -352,11 +438,11 @@ async function onReplacePic(event: Event) {
   profileMsg.value = "";
   profileBusy.value = true;
   try {
-    const profile = (await uploadProfilePic(selectedProfileId.value, file)).profile;
+    const profile = (await uploadProfilePic(selectedProfileId.value, await fitProfilePic(file))).profile;
     mergeProfile(profile);
     profileMsg.value = "Profile ပုံ ပြောင်းပြီးပြီ";
   } catch (err) {
-    if (!handle401(err)) profileErr.value = humanError(err);
+    if (!handle401(err)) profileErr.value = picErrorText(err);
   } finally {
     profileBusy.value = false;
   }
@@ -815,7 +901,7 @@ onUnmounted(() => {
 
       <!-- STEP 1: profile -->
       <h2 class="section-title">၁ · Profile</h2>
-      <div class="card">
+      <div class="card" @paste="onProfilePanelPaste">
         <div class="field">
           <label for="profile-select">Profile ရွေးပါ</label>
           <select
@@ -854,14 +940,26 @@ onUnmounted(() => {
               ></span
             >
           </div>
-          <button
-            type="button"
-            class="btn btn-secondary btn-small"
-            :disabled="profileBusy || uploading"
-            @click="replacePicInput?.click()"
-          >
-            ပုံပြောင်း
-          </button>
+          <div class="pic-btns">
+            <button
+              type="button"
+              class="btn btn-secondary btn-small"
+              :disabled="profileBusy || uploading"
+              @click="replacePicInput?.click()"
+            >
+              ပုံပြောင်း
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary btn-small"
+              :disabled="profileBusy || uploading"
+              title="ပုံကို copy လုပ်ပြီး ဒီခလုတ်နှိပ်ရင် ချက်ချင်း ပြောင်းမယ်"
+              @click="pasteReplacePic"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="16" rx="3" /><path d="M9 5V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1" /></svg>
+              Clipboard
+            </button>
+          </div>
           <input ref="replacePicInput" type="file" accept="image/*" hidden @change="onReplacePic" />
         </div>
 
@@ -919,6 +1017,29 @@ onUnmounted(() => {
             hidden
             @change="onNewProfilePicChange"
           />
+          <div class="pic-tools">
+            <button
+              type="button"
+              class="btn btn-secondary btn-small"
+              :disabled="profileBusy"
+              @click="pasteNewPic"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="16" rx="3" /><path d="M9 5V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1" /></svg>
+              Clipboard ကနေ ထည့်မယ်
+            </button>
+            <span class="hint">ပုံ copy လုပ်ပြီး ခလုတ်နှိပ် (သို့) ဒီ panel ထဲမှာ Ctrl+V</span>
+          </div>
+          <div v-if="newPicPreview" class="pic-preview">
+            <img :src="newPicPreview" alt="Selected profile picture preview" class="profile-thumb" />
+            <button
+              type="button"
+              class="btn btn-secondary btn-small"
+              :disabled="profileBusy"
+              @click="newProfilePic = null"
+            >
+              ဖယ်ရန်
+            </button>
+          </div>
         </div>
 
         <p v-if="profileErr" class="error-text">{{ profileErr }}</p>
