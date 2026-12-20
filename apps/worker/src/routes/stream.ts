@@ -2,12 +2,20 @@ import type { Env } from "../env";
 import {
   activeEntitlementStatement,
   type ActiveEntitlementRow,
+  deriveUserVideoState,
   expireEntitlement,
   findActiveEntitlement,
   startEntitlementWindow,
   WINDOW_SEC,
 } from "../lib/entitlements";
 import { requireUser, requireUserBatch } from "../lib/guard";
+import {
+  isRoomClosed,
+  ON_SHOW_STATEMENT_COUNT,
+  onShowStatements,
+  onShowViewFromResults,
+  persistOnShowView,
+} from "../lib/onshow";
 import { parseRungs } from "../lib/hls";
 import { canUserSeek } from "./auth";
 import { memoGet, memoOf, memoSet } from "../lib/memo";
@@ -29,7 +37,7 @@ export const STREAM_SESSION_ROUTE_RE = /^\/api\/stream-session\/(heartbeat|relea
 
 function publishedPlayableVideoStatement(env: Env, videoId: string): D1PreparedStatement {
   return env.DB.prepare(
-    `SELECT id, duration_sec, preview_sec, preview_bytes,
+    `SELECT id, profile_id, duration_sec, preview_sec, preview_bytes,
             logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct,
             hls_prefix, hls_seg_sec, hls_preview_segs, hls_renditions, hls_rollout
        FROM videos
@@ -39,6 +47,7 @@ function publishedPlayableVideoStatement(env: Env, videoId: string): D1PreparedS
 
 interface PlayableVideoRow {
   id: string;
+  profile_id: string | null;
   duration_sec: number;
   preview_sec: number;
   preview_bytes: number;
@@ -84,6 +93,8 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
       tgId,
       videoId,
     ),
+    // On Show (D62): same round trip, so a closed room costs no extra trip.
+    ...onShowStatements(env.DB, tgId),
   ]);
   if (!VIDEO_ID_RE.test(videoId)) throw new HttpError(404, "not_found");
 
@@ -118,6 +129,15 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
         }
       }
     }
+  }
+
+  // Closed room (D62): a room that is not On Show for this viewer serves nothing, not even the
+  // preview, unless they already bought the video or their payment is waiting for approval.
+  const onShow = onShowViewFromResults(results, results.length - ON_SHOW_STATEMENT_COUNT);
+  await persistOnShowView(env.DB, user.tg_id, onShow, now);
+  if (!entitled && isRoomClosed(onShow, video.profile_id)) {
+    const open = await deriveUserVideoState(env.DB, user.tg_id, video.id, now);
+    if (open.state !== "pending") throw new HttpError(403, "show_over");
   }
 
   const secret = await streamSecret(env);

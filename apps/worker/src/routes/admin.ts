@@ -24,6 +24,7 @@ import {
 } from "../lib/s3";
 import { notifyTopupDecided } from "../bot/handlers";
 import { adminSessionSecret } from "../lib/secrets";
+import { getOnShowSettings, parseOnShowSettingsInput, updateOnShowSettings } from "../lib/onshow";
 import { getPaymentInfo, parsePaymentInfoInput, updatePaymentInfo } from "../lib/settings";
 import {
   getWatermarkDefault,
@@ -1173,6 +1174,26 @@ async function handlePutPaymentSettings(req: Request, env: Env, now: number): Pr
   return json({ paymentInfo: await getPaymentInfo(env.DB) });
 }
 
+/** GET /admin/settings/on-show — master switch, how many rooms are On Show per user, and how many rooms exist (0019). */
+async function handleGetOnShowSettings(req: Request, env: Env, now: number): Promise<Response> {
+  await requireAdmin(req, env, now);
+  return json({ onShow: await getOnShowSettings(env.DB) });
+}
+
+/**
+ * PUT /admin/settings/on-show {enabled, count} — enabled=false opens every room and hides all
+ * On Show UI; count (1..50) is how many rooms each user sees On Show at once. Takes effect on
+ * the next catalog load: users keep their current rooms where still valid and get topped up.
+ */
+async function handlePutOnShowSettings(req: Request, env: Env, now: number): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const body = await readJson(req);
+  const input = parseOnShowSettingsInput(body);
+  if (!input) throw new HttpError(400, "bad_settings");
+  await updateOnShowSettings(env.DB, input, now);
+  return json({ onShow: await getOnShowSettings(env.DB) });
+}
+
 /** GET /admin/profiles — every profile, in mini app grid order. */
 async function handleListProfiles(req: Request, env: Env, now: number): Promise<Response> {
   await requireAdmin(req, env, now);
@@ -1440,6 +1461,10 @@ export async function handleAdmin(
     method === "POST"
   ) {
     return handleDecidePayment(req, env, now, seg[2] ?? "", deps);
+  }
+  if (seg[0] === "admin" && seg.length === 3 && seg[1] === "settings" && seg[2] === "on-show") {
+    if (method === "GET") return handleGetOnShowSettings(req, env, now);
+    if (method === "PUT") return handlePutOnShowSettings(req, env, now);
   }
   if (seg[0] === "admin" && seg.length === 3 && seg[1] === "settings" && seg[2] === "payment") {
     if (method === "GET") return handleGetPaymentSettings(req, env, now);

@@ -1,6 +1,7 @@
 import type { Env } from "../env";
 import { deriveUserVideoState } from "../lib/entitlements";
 import { requireUser } from "../lib/guard";
+import { isRoomClosed, loadOnShowView, persistOnShowView } from "../lib/onshow";
 import { HttpError, json, readJson } from "../lib/http";
 import { findStarOrder, getBalance, STAR_RATE_MMK, STARS_MAX, STARS_MIN, starsFor } from "../lib/wallet";
 import { VIDEO_ID_RE } from "./stream";
@@ -18,11 +19,17 @@ export async function handleCreateStarOrder(req: Request, env: Env, now: number,
 
   if (typeof body.videoId === "string") {
     if (!VIDEO_ID_RE.test(body.videoId)) throw new HttpError(404, "not_found");
-    const video = await env.DB.prepare("SELECT id, price FROM videos WHERE id = ?1 AND is_published = 1")
-      .bind(body.videoId).first<{ id: string; price: number }>();
+    const video = await env.DB.prepare("SELECT id, price, profile_id FROM videos WHERE id = ?1 AND is_published = 1")
+      .bind(body.videoId).first<{ id: string; price: number; profile_id: string | null }>();
     if (!video) throw new HttpError(404, "not_found");
     const open = await deriveUserVideoState(env.DB, user.tg_id, video.id, now);
     if (open.state === "active" || open.state === "pending") return json({ error: "already_open" }, 409);
+    // Closed room (D62): nothing can be bought from a room that is not On Show for this user.
+    if (video.profile_id) {
+      const onShow = await loadOnShowView(env.DB, user.tg_id);
+      await persistOnShowView(env.DB, user.tg_id, onShow, now);
+      if (isRoomClosed(onShow, video.profile_id)) throw new HttpError(403, "show_over");
+    }
     videoId = video.id;
     price = video.price;
     stars = starsFor(video.price);

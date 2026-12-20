@@ -3,6 +3,7 @@ import { isActiveBot, mainBotId } from "../lib/bots";
 import { isAdmin } from "../config";
 import { requireUser, toPublicUser, type UserRow } from "../lib/guard";
 import { HttpError, json, readJson } from "../lib/http";
+import { rotateOnShow } from "../lib/onshow";
 import { sessionSecret } from "../lib/secrets";
 import { issueSession } from "../lib/session";
 import { TELEGRAM_PUBLIC_KEY_PROD, verifyInitData, verifyInitDataSignature } from "../lib/telegram";
@@ -68,6 +69,13 @@ export async function handleAuth(req: Request, env: Env, now: number): Promise<R
     .first<UserRow>();
   if (!row) throw new HttpError(500, "user_upsert_failed");
   if (row.is_banned) throw new HttpError(403, "banned");
+
+  // A login is a new visit: rotate this user's On Show rooms (D62). Never blocks the login.
+  try {
+    await rotateOnShow(env.DB, row.tg_id, now);
+  } catch (err) {
+    console.warn("on_show_rotate_failed", err instanceof Error ? err.message : String(err));
+  }
 
   const { token, claims } = await issueSession(row.tg_id, now, await sessionSecret(env));
   // Admins also get a self-test: does Telegram's signature check pass for the main bot's real initData?

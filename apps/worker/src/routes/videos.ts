@@ -13,6 +13,12 @@ import {
   watermarkDefaultStatement,
   WATERMARK_URL,
 } from "../lib/watermark";
+import {
+  ON_SHOW_STATEMENT_COUNT,
+  onShowStatements,
+  onShowViewFromResults,
+  persistOnShowView,
+} from "../lib/onshow";
 import { resolveRange } from "../lib/range";
 import { VIDEO_ID_RE } from "./stream";
 
@@ -112,8 +118,12 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
     ...entitlementStateStatements(env.DB, tgId),
     paymentInfoStatement(env.DB),
     watermarkDefaultStatement(env.DB),
+    ...onShowStatements(env.DB, tgId),
   ]);
   const [videosRes, profilesRes, closedRes, openRes, paymentRes, wmRes] = results;
+  // On Show (D62): which rooms are On Show for this user, from the same round trip.
+  const onShow = onShowViewFromResults(results, results.length - ON_SHOW_STATEMENT_COUNT);
+  await persistOnShowView(env.DB, user.tg_id, onShow, now);
   const videos = { results: (videosRes?.results ?? []) as CatalogRow[] };
   const profileRows = (profilesRes?.results ?? []) as {
     id: string;
@@ -197,6 +207,8 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
       name: g.name,
       picUrl: g.picUrl,
       label: g.label,
+      // Only sent while the feature is on; the mini app treats a missing flag as "not decided".
+      ...(onShow.enabled ? { onShow: onShow.ids.includes(g.id) } : {}),
       videoCount: g.videos.length,
       videos: g.videos,
     }));
@@ -206,6 +218,7 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
       name: ALL_VIDEOS_PROFILE_NAME,
       picUrl: null,
       label: null,
+      ...(onShow.enabled ? { onShow: false } : {}),
       videoCount: unassigned.length,
       videos: unassigned,
     });
@@ -214,6 +227,7 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
   return json({
     videos: catalogVideos,
     profiles,
+    onShowEnabled: onShow.enabled,
     balanceMmk: user.balance_mmk,
     paymentInfo,
   });

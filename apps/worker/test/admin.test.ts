@@ -1094,6 +1094,33 @@ describe("thumbnail clip pick (0018)", () => {
   });
 });
 
+describe("On Show settings (0019)", () => {
+  const put = (json: unknown, auth: object = admin()) => call("PUT", "/admin/settings/on-show", { ...auth, json });
+
+  it("reads the defaults and saves the switch and the count", async () => {
+    const first = await call("GET", "/admin/settings/on-show", admin());
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ onShow: { enabled: true, count: 2, rooms: 0 } });
+
+    const res = await put({ enabled: false, count: 5 });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ onShow: { enabled: false, count: 5, rooms: 0 } });
+    expect(
+      ((await (await call("GET", "/admin/settings/on-show", admin())).json()) as { onShow: { count: number } }).onShow.count,
+    ).toBe(5);
+  });
+
+  it("validates the input and needs an admin session", async () => {
+    expect((await put({ enabled: true, count: 0 })).status).toBe(400);
+    expect((await put({ enabled: true, count: 51 })).status).toBe(400);
+    expect((await put({ enabled: true, count: 2.5 })).status).toBe(400);
+    expect((await put({ enabled: "yes", count: 2 })).status).toBe(400);
+    expect((await put({ count: 2 })).status).toBe(400);
+    expect((await put({ enabled: true, count: 2 }, {})).status).toBe(401);
+    expect((await call("GET", "/admin/settings/on-show", {})).status).toBe(401);
+  });
+});
+
 describe("videos list", () => {
   it("shows each video with its latest job status", async () => {
     const videoId = await createVideo({ title: "Listed clip", price: 7000 });

@@ -1,6 +1,7 @@
 import type { Env } from "../env";
 import { resolveUserVideoState, userVideoStateStatements } from "../lib/entitlements";
 import { requireUser, requireUserBatch } from "../lib/guard";
+import { isRoomClosed, loadOnShowView, persistOnShowView } from "../lib/onshow";
 import { HttpError, json, readJson } from "../lib/http";
 import { debitForPurchase } from "../lib/wallet";
 import { VIDEO_ID_RE } from "./stream";
@@ -10,11 +11,12 @@ export const STATE_ROUTE_RE = /^\/api\/videos\/([^/]+)\/state$/;
 interface PricedVideoRow {
   id: string;
   price: number;
+  profile_id: string | null;
 }
 
 async function publishedVideo(db: D1Database, videoId: string): Promise<PricedVideoRow | null> {
   return db
-    .prepare("SELECT id, price FROM videos WHERE id = ?1 AND is_published = 1")
+    .prepare("SELECT id, price, profile_id FROM videos WHERE id = ?1 AND is_published = 1")
     .bind(videoId)
     .first<PricedVideoRow>();
 }
@@ -37,6 +39,13 @@ export async function handlePay(req: Request, env: Env, now: number): Promise<Re
 
   const video = await publishedVideo(env.DB, videoId);
   if (!video) throw new HttpError(404, "not_found");
+
+  // Closed room (D62): nothing can be bought from a room that is not On Show for this user.
+  if (video.profile_id) {
+    const onShow = await loadOnShowView(env.DB, user.tg_id);
+    await persistOnShowView(env.DB, user.tg_id, onShow, now);
+    if (isRoomClosed(onShow, video.profile_id)) throw new HttpError(403, "show_over");
+  }
 
   const result = await debitForPurchase(env.DB, {
     tgId: user.tg_id,
