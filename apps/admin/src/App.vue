@@ -589,20 +589,15 @@ function pickProfilePicFor(video: AdminVideo) {
   videoPicInput.value?.click();
 }
 
-async function onVideoPicChange(event: Event) {
-  const input = event.target as HTMLInputElement;
-  const picked = input.files?.[0] ?? null;
-  input.value = "";
-  const profileId = videoPicProfileId.value;
-  videoPicProfileId.value = null;
-  if (!picked || !profileId) return;
+/** Shared by the file picker and the clipboard button: same busy key, same route, same messages. */
+async function replacePicForProfile(profileId: string, getFile: () => Promise<File>) {
   const key = picBusyKey(profileId);
   if (isBusy(key)) return;
   setBusy(key, true);
   actionError.value = "";
   actionOk.value = "";
   try {
-    const profile = (await uploadProfilePic(profileId, await fitProfilePic(picked))).profile;
+    const profile = (await uploadProfilePic(profileId, await fitProfilePic(await getFile()))).profile;
     mergeProfile(profile);
     const n = videos.value.filter((v) => v.profileId === profileId).length;
     actionOk.value = `"${profile.name}" ရဲ့ Profile ပုံ ပြောင်းပြီးပြီ (video ${n} ခုမှာ ပေါ်မယ်)`;
@@ -611,6 +606,22 @@ async function onVideoPicChange(event: Event) {
   } finally {
     setBusy(key, false);
   }
+}
+
+async function onVideoPicChange(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const picked = input.files?.[0] ?? null;
+  input.value = "";
+  const profileId = videoPicProfileId.value;
+  videoPicProfileId.value = null;
+  if (!picked || !profileId) return;
+  await replacePicForProfile(profileId, async () => picked);
+}
+
+/** Copy an image on the desktop, press this button: replaces the profile's pic at once. */
+function pasteProfilePicFor(video: AdminVideo) {
+  if (!video.profileId || isPicBusy(video)) return;
+  void replacePicForProfile(video.profileId, readClipboardImage);
 }
 
 async function loadPaymentSettings() {
@@ -1666,6 +1677,20 @@ onUnmounted(() => {
           >
             <span v-if="isPicBusy(video)" class="spinner" aria-hidden="true"></span>
             Profile ပုံ ပြောင်း
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary btn-small"
+            :disabled="!video.profileId || isPicBusy(video)"
+            :title="
+              video.profileId
+                ? 'ပုံကို copy လုပ်ပြီး ဒီခလုတ်နှိပ်ရင် ချက်ချင်း ပြောင်းမယ် (ဒီ profile ရဲ့ video အားလုံးမှာ ပြောင်းမယ်)'
+                : 'ဒီ video ကို profile မသတ်မှတ်ရသေးဘူး (Unassigned)'
+            "
+            @click="pasteProfilePicFor(video)"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="16" rx="3" /><path d="M9 5V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1" /></svg>
+            Clipboard
           </button>
         </div>
 
