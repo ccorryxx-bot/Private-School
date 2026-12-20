@@ -11,6 +11,13 @@ interface TelegramWebAppLike {
   setHeaderColor?: (color: string) => void;
   setBackgroundColor?: (color: string) => void;
   close?: () => void;
+  /** Bot API 8.0+ (full-screen mode). Older clients lack these or throw. */
+  isFullscreen?: boolean;
+  requestFullscreen?: () => void;
+  exitFullscreen?: () => void;
+  /** Bot API 7.7+: stops the swipe-down-to-close gesture. */
+  enableVerticalSwipes?: () => void;
+  disableVerticalSwipes?: () => void;
   openInvoice?: (url: string, callback: (status: string) => void) => void;
   showAlert?: (message: string, callback?: () => void) => void;
   HapticFeedback?: {
@@ -169,4 +176,40 @@ export function openInvoice(url: string): Promise<string> {
     if (!wa?.openInvoice) return resolve("unsupported");
     wa.openInvoice(url, resolve);
   });
+}
+
+/**
+ * Ask Telegram to hide its header and use the whole screen (Bot API 8.0+).
+ * Returns true only when WE switched it on, so the caller knows to switch it off
+ * again. No-op on older clients, outside Telegram, or when already fullscreen.
+ * Verify on device (Android + iOS).
+ */
+export function enterTelegramFullscreen(): boolean {
+  try {
+    const wa = webApp();
+    if (!wa?.requestFullscreen || wa.isFullscreen) return false;
+    wa.requestFullscreen();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function exitTelegramFullscreen(): void {
+  try {
+    webApp()?.exitFullscreen?.();
+  } catch {
+    // ignore
+  }
+}
+
+/** Turn the swipe-down-to-close gesture off/on (Bot API 7.7+); a no-op elsewhere. */
+export function setVerticalSwipes(enabled: boolean): void {
+  try {
+    const wa = webApp();
+    if (enabled) wa?.enableVerticalSwipes?.();
+    else wa?.disableVerticalSwipes?.();
+  } catch {
+    // ignore
+  }
 }

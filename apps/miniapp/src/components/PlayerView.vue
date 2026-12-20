@@ -14,8 +14,13 @@ import {
   type CatalogVideo,
   type PlayInfo,
 } from "../api";
-import { hapticSuccess } from "../telegram";
-import { lockLandscape, unlockOrientation } from "../lib/orientation";
+import {
+  enterTelegramFullscreen,
+  exitTelegramFullscreen,
+  hapticSelection,
+  hapticSuccess,
+  setVerticalSwipes,
+} from "../telegram";
 import { attachHls, tokenOf, type HlsHandle } from "../hlsPlayer";
 import { computeContainRect, computeLogoBoxPx, type Rect } from "../logoGeometry";
 
@@ -121,7 +126,10 @@ const videoSize = ref<{ w: number; h: number } | null>(null);
 function refreshStageSize(): void {
   const el = stageEl.value;
   if (!el) return;
-  const r = el.getBoundingClientRect();
+  // Rotated player: getBoundingClientRect() returns the turned (swapped) box, the layout size stays right.
+  const r = pseudoActive.value
+    ? { width: el.clientWidth, height: el.clientHeight }
+    : el.getBoundingClientRect();
   if (r.width > 0 && r.height > 0) stageSize.value = { w: r.width, h: r.height };
 }
 function refreshVideoSize(): void {
@@ -202,27 +210,68 @@ const logoBoxStyle = computed(() => {
 const fsMode = ref<"none" | "full" | "theatre">("none");
 
 /**
- * D64 part 2: per-video landscape fullscreen (flag from the admin dashboard, 0020).
- * View-only: the video, blur proxy, HLS and watermark are never touched. When the
- * flag is on and the player is fullscreen in a landscape viewport, the control bar
- * floats over the picture instead of sitting under it. The layout follows the REAL
- * viewport (not the lock result), so a phone rotated by hand on iOS gets it too.
+ * D64 part 2: per-video landscape mode (flag from the admin dashboard, 0020).
+ * Telegram gives a mini app NO way to rotate the phone (lockOrientation only freezes
+ * the current mode; the WebView screen-orientation lock is unreliable and absent on
+ * iOS), so a flagged video rotates the PICTURE instead: with the phone upright the
+ * whole player turns 90 degrees by CSS and fills the screen, the viewer tilts the
+ * phone to match. When the phone really is landscape (auto-rotate on, or the viewer
+ * tilted it) the rotation switches itself off and the player simply fills the screen.
+ * View-only: the video, blur proxy, HLS, watermark and processor are never touched.
+ * Flagged videos open this way straight away, no fullscreen tap.
  */
 const fsOrientation = ref<"auto" | "landscape">(
   props.video.fsOrientation === "landscape" ? "landscape" : "auto",
 );
-const viewportLandscape = ref(window.innerWidth > window.innerHeight);
+const viewportSize = ref({ w: window.innerWidth, h: window.innerHeight });
+const viewportLandscape = computed(() => viewportSize.value.w > viewportSize.value.h);
+const immersive = computed(() => fsOrientation.value === "landscape");
+const pseudoActive = computed(() => immersive.value && !viewportLandscape.value);
+/** Controls float over the picture in immersive mode (no bar under it). */
+const overlayMode = computed(() => immersive.value);
+
+/** Which way the viewer tilts the phone: 90 = picture top on the right edge. Remembered. */
+const ROT_KEY = "ps_rot_dir";
+function loadRotDir(): 90 | -90 {
+  try {
+    return window.localStorage.getItem(ROT_KEY) === "-90" ? -90 : 90;
+  } catch {
+    return 90;
+  }
+}
+const rotDir = ref<90 | -90>(loadRotDir());
+function flipRotation(): void {
+  rotDir.value = rotDir.value === 90 ? -90 : 90;
+  try {
+    window.localStorage.setItem(ROT_KEY, String(rotDir.value));
+  } catch {
+    // private mode / blocked: the choice just is not remembered
+  }
+  hapticSelection();
+  showControls();
+}
+
+/** The rotated box: long side = screen height, short side = screen width. */
+const pseudoStyle = computed(() => {
+  if (!pseudoActive.value) return undefined;
+  const { w, h } = viewportSize.value;
+  return {
+    width: `${h}px`,
+    height: `${w}px`,
+    transform:
+      rotDir.value === 90 ? `translateX(${w}px) rotate(90deg)` : `translateY(${h}px) rotate(-90deg)`,
+  };
+});
+
+function refreshViewport(): void {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  if (w !== viewportSize.value.w || h !== viewportSize.value.h) viewportSize.value = { w, h };
+}
+
 const controlsVisible = ref(true);
 const CONTROLS_HIDE_MS = 4000;
 let controlsTimer: number | null = null;
-let orientationLocked = false;
-const overlayMode = computed(
-  () => fsMode.value !== "none" && fsOrientation.value === "landscape" && viewportLandscape.value,
-);
-
-function refreshViewport(): void {
-  viewportLandscape.value = window.innerWidth > window.innerHeight;
-}
 
 function clearControlsTimer(): void {
   if (controlsTimer !== null) {
@@ -270,25 +319,61 @@ function onBarActivity(): void {
   if (overlayMode.value && controlsVisible.value) scheduleControlsHide();
 }
 
-/** Lock landscape once fullscreen is up. A grant that arrives after the viewer already left is released at once. */
-async function applyOrientationLock(): Promise<void> {
-  if (fsOrientation.value !== "landscape") return;
-  const ok = await lockLandscape();
-  if (!ok) return;
-  if (fsMode.value === "none" || disposed) {
-    unlockOrientation();
-    return;
+/** "Tilt your phone" hint: upright portrait, so it is drawn unrotated (Teleported out of the rotated player). */
+const hintVisible = ref(false);
+let hintTimer: number | null = null;
+function clearHintTimer(): void {
+  if (hintTimer !== null) {
+    window.clearTimeout(hintTimer);
+    hintTimer = null;
   }
-  orientationLocked = true;
-  refreshViewport();
+}
+function showRotateHint(): void {
+  clearHintTimer();
+  hintVisible.value = true;
+  hintTimer = window.setTimeout(() => {
+    hintTimer = null;
+    hintVisible.value = false;
+  }, 3500);
 }
 
-/** Always called on exit, back and unmount, so the phone is never left locked. */
-function releaseOrientationLock(): void {
-  if (!orientationLocked) return;
-  orientationLocked = false;
-  unlockOrientation();
+/** Telegram header off + swipe-down-to-close off while a flagged video is up. Always undone on leave. */
+let tgFullscreenEntered = false;
+let immersiveStarted = false;
+function startImmersive(): void {
+  if (immersiveStarted) return;
+  immersiveStarted = true;
+  setVerticalSwipes(false);
+  if (pseudoActive.value) {
+    tgFullscreenEntered = enterTelegramFullscreen();
+    showRotateHint();
+  }
+  scheduleControlsHide();
 }
+function stopImmersive(): void {
+  if (!immersiveStarted) return;
+  immersiveStarted = false;
+  setVerticalSwipes(true);
+  if (tgFullscreenEntered) {
+    tgFullscreenEntered = false;
+    exitTelegramFullscreen();
+  }
+}
+
+watch(immersive, (on) => {
+  if (on) startImmersive();
+  else stopImmersive();
+});
+
+watch(pseudoActive, (on) => {
+  if (on) showRotateHint();
+  else {
+    clearHintTimer();
+    hintVisible.value = false;
+  }
+  // The stage changes size when the rotation switches on/off.
+  window.requestAnimationFrame(refreshStageSize);
+});
 
 watch(overlayMode, (on) => {
   if (on) {
@@ -307,10 +392,6 @@ watch(showPauseIcon, (isPlaying) => {
     clearControlsTimer();
     controlsVisible.value = true;
   }
-});
-
-watch(fsMode, (m) => {
-  if (m === "none") releaseOrientationLock();
 });
 
 let stageObserver: ResizeObserver | null = null;
@@ -1189,7 +1270,14 @@ function seekRatio(event: PointerEvent): number | null {
   const target = event.currentTarget as HTMLElement | null;
   if (!target) return null;
   const rect = target.getBoundingClientRect();
-  if (rect.width <= 0 || !durationSec.value) return null;
+  if (!durationSec.value) return null;
+  if (pseudoActive.value) {
+    // The bar runs top-to-bottom on screen: 90 = left end at the top, -90 = left end at the bottom.
+    if (rect.height <= 0) return null;
+    const along = rotDir.value === 90 ? event.clientY - rect.top : rect.bottom - event.clientY;
+    return Math.min(1, Math.max(0, along / rect.height));
+  }
+  if (rect.width <= 0) return null;
   return Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
 }
 
@@ -1266,14 +1354,12 @@ async function toggleFullscreen(): Promise<void> {
   if (root && typeof root.requestFullscreen === "function") {
     try {
       await root.requestFullscreen();
-      void applyOrientationLock();
       return; // fullscreenchange sets fsMode
     } catch {
       // fall through to theatre fill
     }
   }
   fsMode.value = "theatre";
-  void applyOrientationLock(); // usually refused outside real fullscreen; harmless
 }
 
 function onFullTimeUpdate(): void {
@@ -1493,6 +1579,7 @@ function onFullError(): void {
 
 onMounted(() => {
   void loadInitial();
+  if (immersive.value) startImmersive();
   document.addEventListener("fullscreenchange", syncFs);
   document.addEventListener("webkitfullscreenchange", syncFs);
   if (stageEl.value && typeof ResizeObserver !== "undefined") {
@@ -1533,7 +1620,8 @@ onBeforeUnmount(() => {
   window.removeEventListener("resize", refreshViewport);
   window.removeEventListener("orientationchange", refreshViewport);
   clearControlsTimer();
-  releaseOrientationLock();
+  clearHintTimer();
+  stopImmersive();
   saveNow(true);
   fullEl.value?.pause();
   blurEl.value?.pause();
@@ -1544,7 +1632,14 @@ onBeforeUnmount(() => {
   <div
     ref="rootEl"
     class="screen player-screen"
-    :class="{ theatre: fsMode === 'theatre', 'fs-overlay': overlayMode }"
+    :class="{
+      theatre: fsMode === 'theatre' || (immersive && viewportLandscape),
+      pseudo: pseudoActive,
+      'rot-cw': pseudoActive && rotDir === 90,
+      'rot-ccw': pseudoActive && rotDir === -90,
+      'fs-overlay': overlayMode,
+    }"
+    :style="pseudoStyle"
   >
     <div
       ref="stageEl"
@@ -1784,7 +1879,16 @@ onBeforeUnmount(() => {
         <span class="player-time">{{ fmt(currentTime) }} / {{ fmt(durationShown || durationSec) }}</span>
         <span class="player-spacer" />
         <button
-          v-if="mode !== 'loading' && mode !== 'error'"
+          v-if="pseudoActive"
+          type="button"
+          class="surface player-ctl"
+          aria-label="Flip rotation"
+          @click="flipRotation"
+        >
+          <Icon name="refresh" :size="22" />
+        </button>
+        <button
+          v-if="mode !== 'loading' && mode !== 'error' && !immersive"
           type="button"
           class="surface player-ctl"
           :aria-label="fsMode === 'none' ? 'Fullscreen' : 'Exit fullscreen'"
@@ -1812,6 +1916,15 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+
+    <Teleport to="body">
+      <Transition name="rot-hint">
+        <div v-if="hintVisible && pseudoActive" class="surface rot-hint" role="status">
+          <Icon name="refresh" :size="18" />
+          <span>ဖုန်းကို ဘေးစောင်းပြီး ကြည့်ပါ</span>
+        </div>
+      </Transition>
+    </Teleport>
   </div>
 </template>
 
@@ -2076,8 +2189,11 @@ onBeforeUnmount(() => {
 /* D64 part 2: landscape fullscreen. The bar floats over the picture (no strip
    under the video). The bar itself ignores touches so taps on the gradient reach
    the stage (tap = show/hide); only the real controls take touches. */
-.player-screen.fs-overlay:not(.theatre) {
-  position: relative;
+.player-screen.fs-overlay {
+  --pad-t: 0px;
+  --pad-r: env(safe-area-inset-right, 0px);
+  --pad-b: env(safe-area-inset-bottom, 0px);
+  --pad-l: env(safe-area-inset-left, 0px);
 }
 .player-screen.fs-overlay .player-bar {
   position: absolute;
@@ -2085,8 +2201,7 @@ onBeforeUnmount(() => {
   right: 0;
   bottom: 0;
   z-index: 40; /* above the pay wall (30): the exit control is always reachable */
-  padding: 32px calc(16px + env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px))
-    calc(16px + env(safe-area-inset-left, 0px));
+  padding: 32px calc(16px + var(--pad-r)) calc(10px + var(--pad-b)) calc(16px + var(--pad-l));
   background: linear-gradient(to top, rgba(0, 0, 0, 0.7), rgba(0, 0, 0, 0));
   pointer-events: none;
   transition:
@@ -2415,6 +2530,80 @@ onBeforeUnmount(() => {
   .wall-enter-active,
   .wall-leave-active,
   .wall-enter-active .wall-col {
+    transition: none;
+  }
+}
+
+/* ---------- D64: rotated (pseudo-landscape) player ---------- */
+/* Upright phone + flagged video: the whole player is laid out as a landscape box
+   (width = screen height, height = screen width, set inline) and turned 90 degrees.
+   Safe-area insets are in SCREEN terms, so they are re-mapped to the turned sides. */
+.player-screen.pseudo {
+  --sa-t: calc(env(safe-area-inset-top, 0px) + var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px));
+  --sa-b: calc(env(safe-area-inset-bottom, 0px) + var(--tg-safe-area-inset-bottom, 0px) + var(--tg-content-safe-area-inset-bottom, 0px));
+  --sa-l: calc(env(safe-area-inset-left, 0px) + var(--tg-safe-area-inset-left, 0px) + var(--tg-content-safe-area-inset-left, 0px));
+  --sa-r: calc(env(safe-area-inset-right, 0px) + var(--tg-safe-area-inset-right, 0px) + var(--tg-content-safe-area-inset-right, 0px));
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 60;
+  min-height: 0;
+  box-sizing: border-box;
+  transform-origin: 0 0;
+  background: #000;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: var(--pad-t) var(--pad-r) var(--pad-b) var(--pad-l);
+}
+/* 90: picture top at the screen's right edge, left end at the screen top. */
+.player-screen.pseudo.rot-cw {
+  --pad-t: var(--sa-r);
+  --pad-r: var(--sa-b);
+  --pad-b: var(--sa-l);
+  --pad-l: var(--sa-t);
+}
+/* -90: the mirror image. */
+.player-screen.pseudo.rot-ccw {
+  --pad-t: var(--sa-l);
+  --pad-r: var(--sa-t);
+  --pad-b: var(--sa-r);
+  --pad-l: var(--sa-b);
+}
+.player-screen.pseudo .player-stage {
+  flex: 1;
+  min-height: 0;
+  aspect-ratio: auto;
+  border-radius: 0;
+}
+
+.rot-hint {
+  position: fixed;
+  top: calc(16px + env(safe-area-inset-top, 0px) + var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 80;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 32px);
+  padding: 12px 18px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 700;
+  pointer-events: none;
+}
+.rot-hint-enter-active,
+.rot-hint-leave-active {
+  transition: opacity 250ms var(--ease-out);
+}
+.rot-hint-enter-from,
+.rot-hint-leave-to {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rot-hint-enter-active,
+  .rot-hint-leave-active {
     transition: none;
   }
 }
