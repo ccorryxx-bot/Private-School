@@ -14,6 +14,8 @@ export interface AdminJob {
   finishedAt: number | null;
 }
 
+export type FsOrientation = "auto" | "landscape";
+
 export interface AdminVideo {
   id: string;
   title: string;
@@ -33,6 +35,8 @@ export interface AdminVideo {
   profileId: string | null;
   label: ContentLabel | null;
   isPublished: boolean;
+  /** Fullscreen orientation (0020): 'landscape' = the mini app locks the screen to landscape in fullscreen. */
+  fsOrientation: FsOrientation;
   /** Per-video AV-LIVE glass logo size (% of player stage, worker 0010/0011). */
   logoWidthPct: number;
   logoHeightPct: number;
@@ -490,6 +494,20 @@ export function renameVideo(videoId: string, title: string): Promise<{ video: Ad
   return apiJson<{ video: AdminVideo }>(`/admin/videos/${encodeURIComponent(videoId)}/title`, {
     method: "PATCH",
     body: JSON.stringify({ title }),
+  });
+}
+
+/**
+ * Sets how the mini app player behaves on fullscreen for one video (0020). Sends the wanted VALUE
+ * ("auto" | "landscape"), not "flip it", so a double tap or a retry is harmless. Any status.
+ */
+export function setFsOrientation(
+  videoId: string,
+  fsOrientation: FsOrientation,
+): Promise<{ video: AdminVideo }> {
+  return apiJson<{ video: AdminVideo }>(`/admin/videos/${encodeURIComponent(videoId)}/fs-orientation`, {
+    method: "PATCH",
+    body: JSON.stringify({ fsOrientation }),
   });
 }
 

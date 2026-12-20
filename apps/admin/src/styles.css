@@ -175,6 +175,11 @@ select {
   color: var(--text);
 }
 
+/* Toggle that is currently ON (lime = success/unlocked per the UI direction); 2px outline. */
+.btn-on {
+  border-color: var(--lime);
+}
+
 .btn-ghost {
   background: transparent;
   color: var(--text);

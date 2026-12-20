@@ -1019,6 +1019,74 @@ describe("rename video", () => {
   });
 });
 
+describe("fullscreen orientation (0020)", () => {
+  const setOrientation = (id: string, value: unknown, auth: object = admin()) =>
+    call("PATCH", `/admin/videos/${id}/fs-orientation`, { ...auth, json: { fsOrientation: value } });
+  const listed = async (id: string) => {
+    const list = (await (await call("GET", "/admin/videos", admin())).json()) as {
+      videos: { id: string; fsOrientation: string }[];
+    };
+    return list.videos.find((v) => v.id === id)?.fsOrientation;
+  };
+
+  it("defaults to auto, so every existing video keeps today's fullscreen", async () => {
+    const videoId = await createVideo();
+    expect(await listed(videoId)).toBe("auto");
+  });
+
+  it("sets landscape on a draft, survives a list reload, and goes back to auto", async () => {
+    const videoId = await createVideo({ title: "Wide one", price: 5000 });
+    const res = await setOrientation(videoId, "landscape");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { video: { id: string; title: string; fsOrientation: string } };
+    expect(body.video).toMatchObject({ id: videoId, title: "Wide one", fsOrientation: "landscape" });
+    expect(await listed(videoId)).toBe("landscape");
+
+    expect((await setOrientation(videoId, "auto")).status).toBe(200);
+    expect(await listed(videoId)).toBe("auto");
+  });
+
+  it("is idempotent: the same value twice is a harmless no-op", async () => {
+    const videoId = await createVideo();
+    expect((await setOrientation(videoId, "landscape")).status).toBe(200);
+    expect((await setOrientation(videoId, "landscape")).status).toBe(200);
+    expect(await listed(videoId)).toBe("landscape");
+  });
+
+  it("changes a published video without touching its publish state", async () => {
+    const videoId = await createVideo({ preview_sec: 30 });
+    const jobId = await uploadViaMultipart(videoId);
+    await call("GET", "/admin/jobs/next", processor());
+    await call("POST", `/admin/jobs/${jobId}/complete`, {
+      ...processor(),
+      json: {
+        duration_sec: 120,
+        preview_bytes: 100,
+        full_key: `full/${videoId}.mp4`,
+        blur_key: `blur/${videoId}.mp4`,
+        poster_key: `poster/${videoId}.jpg`,
+      },
+    });
+    await call("PATCH", `/admin/videos/${videoId}/publish`, { ...admin(), json: { is_published: true } });
+
+    const res = await setOrientation(videoId, "landscape");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { video: { fsOrientation: string; displayStatus: string } };
+    expect(body.video).toMatchObject({ fsOrientation: "landscape", displayStatus: "published" });
+  });
+
+  it("validates the value, the video id and the admin session", async () => {
+    const videoId = await createVideo();
+    expect((await setOrientation(videoId, "portrait")).status).toBe(400);
+    expect((await setOrientation(videoId, "")).status).toBe(400);
+    expect((await setOrientation(videoId, 1)).status).toBe(400);
+    expect((await setOrientation(videoId, null)).status).toBe(400);
+    expect((await setOrientation("ghost", "landscape")).status).toBe(404);
+    expect((await setOrientation(videoId, "landscape", {})).status).toBe(401);
+    expect(await listed(videoId)).toBe("auto");
+  });
+});
+
 describe("thumbnail clip pick (0018)", () => {
   async function create(extra: Record<string, unknown>) {
     return call("POST", "/admin/videos", { ...admin(), json: { title: "Clip test", price: 5000, preview_sec: 30, ...extra } });

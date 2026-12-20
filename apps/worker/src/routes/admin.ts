@@ -90,6 +90,8 @@ interface VideoRow {
   clip_start_sec: number | null;
   clip_len_sec: number | null;
   clip_key: string | null;
+  /** Fullscreen orientation (0020): 'auto' = as before, 'landscape' = lock landscape in fullscreen. */
+  fs_orientation: string;
 }
 
 interface ProfileRow {
@@ -115,7 +117,7 @@ interface JobRow {
 }
 
 const VIDEO_COLS =
-  "id, title, price, currency, duration_sec, preview_sec, preview_bytes, full_key, blur_key, poster_key, profile_id, label, is_published, created_at, logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct, wm_opacity, wm_logo_pct, wm_url_pct, clip_start_sec, clip_len_sec, clip_key";
+  "id, title, price, currency, duration_sec, preview_sec, preview_bytes, full_key, blur_key, poster_key, profile_id, label, is_published, created_at, logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct, wm_opacity, wm_logo_pct, wm_url_pct, clip_start_sec, clip_len_sec, clip_key, fs_orientation";
 const PROFILE_COLS = "id, name, pic_key, label, sort_order, created_at";
 
 /** Optional `label` body field (0009): absent/empty = NULL, anything else must be a known label. */
@@ -189,6 +191,8 @@ function toVideoDto(video: VideoRow, job: JobRow | null, wm: WmContext): Record<
     clipStartSec: video.clip_start_sec ?? null,
     clipLenSec: video.clip_len_sec ?? null,
     hasClip: !!video.clip_key,
+    // Fullscreen orientation (0020): anything unknown reads as 'auto' (pre-migration safe).
+    fsOrientation: isFsOrientation(video.fs_orientation) ? video.fs_orientation : "auto",
     createdAt: video.created_at,
     displayStatus,
     job: job ? toJobDto(job) : null,
@@ -321,6 +325,7 @@ async function handleListVideos(req: Request, env: Env, now: number): Promise<Re
             v.preview_bytes, v.full_key, v.blur_key, v.poster_key, v.profile_id, v.label, v.is_published, v.created_at,
             v.logo_width_pct, v.logo_height_pct, v.logo_opacity, v.logo_bottom_pct, v.logo_right_pct,
             v.wm_opacity, v.wm_logo_pct, v.wm_url_pct, v.clip_start_sec, v.clip_len_sec, v.clip_key,
+            v.fs_orientation,
             j.id AS job_id, j.video_id AS job_video_id, j.raw_key AS job_raw_key,
             j.status AS job_status, j.error_text AS job_error_text,
             j.created_by AS job_created_by, j.created_at AS job_created_at,
@@ -985,6 +990,44 @@ async function handleRenameVideo(
   return json({ video: updated ? toVideoDto(updated, job, await wmContext(env)) : null });
 }
 
+/** Fullscreen orientation values (0020); mirrored by the DB CHECK constraint and the dashboard toggle. */
+export const FS_ORIENTATIONS = ["auto", "landscape"] as const;
+export type FsOrientation = (typeof FS_ORIENTATIONS)[number];
+
+export function isFsOrientation(value: unknown): value is FsOrientation {
+  return typeof value === "string" && (FS_ORIENTATIONS as readonly string[]).includes(value);
+}
+
+/**
+ * PATCH /admin/videos/:id/fs-orientation {fsOrientation: "auto" | "landscape"} (0020).
+ * Sets how the mini app player behaves on fullscreen for this one video. The body carries the
+ * wanted VALUE, not "flip it", so a double tap or a retry is a harmless no-op write. Works in any
+ * status (draft, processing, ready, published) and never touches the video or its stored objects.
+ */
+async function handlePatchFsOrientation(
+  req: Request,
+  env: Env,
+  now: number,
+  videoIdRaw: string,
+): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const videoId = paramId(videoIdRaw);
+  if (!VIDEO_ID_RE.test(videoId)) throw new HttpError(400, "bad_id");
+
+  const body = await readJson(req);
+  const value = stringValue(body, "fsOrientation") ?? stringValue(body, "fs_orientation");
+  if (!isFsOrientation(value)) throw new HttpError(400, "bad_fs_orientation");
+
+  const video = await getVideo(env, videoId);
+  if (!video) throw new HttpError(404, "not_found");
+
+  await env.DB.prepare("UPDATE videos SET fs_orientation = ?1 WHERE id = ?2").bind(value, videoId).run();
+
+  const updated = await getVideo(env, videoId);
+  const job = await latestJob(env, videoId);
+  return json({ video: updated ? toVideoDto(updated, job, await wmContext(env)) : null });
+}
+
 /** Glass logo overlay bounds (0010 size, 0011 vertical offset, 0012
  *  horizontal offset); mirrored by the DB CHECK constraints and the
  *  dashboard sliders. Bottom 0 = flush with the frame bottom edge; right
@@ -1400,6 +1443,12 @@ export async function handleAdmin(
     method === "PATCH"
   ) {
     return handleRenameVideo(req, env, now, seg[2] ?? "");
+  }
+  if (
+    seg[0] === "admin" && seg.length === 4 && seg[1] === "videos" && seg[3] === "fs-orientation" &&
+    method === "PATCH"
+  ) {
+    return handlePatchFsOrientation(req, env, now, seg[2] ?? "");
   }
   if (
     seg[0] === "admin" && seg.length === 3 && seg[1] === "videos" && seg[2] === "hls-missing" &&

@@ -16,6 +16,7 @@ import {
   patchWatermark,
   profilePicAbsUrl,
   renameVideo,
+  setFsOrientation,
   retryJob,
   setPublished,
   updateOnShowSettings,
@@ -161,6 +162,8 @@ function humanError(err: unknown): string {
         return "ဖိုင်ဗလာဖြစ်နေတယ်";
       case "bad_title":
         return "Title ကို 1–200 characters ထည့်ပါ";
+      case "bad_fs_orientation":
+        return "Orientation တန်ဖိုး မမှန်ဘူး (auto / landscape)";
       case "bad_price":
         return "စျေးနှုန်း မှန်မှန်ထည့်ပါ";
       case "bad_preview_sec":
@@ -717,6 +720,14 @@ function saveTitle(video: AdminVideo) {
   void runAction(video.id, async () => {
     await renameVideo(video.id, next);
     cancelEditTitle();
+  });
+}
+
+/** Landscape fullscreen on/off for one video. Player-only flag: the video itself is never touched. */
+function toggleFsOrientation(video: AdminVideo) {
+  const next = video.fsOrientation === "landscape" ? "auto" : "landscape";
+  void runAction(video.id, async () => {
+    await setFsOrientation(video.id, next);
   });
 }
 
@@ -1565,6 +1576,18 @@ onUnmounted(() => {
             @click="startEditTitle(video)"
           >
             Title ပြင်ရန်
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary btn-small"
+            :class="{ 'btn-on': video.fsOrientation === 'landscape' }"
+            :aria-pressed="video.fsOrientation === 'landscape'"
+            :disabled="isBusy(video.id)"
+            title="ဖွင့်ထားရင် Fullscreen နှိပ်တဲ့အခါ screen ကို အလျားလိုက် lock လုပ်မယ် (video ကို မထိဘူး)"
+            @click="toggleFsOrientation(video)"
+          >
+            <span v-if="isBusy(video.id)" class="spinner" aria-hidden="true"></span>
+            Landscape FS: {{ video.fsOrientation === "landscape" ? "ON" : "OFF" }}
           </button>
           <button
             type="button"
