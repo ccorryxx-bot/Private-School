@@ -391,6 +391,62 @@ select.input {
   gap: 12px;
 }
 
+.video-head-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+  flex: 1;
+}
+
+.video-head-text {
+  min-width: 0;
+  flex: 1;
+}
+
+/* Profile avatar on each card: pic, else first letter; dashed 2px outline = no profile. */
+.video-avatar {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  flex: none;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.video-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.video-avatar-none {
+  background: transparent;
+  border: 2px dashed var(--text-dim);
+  color: var(--text-dim);
+}
+
+.video-avatar-busy .video-avatar-img,
+.video-avatar-busy .video-avatar-letter {
+  opacity: 0.35;
+}
+
+.video-avatar-spin {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .video-title {
   font-size: 17px;
   font-weight: 700;

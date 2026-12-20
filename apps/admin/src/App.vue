@@ -433,6 +433,28 @@ function profileNameOf(video: AdminVideo): string {
   return profiles.value.find((p) => p.id === video.profileId)?.name ?? "Unassigned";
 }
 
+/**
+ * Card avatar: the profile's pic, else its first letter. A pic URL that fails to load is
+ * remembered so the letter shows instead of a broken image. The URL carries a version hash,
+ * so a replaced pic is a new URL and gets a fresh try.
+ */
+const brokenPicUrls = ref<string[]>([]);
+
+function avatarSrc(video: AdminVideo): string | null {
+  const profile = profiles.value.find((p) => p.id === video.profileId);
+  const url = profile ? profilePicAbsUrl(profile) : null;
+  return url && !brokenPicUrls.value.includes(url) ? url : null;
+}
+
+function onAvatarError(url: string | null) {
+  if (url && !brokenPicUrls.value.includes(url)) brokenPicUrls.value = [...brokenPicUrls.value, url];
+}
+
+function avatarLetter(video: AdminVideo): string {
+  if (!video.profileId) return "?";
+  return [...profileNameOf(video)][0]?.toUpperCase() ?? "?";
+}
+
 /** Preview of the picked/pasted new-profile image (revoked when it changes). */
 const newPicPreview = ref<string | null>(null);
 watch(newProfilePic, (file, _old, onCleanup) => {
@@ -1547,7 +1569,25 @@ onUnmounted(() => {
 
       <article v-for="video in videos" :key="video.id" class="video-row">
         <div class="video-head">
-          <div>
+          <div class="video-head-main">
+            <div
+              class="video-avatar"
+              :class="{ 'video-avatar-none': !video.profileId, 'video-avatar-busy': isPicBusy(video) }"
+              :title="profileNameOf(video)"
+            >
+              <img
+                v-if="avatarSrc(video)"
+                :src="avatarSrc(video) as string"
+                :alt="profileNameOf(video)"
+                class="video-avatar-img"
+                @error="onAvatarError(avatarSrc(video))"
+              />
+              <span v-else class="video-avatar-letter" aria-hidden="true">{{ avatarLetter(video) }}</span>
+              <span v-if="isPicBusy(video)" class="video-avatar-spin">
+                <span class="spinner" aria-hidden="true"></span>
+              </span>
+            </div>
+          <div class="video-head-text">
             <div v-if="editingTitleId === video.id" class="title-edit">
               <input
                 :id="`title-${video.id}`"
@@ -1586,6 +1626,7 @@ onUnmounted(() => {
             </div>
             <div v-if="clipBadge(video)" class="video-meta">{{ clipBadge(video) }}</div>
             <div class="video-meta video-id">{{ video.id }}</div>
+          </div>
           </div>
           <span class="badge" :class="`badge-${video.displayStatus}`">
             <span v-if="video.displayStatus === 'processing'" class="dot"></span>
