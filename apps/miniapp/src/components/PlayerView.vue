@@ -15,6 +15,7 @@ import {
   type PlayInfo,
 } from "../api";
 import { hapticSuccess } from "../telegram";
+import { lockLandscape, unlockOrientation } from "../lib/orientation";
 import { attachHls, tokenOf, type HlsHandle } from "../hlsPlayer";
 import { computeContainRect, computeLogoBoxPx, type Rect } from "../logoGeometry";
 
@@ -199,6 +200,118 @@ const logoBoxStyle = computed(() => {
   };
 });
 const fsMode = ref<"none" | "full" | "theatre">("none");
+
+/**
+ * D64 part 2: per-video landscape fullscreen (flag from the admin dashboard, 0020).
+ * View-only: the video, blur proxy, HLS and watermark are never touched. When the
+ * flag is on and the player is fullscreen in a landscape viewport, the control bar
+ * floats over the picture instead of sitting under it. The layout follows the REAL
+ * viewport (not the lock result), so a phone rotated by hand on iOS gets it too.
+ */
+const fsOrientation = ref<"auto" | "landscape">(
+  props.video.fsOrientation === "landscape" ? "landscape" : "auto",
+);
+const viewportLandscape = ref(window.innerWidth > window.innerHeight);
+const controlsVisible = ref(true);
+const CONTROLS_HIDE_MS = 4000;
+let controlsTimer: number | null = null;
+let orientationLocked = false;
+const overlayMode = computed(
+  () => fsMode.value !== "none" && fsOrientation.value === "landscape" && viewportLandscape.value,
+);
+
+function refreshViewport(): void {
+  viewportLandscape.value = window.innerWidth > window.innerHeight;
+}
+
+function clearControlsTimer(): void {
+  if (controlsTimer !== null) {
+    window.clearTimeout(controlsTimer);
+    controlsTimer = null;
+  }
+}
+
+/** Auto-hide after 4 s of quiet. Never while paused; a seek-bar drag pushes it back. */
+function scheduleControlsHide(): void {
+  clearControlsTimer();
+  if (!overlayMode.value) return;
+  controlsTimer = window.setTimeout(() => {
+    controlsTimer = null;
+    if (!overlayMode.value) return;
+    if (seekDragging) {
+      scheduleControlsHide();
+      return;
+    }
+    if (!showPauseIcon.value) return; // paused: stay visible, the play watcher re-arms
+    controlsVisible.value = false;
+  }, CONTROLS_HIDE_MS);
+}
+
+function showControls(): void {
+  controlsVisible.value = true;
+  scheduleControlsHide();
+}
+
+/** Tap on the picture toggles the controls (never playback, see D28). Buttons and the pay wall keep their own taps. */
+function onStageTap(event: MouseEvent): void {
+  if (!overlayMode.value) return;
+  const target = event.target as HTMLElement | null;
+  if (target?.closest("button, a, input, .wall-col")) return;
+  if (controlsVisible.value) {
+    controlsVisible.value = false;
+    clearControlsTimer();
+  } else {
+    showControls();
+  }
+}
+
+/** Any touch or drag on the bar restarts the 4 s timer. */
+function onBarActivity(): void {
+  if (overlayMode.value && controlsVisible.value) scheduleControlsHide();
+}
+
+/** Lock landscape once fullscreen is up. A grant that arrives after the viewer already left is released at once. */
+async function applyOrientationLock(): Promise<void> {
+  if (fsOrientation.value !== "landscape") return;
+  const ok = await lockLandscape();
+  if (!ok) return;
+  if (fsMode.value === "none" || disposed) {
+    unlockOrientation();
+    return;
+  }
+  orientationLocked = true;
+  refreshViewport();
+}
+
+/** Always called on exit, back and unmount, so the phone is never left locked. */
+function releaseOrientationLock(): void {
+  if (!orientationLocked) return;
+  orientationLocked = false;
+  unlockOrientation();
+}
+
+watch(overlayMode, (on) => {
+  if (on) {
+    showControls();
+  } else {
+    clearControlsTimer();
+    controlsVisible.value = true;
+  }
+});
+
+watch(showPauseIcon, (isPlaying) => {
+  if (!overlayMode.value) return;
+  if (isPlaying) {
+    scheduleControlsHide();
+  } else {
+    clearControlsTimer();
+    controlsVisible.value = true;
+  }
+});
+
+watch(fsMode, (m) => {
+  if (m === "none") releaseOrientationLock();
+});
 
 let stageObserver: ResizeObserver | null = null;
 let tokenTimer: number | null = null;
@@ -534,6 +647,9 @@ async function loadPlay(): Promise<PlayInfo> {
   previewSec.value = effectivePreviewSec(info);
   durationSec.value = info.durationSec;
   durationShown.value = info.durationSec;
+  if (info.fsOrientation === "landscape" || info.fsOrientation === "auto") {
+    fsOrientation.value = info.fsOrientation;
+  }
   lastPlayInfo = info;
   scheduleTokenRefresh();
   return info;
@@ -1114,6 +1230,7 @@ function syncFs(): void {
   }
   // Stage geometry changes with fullscreen; the ResizeObserver refreshes
   // again once layout settles, this primes the common case.
+  refreshViewport();
   refreshStageSize();
 }
 
@@ -1149,12 +1266,14 @@ async function toggleFullscreen(): Promise<void> {
   if (root && typeof root.requestFullscreen === "function") {
     try {
       await root.requestFullscreen();
+      void applyOrientationLock();
       return; // fullscreenchange sets fsMode
     } catch {
       // fall through to theatre fill
     }
   }
   fsMode.value = "theatre";
+  void applyOrientationLock(); // usually refused outside real fullscreen; harmless
 }
 
 function onFullTimeUpdate(): void {
@@ -1384,6 +1503,8 @@ onMounted(() => {
   refreshVideoSize();
   window.addEventListener("resize", refreshStageSize);
   window.addEventListener("orientationchange", refreshStageSize);
+  window.addEventListener("resize", refreshViewport);
+  window.addEventListener("orientationchange", refreshViewport);
   progressTimer = window.setInterval(() => saveNow(), 10_000);
   document.addEventListener("visibilitychange", onVisibility);
 });
@@ -1409,6 +1530,10 @@ onBeforeUnmount(() => {
   stageObserver = null;
   window.removeEventListener("resize", refreshStageSize);
   window.removeEventListener("orientationchange", refreshStageSize);
+  window.removeEventListener("resize", refreshViewport);
+  window.removeEventListener("orientationchange", refreshViewport);
+  clearControlsTimer();
+  releaseOrientationLock();
   saveNow(true);
   fullEl.value?.pause();
   blurEl.value?.pause();
@@ -1416,11 +1541,16 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="rootEl" class="screen player-screen" :class="{ theatre: fsMode === 'theatre' }">
+  <div
+    ref="rootEl"
+    class="screen player-screen"
+    :class="{ theatre: fsMode === 'theatre', 'fs-overlay': overlayMode }"
+  >
     <div
       ref="stageEl"
       class="player-stage"
       @contextmenu.prevent
+      @click="onStageTap"
       :class="{ unlocking, 'fit-cover': fitCover, 'wall-tight': wallTight }"
       :style="{ '--blur-extra': `${blurExtraPx}px` }"
     >
@@ -1611,7 +1741,13 @@ onBeforeUnmount(() => {
       </Transition>
     </div>
 
-    <div class="player-bar">
+    <div
+      class="player-bar"
+      :class="{ 'bar-hidden': overlayMode && !controlsVisible }"
+      :aria-hidden="overlayMode && !controlsVisible ? 'true' : undefined"
+      @pointerdown="onBarActivity"
+      @pointermove="onBarActivity"
+    >
       <div
         v-if="canSeek"
         class="player-progress"
@@ -1935,6 +2071,47 @@ onBeforeUnmount(() => {
 
 .player-bar {
   padding: 12px 16px 0;
+}
+
+/* D64 part 2: landscape fullscreen. The bar floats over the picture (no strip
+   under the video). The bar itself ignores touches so taps on the gradient reach
+   the stage (tap = show/hide); only the real controls take touches. */
+.player-screen.fs-overlay:not(.theatre) {
+  position: relative;
+}
+.player-screen.fs-overlay .player-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40; /* above the pay wall (30): the exit control is always reachable */
+  padding: 32px calc(16px + env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px))
+    calc(16px + env(safe-area-inset-left, 0px));
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.7), rgba(0, 0, 0, 0));
+  pointer-events: none;
+  transition:
+    opacity 200ms var(--ease-out),
+    transform 200ms var(--ease-out),
+    visibility 0s linear 0s;
+}
+.player-screen.fs-overlay .player-bar button,
+.player-screen.fs-overlay .player-bar .player-progress {
+  pointer-events: auto;
+}
+.player-screen.fs-overlay .player-bar.bar-hidden {
+  opacity: 0;
+  transform: translateY(10px);
+  visibility: hidden;
+  transition:
+    opacity 200ms var(--ease-out),
+    transform 200ms var(--ease-out),
+    visibility 0s linear 200ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .player-screen.fs-overlay .player-bar,
+  .player-screen.fs-overlay .player-bar.bar-hidden {
+    transition: none;
+  }
 }
 .player-progress {
   padding: 10px 0;

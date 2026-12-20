@@ -95,6 +95,8 @@ export interface CatalogVideo {
   rating?: number;
   reactions?: VideoReactions;
   commentsCount?: number;
+  /** D64 (0020): 'landscape' = fullscreen locks landscape and the controls overlay the video; absent on older workers = 'auto'. */
+  fsOrientation?: "auto" | "landscape";
 }
 
 /** A profile with its published videos. The "__all__" group is the synthetic
@@ -148,6 +150,8 @@ export interface PlayInfo {
   logoOpacity?: number;
   logoBottomPct?: number;
   logoRightPct?: number;
+  /** D64 (0020): mirrors the catalog flag; absent on older workers. */
+  fsOrientation?: "auto" | "landscape";
   window: { startedAt: number | null; expiresAt: number | null };
   /**
    * Adaptive HLS ladder (D38). Present only when a ladder exists AND the server's
