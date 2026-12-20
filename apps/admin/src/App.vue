@@ -78,6 +78,7 @@ const videos = ref<AdminVideo[]>([]);
 const videosLoading = ref(false);
 const listError = ref("");
 const actionError = ref("");
+const actionOk = ref("");
 
 const title = ref("");
 const price = ref<number | string>("");
@@ -566,6 +567,52 @@ async function onReplacePic(event: Event) {
   }
 }
 
+/**
+ * Per-video "Profile ပုံ" button. The pic lives on the profile (shared by all its videos),
+ * so this replaces the profile's pic through the same PUT /admin/profiles/:id/pic route
+ * as the profile panel. One hidden picker serves every card.
+ */
+const videoPicInput = ref<HTMLInputElement | null>(null);
+const videoPicProfileId = ref<string | null>(null);
+
+function picBusyKey(profileId: string): string {
+  return `pic:${profileId}`;
+}
+
+function isPicBusy(video: AdminVideo): boolean {
+  return !!video.profileId && isBusy(picBusyKey(video.profileId));
+}
+
+function pickProfilePicFor(video: AdminVideo) {
+  if (!video.profileId || isPicBusy(video)) return;
+  videoPicProfileId.value = video.profileId;
+  videoPicInput.value?.click();
+}
+
+async function onVideoPicChange(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const picked = input.files?.[0] ?? null;
+  input.value = "";
+  const profileId = videoPicProfileId.value;
+  videoPicProfileId.value = null;
+  if (!picked || !profileId) return;
+  const key = picBusyKey(profileId);
+  if (isBusy(key)) return;
+  setBusy(key, true);
+  actionError.value = "";
+  actionOk.value = "";
+  try {
+    const profile = (await uploadProfilePic(profileId, await fitProfilePic(picked))).profile;
+    mergeProfile(profile);
+    const n = videos.value.filter((v) => v.profileId === profileId).length;
+    actionOk.value = `"${profile.name}" ရဲ့ Profile ပုံ ပြောင်းပြီးပြီ (video ${n} ခုမှာ ပေါ်မယ်)`;
+  } catch (err) {
+    if (!handle401(err)) actionError.value = picErrorText(err);
+  } finally {
+    setBusy(key, false);
+  }
+}
+
 async function loadPaymentSettings() {
   payLoading.value = true;
   try {
@@ -667,6 +714,7 @@ async function runAction(id: string, fn: () => Promise<void>) {
   if (isBusy(id)) return;
   setBusy(id, true);
   actionError.value = "";
+  actionOk.value = "";
   try {
     await fn();
     await loadVideos(true);
@@ -1468,6 +1516,8 @@ onUnmounted(() => {
       </h2>
 
       <p v-if="actionError" class="error-text" style="margin-bottom: 12px">{{ actionError }}</p>
+      <p v-if="actionOk" class="success-text" style="margin-bottom: 12px">{{ actionOk }}</p>
+      <input ref="videoPicInput" type="file" accept="image/*" hidden @change="onVideoPicChange" />
 
       <div v-if="listError" class="card" style="margin-bottom: 12px">
         <p class="error-text">{{ listError }}</p>
@@ -1602,6 +1652,20 @@ onUnmounted(() => {
             @click="toggleWmPanel(video)"
           >
             {{ expandedWmId === video.id ? "Watermark ပိတ်ရန်" : "Watermark" }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary btn-small"
+            :disabled="!video.profileId || isPicBusy(video)"
+            :title="
+              video.profileId
+                ? 'ဒီ profile ရဲ့ ပုံကို ပြောင်းမယ် (ဒီ profile ရဲ့ video အားလုံးမှာ ပြောင်းမယ်)'
+                : 'ဒီ video ကို profile မသတ်မှတ်ရသေးဘူး (Unassigned)'
+            "
+            @click="pickProfilePicFor(video)"
+          >
+            <span v-if="isPicBusy(video)" class="spinner" aria-hidden="true"></span>
+            Profile ပုံ ပြောင်း
           </button>
         </div>
 
