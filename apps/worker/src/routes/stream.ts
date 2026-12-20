@@ -39,6 +39,7 @@ function publishedPlayableVideoStatement(env: Env, videoId: string): D1PreparedS
   return env.DB.prepare(
     `SELECT id, profile_id, duration_sec, preview_sec, preview_bytes,
             logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct,
+            fs_orientation,
             hls_prefix, hls_seg_sec, hls_preview_segs, hls_renditions, hls_rollout
        FROM videos
       WHERE id = ?1 AND is_published = 1`,
@@ -57,6 +58,8 @@ interface PlayableVideoRow {
   logo_opacity: number;
   logo_bottom_pct: number;
   logo_right_pct: number;
+  /** Fullscreen orientation (0020): 'auto' | 'landscape'; anything else reads as 'auto'. */
+  fs_orientation: string;
   /** HLS ladder (0015, D38): null until the processor registers one. */
   hls_prefix: string | null;
   hls_seg_sec: number | null;
@@ -213,6 +216,7 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
     logoOpacity: video.logo_opacity ?? 1,
     logoBottomPct: video.logo_bottom_pct ?? 4,
     logoRightPct: video.logo_right_pct ?? 3.5,
+    fsOrientation: video.fs_orientation === "landscape" ? "landscape" : "auto",
     window: { startedAt: windowStartedAt, expiresAt: windowExpiresAt },
     hls,
   });

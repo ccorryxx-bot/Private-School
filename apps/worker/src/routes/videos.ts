@@ -62,6 +62,8 @@ interface CatalogRow {
   wm_opacity: number | null;
   wm_logo_pct: number | null;
   wm_url_pct: number | null;
+  /** Fullscreen orientation (0020): 'auto' | 'landscape'. */
+  fs_orientation: string;
 }
 
 interface CatalogVideo {
@@ -88,6 +90,8 @@ interface CatalogVideo {
   logoRightPct: number;
   /** D39 side-alternating watermark, already resolved (override ?? default). */
   watermark: { opacity: number; logoPct: number; urlPct: number; url: string };
+  /** 'landscape' = the player locks the screen to landscape in fullscreen; 'auto' = as before. */
+  fsOrientation: "auto" | "landscape";
 }
 
 /**
@@ -107,7 +111,7 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
       `SELECT v.id, v.title, v.price, v.currency, v.duration_sec, v.preview_sec, v.poster_key, v.clip_key,
               v.profile_id, v.label, v.created_at, p.position_sec,
               v.logo_width_pct, v.logo_height_pct, v.logo_opacity, v.logo_bottom_pct, v.logo_right_pct,
-              v.wm_opacity, v.wm_logo_pct, v.wm_url_pct
+              v.wm_opacity, v.wm_logo_pct, v.wm_url_pct, v.fs_orientation
          FROM videos v
          LEFT JOIN progress p ON p.video_id = v.id AND p.tg_id = ?1
         WHERE v.is_published = 1
@@ -176,6 +180,7 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
           wmUrl,
         ),
       ),
+      fsOrientation: v.fs_orientation === "landscape" ? "landscape" : "auto",
     };
   });
 
