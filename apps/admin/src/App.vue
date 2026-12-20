@@ -6,6 +6,7 @@ import {
   createVideo,
   fetchVideoPosterObjectUrl,
   getMe,
+  getOnShowSettings,
   getPaymentSettings,
   listProfiles,
   listVideos,
@@ -17,12 +18,14 @@ import {
   renameVideo,
   retryJob,
   setPublished,
+  updateOnShowSettings,
   updatePaymentSettings,
   uploadFileMultipart,
   uploadProfilePic,
   type AdminMe,
   type ContentLabel,
   type AdminProfile,
+  type OnShowSettings,
   type AdminVideo,
   type PaymentInfo,
 } from "./api";
@@ -300,6 +303,7 @@ async function loadMe() {
     await loadVideos();
     await loadProfiles();
     await loadPaymentSettings();
+    await loadOnShowSettings();
   } catch (err) {
     if (handle401(err)) return;
     meState.value = "error";
@@ -356,6 +360,53 @@ async function loadVideos(silent = false) {
     if (!silent) listError.value = humanError(err);
   } finally {
     videosLoading.value = false;
+  }
+}
+
+// ----- On Show rooms (D62): switch + how many rooms each user sees On Show -----
+const onShowSaved = ref<OnShowSettings | null>(null);
+const onShowDraft = reactive({ enabled: true, count: 2 });
+const onShowBusy = ref(false);
+const onShowErr = ref("");
+const onShowMsg = ref("");
+
+const onShowCountValid = computed(
+  () => Number.isInteger(onShowDraft.count) && onShowDraft.count >= 1 && onShowDraft.count <= 50,
+);
+const onShowDirty = computed(
+  () =>
+    !!onShowSaved.value &&
+    (onShowSaved.value.enabled !== onShowDraft.enabled || onShowSaved.value.count !== onShowDraft.count),
+);
+
+function applyOnShow(settings: OnShowSettings) {
+  onShowSaved.value = settings;
+  onShowDraft.enabled = settings.enabled;
+  onShowDraft.count = settings.count;
+}
+
+async function loadOnShowSettings() {
+  try {
+    applyOnShow((await getOnShowSettings()).onShow);
+  } catch (err) {
+    if (!handle401(err)) onShowErr.value = humanError(err);
+  }
+}
+
+async function saveOnShowSettings() {
+  if (onShowBusy.value || !onShowCountValid.value) return;
+  onShowBusy.value = true;
+  onShowErr.value = "";
+  onShowMsg.value = "";
+  try {
+    applyOnShow(
+      (await updateOnShowSettings({ enabled: onShowDraft.enabled, count: onShowDraft.count })).onShow,
+    );
+    onShowMsg.value = "သိမ်းပြီးပြီ — user တွေ နောက်တစ်ခါ app ဖွင့်တာနဲ့ အသက်ဝင်မယ်";
+  } catch (err) {
+    if (!handle401(err)) onShowErr.value = humanError(err);
+  } finally {
+    onShowBusy.value = false;
   }
 }
 
@@ -1025,6 +1076,47 @@ onUnmounted(() => {
       />
 
       <div v-show="tab === 'content'">
+      <!-- On Show rooms: decided by the server per user and per visit (D62) -->
+      <h2 class="section-title">On Show rooms</h2>
+      <div class="card">
+        <label class="wm-default">
+          <input v-model="onShowDraft.enabled" type="checkbox" :disabled="onShowBusy" />
+          <span>
+            On Show စနစ် ဖွင့်မည်
+            <small>ပိတ်ရင် room အားလုံး ပွင့်နေမယ်၊ On Show အမှတ်အသားလည်း မပြတော့ဘူး</small>
+          </span>
+        </label>
+        <div class="field">
+          <label for="on-show-count">User တစ်ယောက်ချင်းစီ On Show ဖြစ်မယ့် room အရေအတွက်</label>
+          <input
+            id="on-show-count"
+            v-model.number="onShowDraft.count"
+            class="input"
+            type="number"
+            min="1"
+            max="50"
+            step="1"
+            inputmode="numeric"
+            :disabled="onShowBusy || !onShowDraft.enabled"
+          />
+          <p v-if="!onShowCountValid" class="hint">1 ကနေ 50 ကြား ကိန်းပြည့် ထည့်ပါ</p>
+          <p v-else-if="onShowSaved" class="hint">
+            အခု video ပါတဲ့ room {{ onShowSaved.rooms }} ခု ရှိတယ်၊ ဝင်တိုင်း (login တစ်ခါစီ) အလှည့်ကျ ပြောင်းမယ်
+          </p>
+        </div>
+        <p v-if="onShowErr" class="error-text" role="alert">{{ onShowErr }}</p>
+        <p v-if="onShowMsg" class="success-text">{{ onShowMsg }}</p>
+        <button
+          type="button"
+          class="btn btn-primary"
+          :disabled="onShowBusy || !onShowDirty || !onShowCountValid"
+          @click="saveOnShowSettings"
+        >
+          <span v-if="onShowBusy" class="spinner" aria-hidden="true"></span>
+          သိမ်းမယ်
+        </button>
+      </div>
+
       <!-- STEP 1: profile -->
       <h2 class="section-title">၁ · Profile</h2>
       <div class="card" @paste="onProfilePanelPaste">

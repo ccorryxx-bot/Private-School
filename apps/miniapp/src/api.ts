@@ -116,6 +116,8 @@ export interface ProfileGroup {
 export interface CatalogResult {
   videos: CatalogVideo[];
   profiles: ProfileGroup[];
+  /** D62: the server decides On Show. false = feature off (all rooms open, no On Show UI); absent = older server. */
+  onShowEnabled?: boolean;
   paymentInfo: PaymentInfo;
   balanceMmk: number;
 }

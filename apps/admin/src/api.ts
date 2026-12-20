@@ -539,6 +539,27 @@ export function updatePaymentSettings(info: PaymentInfo): Promise<{ paymentInfo:
   });
 }
 
+/** D62 On Show: master switch, how many rooms each user sees On Show at once, and how many rooms exist. */
+export interface OnShowSettings {
+  enabled: boolean;
+  count: number;
+  rooms: number;
+}
+
+export function getOnShowSettings(): Promise<{ onShow: OnShowSettings }> {
+  return apiJson<{ onShow: OnShowSettings }>("/admin/settings/on-show");
+}
+
+export function updateOnShowSettings(input: {
+  enabled: boolean;
+  count: number;
+}): Promise<{ onShow: OnShowSettings }> {
+  return apiJson<{ onShow: OnShowSettings }>("/admin/settings/on-show", {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+}
+
 /** D33 admin payment queue: one pending wallet top-up or direct video payment. */
 export interface PendingPayment {
   id: number;

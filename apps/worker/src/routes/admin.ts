@@ -24,6 +24,7 @@ import {
 } from "../lib/s3";
 import { notifyTopupDecided } from "../bot/handlers";
 import { adminSessionSecret } from "../lib/secrets";
+import { profilePicUrl } from "../lib/profile-pic";
 import { getOnShowSettings, parseOnShowSettingsInput, updateOnShowSettings } from "../lib/onshow";
 import { getPaymentInfo, parsePaymentInfoInput, updatePaymentInfo } from "../lib/settings";
 import {
@@ -203,7 +204,7 @@ function toProfileDto(profile: ProfileRow): Record<string, unknown> {
     id: profile.id,
     name: profile.name,
     picKey: profile.pic_key,
-    picUrl: profile.pic_key ? `/profile-pic/${profile.id}` : null,
+    picUrl: profilePicUrl(profile.id, profile.pic_key),
     label: isContentLabel(profile.label) ? profile.label : null,
     sortOrder: profile.sort_order,
     createdAt: profile.created_at,
@@ -1312,7 +1313,7 @@ function toPendingPaymentDto(r: PendingTopupRow, now: number) {
           title: r.video_title,
           label: r.label,
           profileName: r.profile_name,
-          profilePicUrl: r.profile_id && r.profile_pic_key ? `/profile-pic/${r.profile_id}` : null,
+          profilePicUrl: r.profile_id ? profilePicUrl(r.profile_id, r.profile_pic_key) : null,
         }
       : null,
     createdAt: r.created_at,

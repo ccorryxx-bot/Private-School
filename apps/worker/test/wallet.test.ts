@@ -699,7 +699,7 @@ describe("D33 direct video payment, auto-cancel and the admin queue", () => {
       provider: "kbz",
       txnRef: "2008",
       account: { tgId: 42 },
-      video: { id: "v1", title: "Video v1", label: "classic", profilePicUrl: "/profile-pic/p1" },
+      video: { id: "v1", title: "Video v1", label: "classic", profilePicUrl: expect.stringMatching(/^\/profile-pic\/p1\?v=[a-z0-9]+$/) },
       secondsLeft: 500,
     });
 

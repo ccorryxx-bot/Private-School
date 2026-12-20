@@ -19,6 +19,7 @@ import {
   onShowViewFromResults,
   persistOnShowView,
 } from "../lib/onshow";
+import { profilePicUrl } from "../lib/profile-pic";
 import { resolveRange } from "../lib/range";
 import { VIDEO_ID_RE } from "./stream";
 
@@ -189,7 +190,7 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
     groups.set(p.id, {
       id: p.id,
       name: p.name,
-      picUrl: p.pic_key ? `/profile-pic/${p.id}` : null,
+      picUrl: profilePicUrl(p.id, p.pic_key),
       label: isContentLabel(p.label) ? p.label : null,
       videos: [],
     });

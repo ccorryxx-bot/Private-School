@@ -208,6 +208,13 @@ export function pickOnShow(
   return { picked, state: { seen: [...seen, ...picked], last: picked } };
 }
 
+/** D62: what the server said in the last catalog. undefined = an older server that sends nothing. */
+let serverOnShowEnabled: boolean | undefined;
+
+export function setServerOnShowEnabled(enabled: boolean | undefined): void {
+  serverOnShowEnabled = enabled;
+}
+
 const ON_SHOW_STORAGE_KEY = "ps_on_show_v1";
 let sessionOnShow: Set<string> | null = null;
 
@@ -240,6 +247,8 @@ function saveOnShowState(state: OnShowState): void {
  * user browses) and remembered so the next visit shows different profiles.
  */
 export function resolveOnShowIds(profiles: ProfileGroup[]): Set<string> {
+  // The owner switched On Show off on the server: no room is On Show and nothing is seeded.
+  if (serverOnShowEnabled === false) return new Set();
   if (profiles.some((p) => p.onShow !== undefined)) {
     return new Set(profiles.filter((p) => p.onShow === true).map((p) => p.id));
   }

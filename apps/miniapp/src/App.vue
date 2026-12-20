@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import CatalogView from "./components/CatalogView.vue";
 import PlayerView from "./components/PlayerView.vue";
 import ProfilesHome from "./components/ProfilesHome.vue";
-import { SOCIAL_PROOF_CONFIG, resolveOnShowIds } from "./socialSeed";
+import { SOCIAL_PROOF_CONFIG, resolveOnShowIds, setServerOnShowEnabled } from "./socialSeed";
 import AgeGate from "./components/AgeGate.vue";
 import AppButton from "./components/AppButton.vue";
 import TopupView from "./components/TopupView.vue";
@@ -70,14 +70,24 @@ const canSeek = ref(false);
 const videos = ref<CatalogVideo[]>([]);
 const profiles = ref<ProfileGroup[]>([]);
 const selectedProfile = ref<ProfileGroup | null>(null);
-/** A room is closed only while On Show is actually decided (seeded rotation on, or the server sent it). */
+/** What the server said in the last catalog (D62): true = decided by the server, false = switched off. */
+const serverOnShow = ref<boolean | undefined>(undefined);
+
+/**
+ * A room is closed only while On Show is actually decided: by the server, or (older server only)
+ * by the seeded rotation. The "All Videos" group is not a room. Off on the server = nothing closes.
+ */
 const selectedOffShow = computed(
   () =>
     SOCIAL_PROOF_CONFIG.enabled &&
     SOCIAL_PROOF_CONFIG.showProfileRatings &&
     SOCIAL_PROOF_CONFIG.lockOffShowRooms &&
+    serverOnShow.value !== false &&
     !!selectedProfile.value &&
-    (SOCIAL_PROOF_CONFIG.seedOnShow || profiles.value.some((p) => p.onShow !== undefined)) &&
+    selectedProfile.value.id !== "__all__" &&
+    (serverOnShow.value === true ||
+      SOCIAL_PROOF_CONFIG.seedOnShow ||
+      profiles.value.some((p) => p.onShow !== undefined)) &&
     !selectedOnShow.value,
 );
 /** Same rule as the On Show pill on the profile grid (socialSeed rotation or server onShow). */
@@ -185,6 +195,8 @@ function fmtPrice(v: CatalogVideo): string {
 async function loadCatalog(): Promise<void> {
   const res = await fetchCatalog();
   videos.value = res.videos;
+  setServerOnShowEnabled(res.onShowEnabled);
+  serverOnShow.value = res.onShowEnabled;
   profiles.value = res.profiles ?? [];
   paymentInfo.value = res.paymentInfo;
   balanceMmk.value = res.balanceMmk;
@@ -447,6 +459,9 @@ async function onSubmitBuy(): Promise<void> {
       case "insufficient_balance":
         if (typeof err.balanceMmk === "number") balanceMmk.value = err.balanceMmk;
         payError.value = "လက်ကျန် မလုံလောက်ဘူး";
+        break;
+      case "show_over":
+        payError.value = "The show is over now, but maybe you'll catch it next time.";
         break;
       case "already_open":
         if (err.state === "pending") {

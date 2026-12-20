@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { handle } from "../src";
+import { profilePicUrl } from "../src/lib/profile-pic";
 import type { Env } from "../src/env";
 import { FakeR2, buildInitData, makeEnv, SqliteD1, userFields } from "./helpers";
 
@@ -174,11 +175,13 @@ describe("profile pic upload", () => {
     });
     expect(res.status).toBe(200);
     const body = (await res.json()) as { profile: ProfileDto };
-    expect(body.profile.picUrl).toBe(`/profile-pic/${profile.id}`);
+    expect(body.profile.picUrl).toBe(profilePicUrl(profile.id, body.profile.picKey as string));
+    expect(body.profile.picUrl).toMatch(new RegExp(`^/profile-pic/${profile.id}\\?v=[a-z0-9]+$`));
     expect(body.profile.picKey).toMatch(new RegExp(`^profiles/${profile.id}-[a-z0-9]+\\.jpg$`));
     expect(r2.objects.get(body.profile.picKey as string)).toEqual(bytes);
 
-    const pic = await call("GET", `/profile-pic/${profile.id}`);
+    // the versioned URL the apps use serves the picture (the query is ignored by the route)
+    const pic = await call("GET", body.profile.picUrl as string);
     expect(pic.status).toBe(200);
     expect(pic.headers.get("Content-Type")).toBe("image/jpeg");
     expect(pic.headers.get("Cache-Control")).toContain("public");
@@ -206,7 +209,9 @@ describe("profile pic upload", () => {
     expect(r2.objects.has(firstProfile.picKey as string)).toBe(false);
     expect(r2.objects.has(secondProfile.picKey as string)).toBe(true);
 
-    const pic = await call("GET", `/profile-pic/${profile.id}`);
+    // a replaced picture gets a NEW url, so cached copies of the old one are never shown again
+    expect(secondProfile.picUrl).not.toBe(firstProfile.picUrl);
+    const pic = await call("GET", secondProfile.picUrl as string);
     expect(pic.headers.get("Content-Type")).toBe("image/png");
   });
 
@@ -369,7 +374,7 @@ describe("catalog profile grouping", () => {
     // Grouped: sort order respected, empty profile hidden, __all__ appended last.
     expect(body.profiles.map((g) => g.id)).toEqual(["p1", "p2", "__all__"]);
     const [p1, p2, all] = body.profiles;
-    expect(p1?.picUrl).toBe("/profile-pic/p1");
+    expect(p1?.picUrl).toMatch(/^\/profile-pic\/p1\?v=[a-z0-9]+$/);
     expect(p1?.videoCount).toBe(2);
     expect(p1?.videos.map((v) => v.id).sort()).toEqual(["v-p1-a", "v-p1-b"]);
     expect(p2?.picUrl).toBeNull();
