@@ -70,6 +70,16 @@ const canSeek = ref(false);
 const videos = ref<CatalogVideo[]>([]);
 const profiles = ref<ProfileGroup[]>([]);
 const selectedProfile = ref<ProfileGroup | null>(null);
+/** A room is closed only while On Show is actually decided (seeded rotation on, or the server sent it). */
+const selectedOffShow = computed(
+  () =>
+    SOCIAL_PROOF_CONFIG.enabled &&
+    SOCIAL_PROOF_CONFIG.showProfileRatings &&
+    SOCIAL_PROOF_CONFIG.lockOffShowRooms &&
+    !!selectedProfile.value &&
+    (SOCIAL_PROOF_CONFIG.seedOnShow || profiles.value.some((p) => p.onShow !== undefined)) &&
+    !selectedOnShow.value,
+);
 /** Same rule as the On Show pill on the profile grid (socialSeed rotation or server onShow). */
 const selectedOnShow = computed(
   () =>
@@ -751,6 +761,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     :balance-mmk="balanceMmk"
     :profile-label="selectedProfile?.label ?? null"
     :on-show="selectedOnShow"
+    :off-show="selectedOffShow"
     :title="selectedProfile?.name ?? 'ဗီဒီယိုအားလုံး'"
     show-back
     @open="openVideo"

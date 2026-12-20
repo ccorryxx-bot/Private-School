@@ -27,8 +27,10 @@ const props = withDefaults(
     profileLabel?: ContentLabel | null;
     /** The open profile is "On Show": every poster gets the breathing play toggle. */
     onShow?: boolean;
+    /** The open profile is NOT On Show: unbought videos are closed (D61). */
+    offShow?: boolean;
   }>(),
-  { title: "ဗီဒီယိုများ", showBack: false, profileLabel: null, onShow: false },
+  { title: "ဗီဒီယိုများ", showBack: false, profileLabel: null, onShow: false, offShow: false },
 );
 const emit = defineEmits<{ open: [video: CatalogVideo]; topup: []; back: [] }>();
 
@@ -75,10 +77,23 @@ function progressPct(v: CatalogVideo): number {
   return Math.min(100, (v.positionSec / v.durationSec) * 100);
 }
 
+/** Paid / awaiting-approval videos stay watchable even when the room is closed. */
+const OPENABLE_WHEN_CLOSED = new Set(["active", "pending"]);
+
+function isClosed(v: CatalogVideo): boolean {
+  return props.offShow && !OPENABLE_WHEN_CLOSED.has(v.state);
+}
+
+/** The single way into a video from this screen, so a closed room cannot be bypassed from a button. */
+function openVideo(v: CatalogVideo): void {
+  if (isClosed(v)) return;
+  emit("open", v);
+}
+
 function onKeydown(event: KeyboardEvent, v: CatalogVideo): void {
   if (event.key === "Enter" || event.key === " ") {
     event.preventDefault();
-    emit("open", v);
+    openVideo(v);
   }
 }
 
@@ -91,6 +106,7 @@ function statsFor(v: CatalogVideo) {
 const firstVideo = computed(() => props.videos[0] ?? null);
 const activityItems = computed(() => (firstVideo.value ? buildActivityItems(firstVideo.value) : []));
 const moreVideos = computed(() => props.videos.slice(1));
+const firstClosed = computed(() => (firstVideo.value ? isClosed(firstVideo.value) : false));
 
 const ctaLabel = computed(() => {
   const v = firstVideo.value;
@@ -134,7 +150,9 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.pric
         data-clip-host
         role="button"
         tabindex="0"
-        @click="emit('open', v)"
+        :class="{ 'is-closed': isClosed(v) }"
+        :aria-disabled="isClosed(v) || undefined"
+        @click="openVideo(v)"
         @keydown="onKeydown($event, v)"
       >
         <div class="card-poster">
@@ -169,6 +187,10 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.pric
           <span v-if="idx === 0 && social.enabled" class="poster-float" aria-hidden="true">❤️</span>
           <span v-if="idx === 0 && social.enabled" class="poster-float f2" aria-hidden="true">🔥</span>
           <span v-if="idx === 0 && social.enabled" class="poster-float f3" aria-hidden="true">😮</span>
+          <div v-if="isClosed(v)" class="off-show-cover">
+            <span class="off-show-tag"><span class="off-show-dot" aria-hidden="true"></span>Off Show</span>
+            <p class="off-show-text">The show is over now, but maybe you'll catch it next time.</p>
+          </div>
           <span class="chip card-state-chip" :class="stateChip(v).cls">
             <Icon :name="stateChip(v).icon" :size="14" />
             {{ stateChip(v).label }}
@@ -198,7 +220,7 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.pric
       </article>
 
       <div
-        v-if="idx === 0 && social.enabled && (social.showTicker || social.showPromo)"
+        v-if="idx === 0 && social.enabled && (social.showTicker || social.showPromo) && !firstClosed"
         class="social-below-first"
       >
         <ActivityTicker
@@ -210,24 +232,24 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.pric
           v-if="social.showPromo"
           :video="firstVideo"
           :interval-ms="social.promoIntervalMs"
-          @open="emit('open', $event)"
+          @open="openVideo($event)"
           @topup="emit('topup')"
         />
       </div>
       </template>
 
       <MoreLikeThis
-        v-if="social.enabled && social.showMoreLikeThis"
+        v-if="social.enabled && social.showMoreLikeThis && !props.offShow"
         :videos="moreVideos"
-        @open="emit('open', $event)"
+        @open="openVideo($event)"
       />
     </div>
 
     <div
-      v-if="social.enabled && social.showStickyCta && firstVideo"
+      v-if="social.enabled && social.showStickyCta && firstVideo && !firstClosed"
       class="catalog-cta"
     >
-      <AppButton :variant="social.enabled && social.showPromo ? 'secondary' : 'primary'" block @click="emit('open', firstVideo)">
+      <AppButton :variant="social.enabled && social.showPromo ? 'secondary' : 'primary'" block @click="openVideo(firstVideo)">
         <Icon v-if="firstVideo.state === 'active'" name="play" :size="20" />
         <AnimatedLock v-else :size="20" />
         <span v-if="ctaLocked"><span class="cta-unlock">Unlock</span> {{ ctaPrice }}</span>
@@ -375,6 +397,56 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.pric
     animation: none;
     background: rgba(225, 29, 72, 0.7);
   }
+}
+
+/* Off Show room (D61, option C): blurred poster, a grey "Off Show" tag (the quiet opposite of
+   the red On Show dot) and the message. The card stays visible but cannot be opened. */
+.card.is-closed {
+  cursor: default;
+}
+
+.off-show-cover {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 0 10%;
+  text-align: center;
+  background: rgba(0, 0, 0, 0.5);
+  -webkit-backdrop-filter: blur(10px) saturate(0.5);
+  backdrop-filter: blur(10px) saturate(0.5);
+}
+
+.off-show-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.14);
+  color: #d9d9d9;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.off-show-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #8a8a8a;
+}
+
+.off-show-text {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
 }
 
 .card-state-chip {

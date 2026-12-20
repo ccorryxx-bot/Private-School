@@ -24,6 +24,13 @@ export const SOCIAL_PROOF_CONFIG = {
   seedOnShow: true,
   /** How many profiles are On Show at once. */
   onShowCount: 2,
+  /**
+   * Rooms that are not On Show are closed: their videos cannot be opened from the room and show
+   * "The show is over now..." (D61). Videos the user already bought/is waiting on stay openable.
+   * Only applies while On Show is known (seedOnShow on, or the server sends onShow).
+   * UI-level only until the server decides On Show and enforces it.
+   */
+  lockOffShowRooms: true,
   activeViewersMin: 150,
   activeViewersMax: 3000,
   activeViewersIntervalMs: 10000,
