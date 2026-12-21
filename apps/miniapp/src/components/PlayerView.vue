@@ -1940,6 +1940,7 @@ onBeforeUnmount(() => {
             Preview {{ remainingPreview }} စက္ကန့်
           </span>
           <ActiveViewers
+            :video-id="video.id"
             v-if="SOCIAL_PROOF_CONFIG.enabled && SOCIAL_PROOF_CONFIG.showActiveViewers"
           />
         </template>

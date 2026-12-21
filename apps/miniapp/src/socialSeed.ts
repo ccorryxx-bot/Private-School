@@ -33,6 +33,8 @@ export const SOCIAL_PROOF_CONFIG = {
   lockOffShowRooms: true,
   activeViewersMin: 150,
   activeViewersMax: 3000,
+  activeViewersStepMin: 20,
+  activeViewersStepMax: 80,
   activeViewersIntervalMs: 10000,
   tickerIntervalMs: 3000,
   promoIntervalMs: 3000,

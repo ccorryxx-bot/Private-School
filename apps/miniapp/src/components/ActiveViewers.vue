@@ -1,21 +1,38 @@
+<script lang="ts">
+// Last value per video, so re-opening a video continues instead of jumping.
+const lastCount = new Map<string, number>();
+</script>
+
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { SOCIAL_PROOF_CONFIG } from "../socialSeed";
 import { pickFitTier, type FitTier } from "../activeViewersFit";
 
-// MOCK (social-proof seed). Swap point for production: replace pickCount()
+// MOCK (social-proof seed). Swap point for production: replace nextCount()
 // with the real count from the Worker. Switch off with
 // SOCIAL_PROOF_CONFIG.showActiveViewers = false in socialSeed.ts.
 
 const cfg = SOCIAL_PROOF_CONFIG;
 
-function pickCount(): number {
-  const min = cfg.activeViewersMin;
-  const max = cfg.activeViewersMax;
+const props = defineProps<{ videoId: string }>();
+
+function randomInt(min: number, max: number): number {
   return Math.floor(min + Math.random() * (max - min + 1));
 }
 
-const shown = ref(pickCount());
+/** D70: walk up or down by 20-80, turning around at the configured limits. */
+function nextCount(prev: number): number {
+  const step = randomInt(cfg.activeViewersStepMin, cfg.activeViewersStepMax);
+  const up =
+    prev - step < cfg.activeViewersMin ||
+    (prev + step <= cfg.activeViewersMax && Math.random() < 0.5);
+  return up ? prev + step : prev - step;
+}
+
+let count =
+  lastCount.get(props.videoId) ?? randomInt(cfg.activeViewersMin, cfg.activeViewersMax);
+lastCount.set(props.videoId, count);
+const shown = ref(count);
 let timer: number | undefined;
 let raf = 0;
 
@@ -90,7 +107,11 @@ function measure(): void {
 let ro: ResizeObserver | undefined;
 
 onMounted(() => {
-  timer = window.setInterval(() => tweenTo(pickCount()), cfg.activeViewersIntervalMs);
+  timer = window.setInterval(() => {
+    count = nextCount(count);
+    lastCount.set(props.videoId, count);
+    tweenTo(count);
+  }, cfg.activeViewersIntervalMs);
 
   measure();
   const row = root.value?.parentElement;
