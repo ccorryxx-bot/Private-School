@@ -1928,11 +1928,11 @@ onBeforeUnmount(() => {
         <button
           v-if="!entitled"
           type="button"
-          class="price-btn"
+          class="chip price-btn"
           :disabled="payLoading"
           @click="emit('price-chip')"
         >
-          <AnimatedLock :size="16" />
+          <AnimatedLock :size="14" />
           {{ video.price.toLocaleString("en-US") }} {{ video.currency }}
         </button>
         <template v-if="!entitled && mode === 'full'">
@@ -2336,23 +2336,21 @@ onBeforeUnmount(() => {
   margin-top: 10px;
 }
 
-/* D67: the price is a button. Black on light pink keeps 7:1 contrast. */
+/* D67: same size as the other chips, pink and tappable. */
 .price-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 0 18px;
+  position: relative;
   border: 0;
-  border-radius: var(--radius-pill);
   background: #ff5c99;
   color: #000;
-  font: inherit;
-  font-size: 15px;
-  font-weight: 800;
-  white-space: nowrap;
+  font-family: inherit;
   cursor: pointer;
   transition: transform 150ms var(--ease-out);
+}
+/* Invisible touch area: the chip is small, the target is about 44px. */
+.price-btn::after {
+  content: "";
+  position: absolute;
+  inset: -9px -4px;
 }
 .price-btn:active {
   transform: scale(0.97);

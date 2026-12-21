@@ -81,19 +81,27 @@ defineEmits<{ buy: [] }>();
 .buy:disabled {
   opacity: 0.6;
 }
+/* Full screen: two short rows, narrow enough to stay clear of the AV-LIVE logo. */
 .compact {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
   margin: 0;
-  padding: 4px 4px 4px 12px;
-  border-radius: 99px;
+  padding: 8px 10px 10px;
+  border-radius: 18px;
   font-size: 13px;
   white-space: nowrap;
 }
 .compact .buy {
-  width: auto;
-  min-height: 40px;
+  position: relative;
+  min-height: 32px;
+}
+/* Bigger touch area without a bigger button. */
+.compact .buy::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
 }
 @keyframes island {
   0% { transform: translateY(-100vh) scale(0.4, 0.7); }
