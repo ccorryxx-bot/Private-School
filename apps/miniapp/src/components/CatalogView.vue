@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, onBeforeUnmount } from "vue";
 import Icon from "./Icon.vue";
 import AnimatedLock from "./AnimatedLock.vue";
 import AppButton from "./AppButton.vue";
@@ -44,6 +44,7 @@ function fmtDuration(sec: number): string {
 }
 
 function fmtPrice(v: CatalogVideo): string {
+  if (v.access === "free") return "FREE";
   return `${v.price.toLocaleString("en-US")} ${v.currency}`;
 }
 
@@ -58,6 +59,11 @@ function remainingHours(expiresAt: number | null): number | null {
 }
 
 function stateChip(v: CatalogVideo): { icon: "lock" | "clock" | "check" | "alert"; label: string; cls: string } {
+  if (v.access === "free" && v.state !== "active") {
+    return isFreeLocked(v)
+      ? { icon: "clock", label: "ကြည့်ပြီးပြီ", cls: "" }
+      : { icon: "check", label: "အခမဲ့", cls: "chip-lime" };
+  }
   switch (v.state) {
     case "pending":
       return { icon: "clock", label: "စစ်ဆေးနေသည်", cls: "" };
@@ -82,7 +88,25 @@ function progressPct(v: CatalogVideo): number {
 /** Paid / awaiting-approval videos stay watchable even when the room is closed. */
 const OPENABLE_WHEN_CLOSED = new Set(["active", "pending"]);
 
+/** Ticks once a second so the countdown moves and the card reopens by itself. */
+const nowSec = ref(Math.floor(Date.now() / 1000));
+const clockTimer = window.setInterval(() => (nowSec.value = Math.floor(Date.now() / 1000)), 1000);
+onBeforeUnmount(() => window.clearInterval(clockTimer));
+
+function isFreeLocked(v: CatalogVideo): boolean {
+  return (v.freeLockedUntil ?? 0) > nowSec.value;
+}
+
+function backIn(v: CatalogVideo): string {
+  const left = Math.max(0, (v.freeLockedUntil ?? 0) - nowSec.value);
+  return [Math.floor(left / 3600), Math.floor(left / 60) % 60, left % 60]
+    .map((n) => String(n).padStart(2, "0"))
+    .join(":");
+}
+
 function isClosed(v: CatalogVideo): boolean {
+  // Free videos ignore the room rotation: only their own post-watch lock closes them.
+  if (v.access === "free" && v.state !== "active" && v.state !== "pending") return isFreeLocked(v);
   return props.offShow && !props.adminBypass && !OPENABLE_WHEN_CLOSED.has(v.state);
 }
 
@@ -114,11 +138,12 @@ const ctaLabel = computed(() => {
   const v = firstVideo.value;
   if (!v) return "";
   if (v.state === "active") return "ကြည့်ရန်";
+  if (v.access === "free") return "အခမဲ့ ကြည့်ရန်";
   return "အခြေအနေကြည့်ရန်";
 });
 
 // Locked state: "Unlock" (pink) + the price, shown as two spans in the template.
-const ctaLocked = computed(() => firstVideo.value?.state === "locked");
+const ctaLocked = computed(() => firstVideo.value?.state === "locked" && firstVideo.value.access !== "free");
 const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.price.toLocaleString("en-US")} MMK` : ""));
 </script>
 
@@ -192,6 +217,7 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.pric
           <div v-if="isClosed(v)" class="off-show-cover">
             <span class="off-show-tag"><span class="off-show-dot" aria-hidden="true"></span>Off Show</span>
             <p class="off-show-text">The show is over now, but maybe you'll catch it next time.</p>
+            <span v-if="isFreeLocked(v)" class="off-show-tag">Back in {{ backIn(v) }}</span>
           </div>
           <span class="chip card-state-chip" :class="stateChip(v).cls">
             <Icon :name="stateChip(v).icon" :size="14" />
@@ -222,7 +248,7 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.pric
       </article>
 
       <div
-        v-if="idx === 0 && social.enabled && (social.showTicker || social.showPromo) && !firstClosed"
+        v-if="idx === 0 && social.enabled && (social.showTicker || social.showPromo) && !firstClosed && v.access !== 'free'"
         class="social-below-first"
       >
         <ActivityTicker

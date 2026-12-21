@@ -342,6 +342,8 @@ async function onCatalogRetry(): Promise<void> {
 }
 
 function openVideo(video: CatalogVideo): void {
+  // D72: one guard for every entry point (cards, spotlight, "more like this").
+  if ((video.freeLockedUntil ?? 0) > Date.now() / 1000) return;
   selected.value = video;
   sheetOpen.value = false;
   payError.value = null;
@@ -353,6 +355,19 @@ function onPlayerBack(): void {
   sheetOpen.value = false;
   screen.value = videosScreen();
   void refreshCatalogQuiet();
+}
+
+/** D72: show the lock at once; the next catalog refresh confirms it from the server. */
+function onFreeDone(videoId: string): void {
+  if (isAdminUser.value) return;
+  const until = Math.floor(Date.now() / 1000) + 24 * 60 * 60;
+  for (const v of [...videos.value, ...profiles.value.flatMap((p) => p.videos)]) {
+    if (v.id === videoId) v.freeLockedUntil = until;
+  }
+}
+
+function onFreeEnded(): void {
+  if (!isAdminUser.value) onPlayerBack();
 }
 
 function openProfile(profile: ProfileGroup): void {
@@ -831,6 +846,8 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       :show-wall="sheetOpen && screen === 'player'"
       :can-seek="canSeek"
       @back="onPlayerBack"
+      @free-done="onFreeDone"
+      @free-ended="onFreeEnded"
       @need-payment="onNeedPayment"
       @expired="onPlayerExpired"
       @unlocked="onPlayerUnlocked"

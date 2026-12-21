@@ -17,6 +17,7 @@ import {
   profilePicAbsUrl,
   renameVideo,
   setFsOrientation,
+  setAccess,
   retryJob,
   setPublished,
   updateOnShowSettings,
@@ -91,6 +92,11 @@ const CLIP_LENGTHS = [3, 4, 5, 6];
 /** Tag for the next video upload; follows the selected profile's label (else Classic). */
 const videoLabel = ref<ContentLabel>("classic");
 const file = ref<File | null>(null);
+const access = ref<"paid" | "free">("paid");
+const aiDeclared = ref(false);
+const isAi = computed(() => videoLabel.value === "ai-generation");
+/** Free exists only for AI-Generation, so a label change can never leave a free classic video. */
+const isFree = computed(() => isAi.value && access.value === "free");
 const fileInput = ref<HTMLInputElement | null>(null);
 const uploading = ref(false);
 const progress = ref(-1);
@@ -180,6 +186,10 @@ function humanError(err: unknown): string {
         return "Watermark တန်ဖိုးက ရွေးချယ်နိုင်တဲ့ range ပြင်ပ ရောက်နေတယ် (opacity 0.06–0.4, logo 12–36, URL 2–6)";
       case "bad_profile_id":
         return "Profile မမှန်ဘူး — profile ပြန်ရွေးပါ";
+      case "free_requires_ai":
+        return "Free video က AI-Generation label / profile မှာပဲ ရပါတယ်";
+      case "ai_declaration_required":
+        return "AI content အတည်ပြုချက် အမှန်ခြစ်ပါ";
       case "bad_label":
         return "Label မမှန်ဘူး — AI-Generation / Classic / Honors ထဲက ရွေးပါ";
       case "bad_name":
@@ -236,10 +246,11 @@ function clipBadge(video: AdminVideo): string {
 
 function validateForm(): string {
   if (!title.value.trim()) return "Title ထည့်ပါ";
+  if (isAi.value && !aiDeclared.value) return "AI content အတည်ပြုချက် အမှန်ခြစ်ပါ";
   const p = toInt(price.value);
-  if (p === null || p <= 0) return "စျေးနှုန်း မှန်မှန်ထည့်ပါ (0 ထက် ကြီးတဲ့ integer)";
+  if (!isFree.value && (p === null || p <= 0)) return "စျေးနှုန်း မှန်မှန်ထည့်ပါ (0 ထက် ကြီးတဲ့ integer)";
   const pv = toInt(previewSec.value);
-  if (pv === null || pv < 0 || pv > PREVIEW_MAX) return "Preview စက္ကန့် မှန်မှန်ထည့်ပါ (0–86400)";
+  if (!isFree.value && (pv === null || pv < 0 || pv > PREVIEW_MAX)) return "Preview စက္ကန့် မှန်မှန်ထည့်ပါ (0–86400)";
   if (clipStartInvalid.value) return "Clip စတင်ချိန် မှန်မှန်ထည့်ပါ (ဥပမာ 85 သို့ 1:25)";
   if (!file.value) return "MP4 ဖိုင် ရွေးပါ";
   if (!/\.mp4$/i.test(file.value.name)) return "MP4 ဖိုင်ပဲ ရွေးပါ";
@@ -275,6 +286,7 @@ watch(selectedProfile, (p) => {
 });
 
 const priceLabel = computed(() => {
+  if (isFree.value) return "FREE";
   const p = toInt(price.value);
   return p !== null && p > 0 ? `${p.toLocaleString()} ${currency.value}` : "";
 });
@@ -749,6 +761,8 @@ function newForm() {
   clipStart.value = "";
   clipLen.value = 4;
   file.value = null;
+  access.value = "paid";
+  aiDeclared.value = false;
   if (fileInput.value) fileInput.value.value = "";
   formErr.value = "";
   statusMsg.value = "";
@@ -769,9 +783,11 @@ async function submit() {
     if (!videoId) {
       const created = await createVideo({
         title: title.value.trim(),
-        price: toInt(price.value) as number,
+        price: isFree.value ? 1 : (toInt(price.value) as number),
+        access: isFree.value ? "free" : "paid",
+        aiDeclared: isAi.value && aiDeclared.value,
         currency: currency.value,
-        previewSec: toInt(previewSec.value) as number,
+        previewSec: isFree.value ? 1 : (toInt(previewSec.value) as number),
         clipStartSec: clipStartSec.value,
         clipLenSec: clipLen.value,
         profileId: selectedProfileId.value || null,
@@ -872,6 +888,26 @@ function toggleFsOrientation(video: AdminVideo) {
   const next = video.fsOrientation === "landscape" ? "auto" : "landscape";
   void runAction(video.id, async () => {
     await setFsOrientation(video.id, next);
+  });
+}
+
+function toggleAccess(video: AdminVideo) {
+  if (video.access === "free") {
+    const raw = window.prompt("Paid ပြောင်းမယ် — စျေးနှုန်း (MMK)", video.price > 1 ? String(video.price) : "");
+    if (raw === null) return;
+    const value = toInt(raw);
+    if (value === null || value <= 0) {
+      actionError.value = "စျေးနှုန်း မှန်မှန်ထည့်ပါ";
+      return;
+    }
+    void runAction(video.id, async () => {
+      await setAccess(video.id, { access: "paid", price: value });
+    });
+    return;
+  }
+  if (!window.confirm("Truly Free ပြောင်းမလား?\nAI နဲ့ဖန်တီးထားတာ၊ တကယ့်လူရဲ့ရုပ် မသုံးထားဘူး၊ အသက်မပြည့်ပုံ မပါဘူးဆိုတာ အတည်ပြုပါတယ်။")) return;
+  void runAction(video.id, async () => {
+    await setAccess(video.id, { access: "free", aiDeclared: true });
   });
 }
 
@@ -1459,7 +1495,7 @@ onUnmounted(() => {
           />
         </div>
 
-        <div class="field">
+        <div v-if="!isFree" class="field">
           <label for="price">စျေးနှုန်း (Price)</label>
           <div class="price-row">
             <input
@@ -1479,7 +1515,7 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <div class="field">
+        <div v-if="!isFree" class="field">
           <label for="preview">၃ · Free preview (စက္ကန့်)</label>
           <input
             v-model.number="previewSlider"
@@ -1558,6 +1594,19 @@ onUnmounted(() => {
             <option value="classic">Classic</option>
             <option value="honors">Honors</option>
           </select>
+        </div>
+
+        <div v-if="isAi" class="field">
+          <label>Access</label>
+          <div class="presets">
+            <button type="button" class="preset" :class="{ 'preset-on': access === 'paid' }" :disabled="uploading" @click="access = 'paid'">💰 Paid</button>
+            <button type="button" class="preset" :class="{ 'preset-on': access === 'free' }" :disabled="uploading" @click="access = 'free'">🎁 Truly Free</button>
+          </div>
+          <p v-if="isFree" class="hint">ဈေး/preview မလိုဘူး။ အဆုံးထိကြည့်ပြီးရင် 24 နာရီ Off Show ဖြစ်မယ်။</p>
+          <label class="hint" style="display: flex; gap: 8px; margin-top: 10px">
+            <input v-model="aiDeclared" type="checkbox" :disabled="uploading" />
+            <span>AI နဲ့ဖန်တီးထားတာ၊ တကယ့်လူရဲ့ရုပ် မသုံးထားဘူး၊ အသက်မပြည့်ပုံ မပါဘူး</span>
+          </label>
         </div>
 
         <div class="field">
@@ -1698,7 +1747,8 @@ onUnmounted(() => {
             </div>
             <div v-else class="video-title">{{ video.title }}</div>
             <div class="video-meta">
-              {{ video.price.toLocaleString() }} {{ video.currency }} · preview {{ video.previewSec }}s ·
+              <template v-if="video.access === 'free'">🎁 FREE ·</template>
+              <template v-else>{{ video.price.toLocaleString() }} {{ video.currency }} · preview {{ video.previewSec }}s ·</template>
               {{ profileNameOf(video) }} · {{ durationLabel(video) }}
             </div>
             <div v-if="clipBadge(video)" class="video-meta">{{ clipBadge(video) }}</div>
@@ -1767,6 +1817,16 @@ onUnmounted(() => {
           >
             <span v-if="isBusy(video.id)" class="spinner" aria-hidden="true"></span>
             Landscape FS: {{ video.fsOrientation === "landscape" ? "ON" : "OFF" }}
+          </button>
+          <button
+            v-if="video.label === 'ai-generation'"
+            type="button"
+            class="btn btn-secondary btn-small"
+            :class="{ 'btn-on': video.access === 'free' }"
+            :disabled="isBusy(video.id)"
+            @click="toggleAccess(video)"
+          >
+            Free: {{ video.access === "free" ? "ON" : "OFF" }}
           </button>
           <button
             type="button"

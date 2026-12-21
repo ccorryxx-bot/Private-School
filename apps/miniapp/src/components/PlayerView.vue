@@ -11,6 +11,7 @@ import { hapticImpact } from "../telegram";
 import { playChime, primeChime } from "../lib/chime";
 import { SOCIAL_PROOF_CONFIG } from "../socialSeed";
 import {
+  ApiError,
   absUrl,
   fetchPlay,
   saveProgress,
@@ -71,13 +72,18 @@ const emit = defineEmits<{
   later: [];
   /** Tester seek back inside the preview: the wall steps aside. */
   dismiss: [];
+  /** D72: a free video was watched to the end (90%) / reached its last frame. */
+  "free-done": [videoId: string];
+  "free-ended": [];
 }>();
 
 const fullEl = ref<HTMLVideoElement | null>(null);
 const blurEl = ref<HTMLVideoElement | null>(null);
 const mode = ref<"loading" | "full" | "blur" | "error">("loading");
 const unlocking = ref(false);
-const entitled = ref(props.video.state === "active");
+const entitled = ref(props.video.state === "active" || props.video.access === "free");
+/** D72: reported once per mount when a free video passes 90% (the server applies the lock). */
+let freeDoneSent = false;
 const previewSec = ref(props.video.previewSec);
 const durationSec = ref(props.video.durationSec);
 const currentTime = ref(0);
@@ -1150,7 +1156,11 @@ async function loadInitial(): Promise<void> {
     mode.value = "full";
     scheduleTokenRefresh();
     armGateWatch();
-  } catch {
+  } catch (err) {
+    if (err instanceof ApiError && err.code === "free_locked") {
+      emit("back");
+      return;
+    }
     mode.value = "error";
   }
 }
@@ -1203,6 +1213,10 @@ function saveNow(force = false): void {
   if (!force && Math.abs(t - lastSaved) < 1) return;
   lastSaved = t;
   saveProgress(props.video.id, t);
+  if (!freeDoneSent && props.video.access === "free" && durationSec.value > 0 && t >= durationSec.value * 0.9) {
+    freeDoneSent = true;
+    emit("free-done", props.video.id);
+  }
 }
 
 async function togglePlay(): Promise<void> {
@@ -1489,6 +1503,7 @@ function onFullEnded(): void {
   playing.value = false;
   resetStall();
   saveNow(true);
+  if (props.video.access === "free") emit("free-ended");
   // For a locked viewer the stream only ever ends at the byte cap: that is the gate.
   endPreview();
 }

@@ -37,6 +37,8 @@ export interface AdminVideo {
   isPublished: boolean;
   /** Fullscreen orientation (0020): 'landscape' = the mini app locks the screen to landscape in fullscreen. */
   fsOrientation: FsOrientation;
+  /** D72: 'free' = no price, locks per viewer after a full watch. */
+  access: "paid" | "free";
   /** Per-video AV-LIVE glass logo size (% of player stage, worker 0010/0011). */
   logoWidthPct: number;
   logoHeightPct: number;
@@ -180,6 +182,9 @@ export function createVideo(input: {
   profileId?: string | null;
   /** Content label (0009); omitted/null = unlabeled. */
   label?: ContentLabel | null;
+  access?: "paid" | "free";
+  /** Required by the server for AI-Generation uploads. */
+  aiDeclared?: boolean;
   /** Thumbnail clip (0018): start second + 3-6 s length; omitted/null = no clip. */
   clipStartSec?: number | null;
   clipLenSec?: number;
@@ -193,10 +198,22 @@ export function createVideo(input: {
       preview_sec: input.previewSec,
       ...(input.profileId ? { profile_id: input.profileId } : {}),
       ...(input.label ? { label: input.label } : {}),
+      access: input.access ?? "paid",
+      ...(input.aiDeclared ? { aiDeclared: true } : {}),
       ...(input.clipStartSec !== null && input.clipStartSec !== undefined
         ? { clipStartSec: input.clipStartSec, clipLenSec: input.clipLenSec ?? 4 }
         : {}),
     }),
+  });
+}
+
+export function setAccess(
+  videoId: string,
+  input: { access: "free"; aiDeclared: true } | { access: "paid"; price: number },
+): Promise<{ video: AdminVideo }> {
+  return apiJson<{ video: AdminVideo }>(`/admin/videos/${encodeURIComponent(videoId)}/access`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
   });
 }
 

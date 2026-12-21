@@ -97,6 +97,11 @@ export interface CatalogVideo {
   commentsCount?: number;
   /** D64 (0020): 'landscape' = fullscreen locks landscape and the controls overlay the video; absent on older workers = 'auto'. */
   fsOrientation?: "auto" | "landscape";
+  /** D72: free videos have no price; freeLockSec > 0 means this viewer already watched it. */
+  access?: "paid" | "free";
+  freeLockSec?: number;
+  /** Device-clock epoch sec derived from freeLockSec, so a wrong phone clock does not matter. */
+  freeLockedUntil?: number;
 }
 
 /** A profile with its published videos. The "__all__" group is the synthetic
@@ -402,6 +407,11 @@ export function confirmAge(): Promise<{ ageConfirmed: boolean }> {
 
 export async function fetchCatalog(): Promise<CatalogResult> {
   const res = await apiJson<CatalogResult>("/api/videos");
+  // D72: turn "seconds left" into a device-clock deadline, in the flat list and every group.
+  const nowSec = Math.floor(Date.now() / 1000);
+  for (const v of [...res.videos, ...(res.profiles ?? []).flatMap((p) => p.videos)]) {
+    v.freeLockedUntil = v.freeLockSec ? nowSec + v.freeLockSec : 0;
+  }
   // Defensive: an older worker without the profiles grouping still renders.
   // Server is authoritative now; this only covers a deploy-window mismatch.
   if (!Array.isArray(res.profiles)) {

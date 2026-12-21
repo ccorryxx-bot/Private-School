@@ -7,7 +7,7 @@ const props = defineProps<{ videos: CatalogVideo[] }>();
 const emit = defineEmits<{ open: [video: CatalogVideo] }>();
 
 function metaLine(v: CatalogVideo): string {
-  return `${formatK(getVideoSocialStats(v).views)} views · ${v.price.toLocaleString("en-US")} MMK`;
+  return `${formatK(getVideoSocialStats(v).views)} views · ${v.access === "free" ? "FREE" : `${v.price.toLocaleString("en-US")} MMK`}`;
 }
 </script>
 
