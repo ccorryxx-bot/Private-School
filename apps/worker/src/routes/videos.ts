@@ -5,6 +5,8 @@ import {
   saveProgress,
 } from "../lib/entitlements";
 import { requireUser, requireUserBatch } from "../lib/guard";
+import { FREE_DONE_RATIO, lockFreeView } from "../lib/free-views";
+import { isAdmin } from "../config";
 import { HttpError, json, readJson } from "../lib/http";
 import { parsePaymentInfo, paymentInfoStatement } from "../lib/settings";
 import {
@@ -40,6 +42,8 @@ export function isContentLabel(value: unknown): value is ContentLabel {
 }
 
 interface CatalogRow {
+  access: string;
+  locked_until: number | null;
   id: string;
   title: string;
   price: number;
@@ -92,6 +96,10 @@ interface CatalogVideo {
   watermark: { opacity: number; logoPct: number; urlPct: number; url: string };
   /** 'landscape' = the player locks the screen to landscape in fullscreen; 'auto' = as before. */
   fsOrientation: "auto" | "landscape";
+  /** D72: 'free' videos have no price or preview gate. */
+  access: "paid" | "free";
+  /** Seconds until this viewer may watch a free video again; 0 = open. */
+  freeLockSec: number;
 }
 
 /**
@@ -111,8 +119,9 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
       `SELECT v.id, v.title, v.price, v.currency, v.duration_sec, v.preview_sec, v.poster_key, v.clip_key,
               v.profile_id, v.label, v.created_at, p.position_sec,
               v.logo_width_pct, v.logo_height_pct, v.logo_opacity, v.logo_bottom_pct, v.logo_right_pct,
-              v.wm_opacity, v.wm_logo_pct, v.wm_url_pct, v.fs_orientation
+              v.wm_opacity, v.wm_logo_pct, v.wm_url_pct, v.fs_orientation, v.access, f.locked_until
          FROM videos v
+         LEFT JOIN free_views f ON f.video_id = v.id AND f.tg_id = ?1
          LEFT JOIN progress p ON p.video_id = v.id AND p.tg_id = ?1
         WHERE v.is_published = 1
         ORDER BY v.created_at DESC`,
@@ -181,6 +190,11 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
         ),
       ),
       fsOrientation: v.fs_orientation === "landscape" ? "landscape" : "auto",
+      access: v.access === "free" ? "free" : "paid",
+      freeLockSec:
+        v.access === "free" && st?.state !== "active" && !isAdmin(user.tg_id)
+          ? Math.max(0, (v.locked_until ?? 0) - now)
+          : 0,
     };
   });
 
@@ -214,7 +228,13 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
       picUrl: g.picUrl,
       label: g.label,
       // Only sent while the feature is on; the mini app treats a missing flag as "not decided".
-      ...(onShow.enabled ? { onShow: onShow.ids.includes(g.id) } : {}),
+      ...(onShow.enabled
+        ? {
+            onShow: g.videos.every((v) => v.access === "free")
+              ? g.videos.some((v) => v.freeLockSec === 0)
+              : onShow.ids.includes(g.id),
+          }
+        : {}),
       videoCount: g.videos.length,
       videos: g.videos,
     }));
@@ -257,13 +277,22 @@ export async function handleProgress(req: Request, env: Env, now: number): Promi
   }
 
   const video = await env.DB.prepare(
-    "SELECT id, duration_sec FROM videos WHERE id = ?1 AND is_published = 1",
+    `SELECT id, duration_sec, access,
+            EXISTS(SELECT 1 FROM entitlements e WHERE e.video_id = videos.id AND e.tg_id = ?2
+                      AND e.status = 'active' AND (e.expires_at IS NULL OR e.expires_at > ?3)) AS bought
+       FROM videos WHERE id = ?1 AND is_published = 1`,
   )
-    .bind(videoId)
-    .first<{ id: string; duration_sec: number }>();
+    .bind(videoId, user.tg_id, now)
+    .first<{ id: string; duration_sec: number; access: string; bought: number }>();
   if (!video) throw new HttpError(404, "not_found");
 
-  await saveProgress(env.DB, user.tg_id, video.id, Math.min(raw, video.duration_sec), now);
+  let position = Math.min(raw, video.duration_sec);
+  // Free video watched to the end (D72): lock it and reset resume, so the next round starts at 0.
+  if (video.access === "free" && !video.bought && !isAdmin(user.tg_id) && position >= video.duration_sec * FREE_DONE_RATIO) {
+    await lockFreeView(env.DB, user.tg_id, video.id, now);
+    position = 0;
+  }
+  await saveProgress(env.DB, user.tg_id, video.id, position, now);
   return json({ ok: true });
 }
 

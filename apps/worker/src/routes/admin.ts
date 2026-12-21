@@ -92,6 +92,9 @@ interface VideoRow {
   clip_key: string | null;
   /** Fullscreen orientation (0020): 'auto' = as before, 'landscape' = lock landscape in fullscreen. */
   fs_orientation: string;
+  /** 0021: 'paid' | 'free', and when the AI content declaration was made. */
+  access: string;
+  ai_declared_at: number | null;
 }
 
 interface ProfileRow {
@@ -117,7 +120,7 @@ interface JobRow {
 }
 
 const VIDEO_COLS =
-  "id, title, price, currency, duration_sec, preview_sec, preview_bytes, full_key, blur_key, poster_key, profile_id, label, is_published, created_at, logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct, wm_opacity, wm_logo_pct, wm_url_pct, clip_start_sec, clip_len_sec, clip_key, fs_orientation";
+  "id, title, price, currency, duration_sec, preview_sec, preview_bytes, full_key, blur_key, poster_key, profile_id, label, is_published, created_at, logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct, wm_opacity, wm_logo_pct, wm_url_pct, clip_start_sec, clip_len_sec, clip_key, fs_orientation, access, ai_declared_at";
 const PROFILE_COLS = "id, name, pic_key, label, sort_order, created_at";
 
 /** Optional `label` body field (0009): absent/empty = NULL, anything else must be a known label. */
@@ -193,6 +196,7 @@ function toVideoDto(video: VideoRow, job: JobRow | null, wm: WmContext): Record<
     hasClip: !!video.clip_key,
     // Fullscreen orientation (0020): anything unknown reads as 'auto' (pre-migration safe).
     fsOrientation: isFsOrientation(video.fs_orientation) ? video.fs_orientation : "auto",
+    access: video.access === "free" ? "free" : "paid",
     createdAt: video.created_at,
     displayStatus,
     job: job ? toJobDto(job) : null,
@@ -325,7 +329,7 @@ async function handleListVideos(req: Request, env: Env, now: number): Promise<Re
             v.preview_bytes, v.full_key, v.blur_key, v.poster_key, v.profile_id, v.label, v.is_published, v.created_at,
             v.logo_width_pct, v.logo_height_pct, v.logo_opacity, v.logo_bottom_pct, v.logo_right_pct,
             v.wm_opacity, v.wm_logo_pct, v.wm_url_pct, v.clip_start_sec, v.clip_len_sec, v.clip_key,
-            v.fs_orientation,
+            v.fs_orientation, v.access, v.ai_declared_at,
             j.id AS job_id, j.video_id AS job_video_id, j.raw_key AS job_raw_key,
             j.status AS job_status, j.error_text AS job_error_text,
             j.created_by AS job_created_by, j.created_at AS job_created_at,
@@ -368,10 +372,15 @@ async function handleCreateVideo(req: Request, env: Env, now: number): Promise<R
   const title = stringValue(body, "title")?.trim() ?? "";
   if (title.length < 1 || title.length > 200) throw new HttpError(400, "bad_title");
 
-  const price = intValue(body, "price");
+  const access = stringValue(body, "access") ?? "paid";
+  if (access !== "paid" && access !== "free") throw new HttpError(400, "bad_access");
+  const free = access === "free";
+
+  // Free rows keep placeholders: price 1 (CHECK price > 0, never charged), preview 1s (poster frame).
+  const price = free ? 1 : intValue(body, "price");
   if (price === null || price <= 0) throw new HttpError(400, "bad_price");
 
-  const previewSec = intValue(body, "preview_sec", "previewSec");
+  const previewSec = free ? 1 : intValue(body, "preview_sec", "previewSec");
   if (previewSec === null || previewSec < 0 || previewSec > 86400) {
     throw new HttpError(400, "bad_preview_sec");
   }
@@ -393,6 +402,15 @@ async function handleCreateVideo(req: Request, env: Env, now: number): Promise<R
   // Optional content label (0009). Absent = NULL; the processor's complete-job
   // UPDATE never touches this column, so the draft value survives processing.
   const label = parseLabelInput(body);
+  if (free) {
+    const profile = profileId ? await getProfile(env, profileId) : null;
+    if (label !== "ai-generation" || (profile?.label && profile.label !== "ai-generation")) {
+      throw new HttpError(400, "free_requires_ai");
+    }
+  }
+  if (label === "ai-generation" && body.aiDeclared !== true) {
+    throw new HttpError(400, "ai_declaration_required");
+  }
   const clip = parseClipInput(body);
   let id: string;
   if (requestedId) {
@@ -413,11 +431,11 @@ async function handleCreateVideo(req: Request, env: Env, now: number): Promise<R
   const video = await env.DB.prepare(
     `INSERT INTO videos (id, title, price, currency, duration_sec, preview_sec,
                          preview_bytes, full_key, blur_key, poster_key, profile_id, is_published, created_at, label,
-                         clip_start_sec, clip_len_sec)
-     VALUES (?1, ?2, ?3, ?4, 1, ?5, 0, '', '', NULL, ?6, 0, ?7, ?8, ?9, ?10)
+                         clip_start_sec, clip_len_sec, access, ai_declared_at)
+     VALUES (?1, ?2, ?3, ?4, 1, ?5, 0, '', '', NULL, ?6, 0, ?7, ?8, ?9, ?10, ?11, ?12)
      RETURNING ${VIDEO_COLS}`,
   )
-    .bind(id, title, price, currency, previewSec, profileId, now, label, clip.startSec, clip.lenSec)
+    .bind(id, title, price, currency, previewSec, profileId, now, label, clip.startSec, clip.lenSec, access, label === "ai-generation" ? now : null)
     .first<VideoRow>();
   if (!video) throw new HttpError(500, "video_create_failed");
 
@@ -1028,6 +1046,45 @@ async function handlePatchFsOrientation(
   return json({ video: updated ? toVideoDto(updated, job, await wmContext(env)) : null });
 }
 
+/**
+ * PATCH /admin/videos/:id/access {access, price?, aiDeclared?} (0021). Switches paid/free
+ * without re-uploading. Free needs an AI-Generation video and the declaration; paid needs a price.
+ */
+async function handlePatchAccess(
+  req: Request,
+  env: Env,
+  now: number,
+  videoIdRaw: string,
+): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const videoId = paramId(videoIdRaw);
+  if (!VIDEO_ID_RE.test(videoId)) throw new HttpError(400, "bad_id");
+
+  const body = await readJson(req);
+  const access = stringValue(body, "access");
+  if (access !== "paid" && access !== "free") throw new HttpError(400, "bad_access");
+  const video = await getVideo(env, videoId);
+  if (!video) throw new HttpError(404, "not_found");
+
+  if (access === "free") {
+    if (video.label !== "ai-generation") throw new HttpError(400, "free_requires_ai");
+    if (!video.ai_declared_at && body.aiDeclared !== true) throw new HttpError(400, "ai_declaration_required");
+    await env.DB.prepare(
+      "UPDATE videos SET access = 'free', ai_declared_at = COALESCE(ai_declared_at, ?1) WHERE id = ?2",
+    )
+      .bind(now, videoId)
+      .run();
+  } else {
+    const price = intValue(body, "price");
+    if (price === null || price <= 0) throw new HttpError(400, "bad_price");
+    await env.DB.prepare("UPDATE videos SET access = 'paid', price = ?1 WHERE id = ?2").bind(price, videoId).run();
+  }
+
+  const updated = await getVideo(env, videoId);
+  const job = await latestJob(env, videoId);
+  return json({ video: updated ? toVideoDto(updated, job, await wmContext(env)) : null });
+}
+
 /** Glass logo overlay bounds (0010 size, 0011 vertical offset, 0012
  *  horizontal offset); mirrored by the DB CHECK constraints and the
  *  dashboard sliders. Bottom 0 = flush with the frame bottom edge; right
@@ -1449,6 +1506,12 @@ export async function handleAdmin(
     method === "PATCH"
   ) {
     return handlePatchFsOrientation(req, env, now, seg[2] ?? "");
+  }
+  if (
+    seg[0] === "admin" && seg.length === 4 && seg[1] === "videos" && seg[3] === "access" &&
+    method === "PATCH"
+  ) {
+    return handlePatchAccess(req, env, now, seg[2] ?? "");
   }
   if (
     seg[0] === "admin" && seg.length === 3 && seg[1] === "videos" && seg[2] === "hls-missing" &&

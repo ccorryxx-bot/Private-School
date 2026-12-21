@@ -19,9 +19,11 @@ export async function handleCreateStarOrder(req: Request, env: Env, now: number,
 
   if (typeof body.videoId === "string") {
     if (!VIDEO_ID_RE.test(body.videoId)) throw new HttpError(404, "not_found");
-    const video = await env.DB.prepare("SELECT id, price, profile_id FROM videos WHERE id = ?1 AND is_published = 1")
-      .bind(body.videoId).first<{ id: string; price: number; profile_id: string | null }>();
+    const video = await env.DB.prepare("SELECT id, price, profile_id, access FROM videos WHERE id = ?1 AND is_published = 1")
+      .bind(body.videoId).first<{ id: string; price: number; profile_id: string | null; access: string }>();
+
     if (!video) throw new HttpError(404, "not_found");
+    if (video.access === "free") return json({ error: "free_video" }, 409);
     const open = await deriveUserVideoState(env.DB, user.tg_id, video.id, now);
     if (open.state === "active" || open.state === "pending") return json({ error: "already_open" }, 409);
     // Closed room (D62): nothing can be bought from a room that is not On Show for this user.

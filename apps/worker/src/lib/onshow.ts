@@ -49,7 +49,7 @@ export function onShowStatements(db: D1Database, tgId: number): D1PreparedStatem
     db.prepare(
       `SELECT DISTINCT v.profile_id AS id
          FROM videos v JOIN profiles p ON p.id = v.profile_id
-        WHERE v.is_published = 1`,
+        WHERE v.is_published = 1 AND v.access = 'paid'`,
     ),
     db.prepare("SELECT current, seen, last FROM user_on_show WHERE tg_id = ?1").bind(tgId),
   ];
@@ -265,7 +265,7 @@ export async function getOnShowSettings(db: D1Database): Promise<OnShowSettings 
     db.prepare(
       `SELECT COUNT(DISTINCT v.profile_id) AS n
          FROM videos v JOIN profiles p ON p.id = v.profile_id
-        WHERE v.is_published = 1`,
+        WHERE v.is_published = 1 AND v.access = 'paid'`,
     ),
   ])) as BatchResult[];
   const settings = parseOnShowSettings((settingsRes?.results ?? []) as { key: string; value: string }[]);

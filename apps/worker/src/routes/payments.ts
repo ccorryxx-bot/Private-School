@@ -9,6 +9,7 @@ import { VIDEO_ID_RE } from "./stream";
 export const STATE_ROUTE_RE = /^\/api\/videos\/([^/]+)\/state$/;
 
 interface PricedVideoRow {
+  access: string;
   id: string;
   price: number;
   profile_id: string | null;
@@ -16,7 +17,7 @@ interface PricedVideoRow {
 
 async function publishedVideo(db: D1Database, videoId: string): Promise<PricedVideoRow | null> {
   return db
-    .prepare("SELECT id, price, profile_id FROM videos WHERE id = ?1 AND is_published = 1")
+    .prepare("SELECT id, price, profile_id, access FROM videos WHERE id = ?1 AND is_published = 1")
     .bind(videoId)
     .first<PricedVideoRow>();
 }
@@ -39,6 +40,8 @@ export async function handlePay(req: Request, env: Env, now: number): Promise<Re
 
   const video = await publishedVideo(env.DB, videoId);
   if (!video) throw new HttpError(404, "not_found");
+
+  if (video.access === "free") return json({ error: "free_video" }, 409);
 
   // Closed room (D62): nothing can be bought from a room that is not On Show for this user.
   if (video.profile_id) {

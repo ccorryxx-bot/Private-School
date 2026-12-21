@@ -18,6 +18,8 @@ import {
 } from "../lib/onshow";
 import { parseRungs } from "../lib/hls";
 import { canUserSeek } from "./auth";
+import { freeLockStatement } from "../lib/free-views";
+import { isAdmin } from "../config";
 import { memoGet, memoOf, memoSet } from "../lib/memo";
 import { HttpError, json } from "../lib/http";
 import { resolveRange } from "../lib/range";
@@ -39,7 +41,7 @@ function publishedPlayableVideoStatement(env: Env, videoId: string): D1PreparedS
   return env.DB.prepare(
     `SELECT id, profile_id, duration_sec, preview_sec, preview_bytes,
             logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct,
-            fs_orientation,
+            fs_orientation, access,
             hls_prefix, hls_seg_sec, hls_preview_segs, hls_renditions, hls_rollout
        FROM videos
       WHERE id = ?1 AND is_published = 1`,
@@ -60,6 +62,8 @@ interface PlayableVideoRow {
   logo_right_pct: number;
   /** Fullscreen orientation (0020): 'auto' | 'landscape'; anything else reads as 'auto'. */
   fs_orientation: string;
+  /** 0021: 'free' = no payment, locks per viewer after a full watch. */
+  access: string;
   /** HLS ladder (0015, D38): null until the processor registers one. */
   hls_prefix: string | null;
   hls_seg_sec: number | null;
@@ -96,6 +100,7 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
       tgId,
       videoId,
     ),
+    freeLockStatement(env.DB, tgId, videoId),
     // On Show (D62): same round trip, so a closed room costs no extra trip.
     ...onShowStatements(env.DB, tgId),
   ]);
@@ -132,6 +137,16 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
         }
       }
     }
+  }
+
+  // Free video (D72): everyone is entitled unless their own post-watch lock is running.
+  // A paid window bought before the video became free is honoured above.
+  if (!entitled && video.access === "free") {
+    const lock = (results[3]?.results as { locked_until: number }[] | undefined)?.[0];
+    if (lock && lock.locked_until > now && !isAdmin(user.tg_id)) throw new HttpError(403, "free_locked");
+    entitled = true;
+    windowStartedAt = now;
+    windowExpiresAt = now + WINDOW_SEC;
   }
 
   // Closed room (D62): a room that is not On Show for this viewer serves nothing, not even the
