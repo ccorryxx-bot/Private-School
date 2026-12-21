@@ -61,6 +61,8 @@ const emit = defineEmits<{
   unlocked: [];
   /** Gold ticket button: App runs the existing buy-or-top-up flow. */
   buy: [];
+  /** Pink price chip under the player (D67). */
+  "price-chip": [];
   "check-status": [];
   /** Wall `later` button: leave the video. The wall is never merely hidden. */
   later: [];
@@ -1898,10 +1900,16 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <div v-if="!entitled || mode === 'blur'" class="player-chips-row">
-        <span v-if="!entitled" class="chip">
-          <AnimatedLock :size="14" />
+        <button
+          v-if="!entitled"
+          type="button"
+          class="price-btn"
+          :disabled="payLoading"
+          @click="emit('price-chip')"
+        >
+          <AnimatedLock :size="16" />
           {{ video.price.toLocaleString("en-US") }} {{ video.currency }}
-        </span>
+        </button>
         <template v-if="!entitled && mode === 'full'">
           <span class="chip chip-amber">
             Preview {{ remainingPreview }} စက္ကန့်
@@ -2259,8 +2267,34 @@ onBeforeUnmount(() => {
 .player-chips-row {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   margin-top: 10px;
+}
+
+/* D67: the price is a button. Black on light pink keeps 7:1 contrast. */
+.price-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: #ff5c99;
+  color: #000;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 150ms var(--ease-out);
+}
+.price-btn:active {
+  transform: scale(0.97);
+}
+.price-btn:disabled {
+  opacity: 0.6;
 }
 
 .player-ctl {

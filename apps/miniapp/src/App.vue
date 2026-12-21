@@ -395,6 +395,19 @@ function onWallBuy(): void {
   else void openPay();
 }
 
+/** D67: price chip -> pay page. Never ask for a second transfer: a pending
+ * payment goes to waiting, and a wallet that already covers the price gets
+ * the wall (one confirm tap) instead of the deposit form. */
+function onPriceChip(): void {
+  const video = selected.value;
+  if (!video) return;
+  if (video.state === "pending") goWaiting();
+  else if (canAffordSelected.value) {
+    payError.value = null;
+    sheetOpen.value = true;
+  } else void openPay();
+}
+
 function goWaiting(): void {
   sheetOpen.value = false;
   screen.value = "waiting";
@@ -822,6 +835,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       @expired="onPlayerExpired"
       @unlocked="onPlayerUnlocked"
       @buy="onWallBuy"
+      @price-chip="onPriceChip"
       @check-status="goWaiting"
       @later="onPlayerBack"
       @dismiss="sheetOpen = false"
