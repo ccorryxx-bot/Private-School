@@ -944,3 +944,12 @@ select.input {
   gap: 10px;
   margin-top: 8px;
 }
+
+/* One-time "convert old profile pics to WebP" row (D65); hidden once nothing is left to convert. */
+.optimize-box {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 12px 0;
+}

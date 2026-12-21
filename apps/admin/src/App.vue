@@ -590,6 +590,69 @@ async function onReplacePic(event: Event) {
 }
 
 /**
+ * One-time cleanup of the pictures uploaded before D65 (PNG/JPEG, up to ~2 MB each).
+ * Each one is fetched from the public pic URL, converted by the same fitProfilePic() every new
+ * upload uses, and replaced through the normal PUT route (new key, old object deleted). Only
+ * pictures that are not WebP yet are listed, so the button disappears once everything is done
+ * and a second click never re-processes a finished one.
+ */
+const legacyPicProfiles = computed(() =>
+  profiles.value.filter((p) => p.picKey && !p.picKey.toLowerCase().endsWith(".webp")),
+);
+const optimizeBusy = ref(false);
+const optimizeStatus = ref("");
+
+async function optimizeAllPics() {
+  if (optimizeBusy.value || profileBusy.value) return;
+  const targets = [...legacyPicProfiles.value];
+  if (targets.length === 0) return;
+  optimizeBusy.value = true;
+  profileBusy.value = true;
+  profileErr.value = "";
+  profileMsg.value = "";
+  let converted = 0;
+  let kept = 0;
+  let before = 0;
+  let after = 0;
+  const failed: string[] = [];
+  try {
+    for (const [i, profile] of targets.entries()) {
+      optimizeStatus.value = `${i + 1}/${targets.length} · ${profile.name}`;
+      try {
+        const url = profilePicAbsUrl(profile);
+        if (!url) continue;
+        // "reload": skip the HTTP cache, which may hold this image from an <img> load without CORS headers.
+        const res = await fetch(url, { cache: "reload" });
+        if (!res.ok) throw new Error(`pic_fetch_${res.status}`);
+        const blob = await res.blob();
+        const original = new File([blob], `profile-${profile.id}`, { type: blob.type });
+        const fitted = await fitProfilePic(original);
+        before += blob.size;
+        if (fitted === original || fitted.size >= blob.size) {
+          kept++;
+          after += blob.size;
+          continue;
+        }
+        mergeProfile((await uploadProfilePic(profile.id, fitted)).profile);
+        converted++;
+        after += fitted.size;
+      } catch (err) {
+        if (handle401(err)) return;
+        failed.push(profile.name);
+      }
+    }
+    profileMsg.value =
+      `Profile ပုံ optimize ပြီးပြီ: ${converted} ခု WebP ပြောင်း၊ ${kept} ခု ကျော် · ` +
+      `${formatSize(before)} → ${formatSize(after)}`;
+    if (failed.length) profileErr.value = `မအောင်မြင်: ${failed.join(", ")} (ထပ်နှိပ်ရင် ကျန်တာပဲ ထပ်လုပ်မယ်)`;
+  } finally {
+    optimizeBusy.value = false;
+    optimizeStatus.value = "";
+    profileBusy.value = false;
+  }
+}
+
+/**
  * Per-video "Profile ပုံ" button. The pic lives on the profile (shared by all its videos),
  * so this replaces the profile's pic through the same PUT /admin/profiles/:id/pic route
  * as the profile panel. One hidden picker serves every card.
@@ -1223,6 +1286,20 @@ onUnmounted(() => {
             <option value="">Unassigned (All Videos အောက်မှာ ပေါ်မယ်)</option>
             <option v-for="p in profiles" :key="p.id" :value="p.id">{{ p.name }}</option>
           </select>
+        </div>
+
+        <div v-if="legacyPicProfiles.length" class="optimize-box">
+          <button
+            type="button"
+            class="btn btn-secondary btn-small"
+            :disabled="optimizeBusy || profileBusy"
+            title="ပုံဟောင်းတွေကို WebP (အသေးစား) အဖြစ် တစ်ခါတည်း ပြောင်းမယ်။ ပြီးရင် ဒီခလုတ် ပျောက်သွားမယ်"
+            @click="optimizeAllPics"
+          >
+            <span v-if="optimizeBusy" class="spinner" aria-hidden="true"></span>
+            ပုံဟောင်း {{ legacyPicProfiles.length }} ခု WebP ပြောင်းမယ်
+          </button>
+          <span v-if="optimizeStatus" class="hint">{{ optimizeStatus }}</span>
         </div>
 
         <div v-if="selectedProfile" class="profile-selected">

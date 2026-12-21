@@ -384,7 +384,9 @@ export async function handleProfilePic(req: Request, env: Env, profileId: string
     headers: {
       "Content-Type": PIC_CONTENT_TYPE_BY_EXT[ext] ?? "application/octet-stream",
       "Content-Length": String(obj.size),
-      "Cache-Control": "public, max-age=3600",
+      // Every pic URL the apps use carries ?v=<hash of the object key> (lib/profile-pic.ts) and
+      // every upload gets a new key, so a given URL never changes content: cache it for good (D65).
+      "Cache-Control": "public, max-age=31536000, immutable",
       "X-Content-Type-Options": "nosniff",
     },
   });

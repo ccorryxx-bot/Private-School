@@ -185,7 +185,8 @@ describe("profile pic upload", () => {
     expect(pic.status).toBe(200);
     expect(pic.headers.get("Content-Type")).toBe("image/jpeg");
     expect(pic.headers.get("Cache-Control")).toContain("public");
-    expect(pic.headers.get("Cache-Control")).toContain("max-age=3600");
+    expect(pic.headers.get("Cache-Control")).toContain("max-age=31536000");
+    expect(pic.headers.get("Cache-Control")).toContain("immutable");
     expect(pic.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(new Uint8Array(await pic.arrayBuffer())).toEqual(bytes);
   });
