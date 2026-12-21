@@ -314,7 +314,9 @@ function onKeydown(event: KeyboardEvent, p: ProfileGroup): void {
 
 .profiles-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  /* minmax(0, ...), not 1fr: a long nowrap name beside the On Show pill must
+     truncate, never widen its column (D69). */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px 14px;
   --on-show: #e11d48;
 }
