@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, ref } from "vue";
 import AppButton from "./AppButton.vue";
 import Icon from "./Icon.vue";
+import ThumbClip from "./ThumbClip.vue";
+import { absUrl } from "../api";
 import { copyText, hapticError, hapticSelection, hapticSuccess, showAlert } from "../telegram";
 import type { PaidState, PaymentInfo, TopupProvider } from "../api";
 import StarsPay from "./StarsPay.vue";
@@ -27,6 +29,8 @@ const props = defineProps<{
   fixedAmount: number | null;
   videoTitle: string | null;
   videoId: string | null;
+  posterUrl: string | null;
+  clipUrl: string | null;
   manualPay: boolean;
 }>();
 const emit = defineEmits<{ back: []; submit: [provider: TopupProvider]; paid: [state: PaidState] }>();
@@ -119,7 +123,20 @@ onBeforeUnmount(() => {
       <span class="balance-chip" :aria-label="`လက်ကျန် ${balanceText}`">{{ balanceText }}</span>
     </header>
 
-    <p v-if="mode === 'video' && videoTitle" class="video-line">{{ videoTitle }}</p>
+    <!-- D71: what is being bought. Poster first, the silent clip fades in over it. -->
+    <div v-if="mode === 'video' && videoTitle" class="order-card" data-clip-host>
+      <div class="order-thumb">
+        <img v-if="posterUrl" :src="absUrl(posterUrl)" alt="" />
+        <Icon v-else name="play" :size="22" />
+        <ThumbClip v-if="clipUrl && posterUrl" :src="absUrl(clipUrl)" />
+      </div>
+      <div class="order-info">
+        <p class="order-title">{{ videoTitle }}</p>
+        <p v-if="fixedAmount !== null" class="order-price">
+          {{ fixedAmount.toLocaleString("en-US") }} MMK
+        </p>
+      </div>
+    </div>
 
     <div v-if="manualPay" class="method-switch" role="group" aria-label="Payment method">
       <button
@@ -299,15 +316,53 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-.video-line {
-  margin: -4px 0 14px;
-  padding: 0 4px;
+.order-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0 0 14px;
+  padding: 10px;
+  border-radius: 20px;
+  background: #15161a;
+}
+/* Fixed box: the image can never move or widen the layout. */
+.order-thumb {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 72px;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 15px;
+  border-radius: 12px;
+  background: #26282e;
+}
+.order-thumb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.order-info {
+  min-width: 0;
+}
+.order-title {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 14px;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.78);
+  line-height: 1.5;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.order-price {
+  margin: 4px 0 0;
+  color: #ff5c99;
+  font-size: 18px;
+  font-weight: 800;
 }
 
 .fixed-amount {

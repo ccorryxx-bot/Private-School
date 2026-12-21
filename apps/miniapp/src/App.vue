@@ -870,6 +870,8 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     :mode="topupMode"
     :fixed-amount="selected?.price ?? null"
     :video-title="selected?.title ?? null"
+    :poster-url="selected?.posterUrl ?? null"
+    :clip-url="selected?.clipUrl ?? null"
     @back="exitTopup"
     @submit="onSubmitTopup"
     :video-id="selected?.id ?? null"
