@@ -4,6 +4,7 @@ import type { Env } from "../src/env";
 import {
   buildOnShowView,
   isRoomClosed,
+  isRoomClosedForUser,
   pickOnShow,
   rotateOnShowView,
 } from "../src/lib/onshow";
@@ -329,3 +330,41 @@ describe("closed rooms", () => {
     }
   });
 });
+
+describe("admins are never shut out of a room", () => {
+  const ADMIN = 5887478855; // ADMIN_IDS[0]
+
+  it("isRoomClosedForUser leaves a closed room closed for a normal user and open for an admin", () => {
+    const view = buildOnShowView(SETTINGS_ON, [{ id: "a" }, { id: "b" }, { id: "c" }], null, rng(1));
+    const closedRoom = ["a", "b", "c"].find((r) => !view.ids.includes(r))!;
+    expect(isRoomClosedForUser(view, closedRoom, 42)).toBe(true);
+    expect(isRoomClosedForUser(view, closedRoom, ADMIN)).toBe(false);
+  });
+
+  it("an admin can play and buy in a closed room, and /api/auth + /api/me report isAdmin", async () => {
+    seedFourRooms();
+    const token = await login(ADMIN);
+    const row = db.row<{ current: string }>(`SELECT current FROM user_on_show WHERE tg_id = ${ADMIN}`);
+    const on = JSON.parse(row!.current) as string[];
+    const closedRoom = ["r1", "r2", "r3", "r4"].find((r) => !on.includes(r))!;
+    const closed = `v${closedRoom.slice(1)}`;
+
+    expect((await call("POST", `/api/videos/${closed}/play`, token)).status).toBe(200);
+    db.exec(`UPDATE users SET balance_mmk = 50000 WHERE tg_id = ${ADMIN}`);
+    expect((await call("POST", "/api/pay", token, { videoId: closed })).status).toBe(201);
+
+    const me = (await (await call("GET", "/api/me", token)).json()) as { isAdmin?: boolean };
+    expect(me.isAdmin).toBe(true);
+  });
+
+  it("a normal user stays shut out and is not flagged admin", async () => {
+    seedFourRooms();
+    const token = await login(42);
+    const on = onShowRooms();
+    const closedRoom = ["r1", "r2", "r3", "r4"].find((r) => !on.includes(r))!;
+    expect((await call("POST", `/api/videos/v${closedRoom.slice(1)}/play`, token)).status).toBe(403);
+    const me = (await (await call("GET", "/api/me", token)).json()) as { isAdmin?: boolean };
+    expect(me.isAdmin).toBe(false);
+  });
+});
+

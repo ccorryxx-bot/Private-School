@@ -76,6 +76,24 @@ video {
   pointer-events: none;
 }
 
+/* Admins: the content guard is off (setContentGuardEnabled), so selection, the long-press
+   menu and media long-press work again. The scoped player rules still win for the video. */
+html.guard-off,
+html.guard-off body,
+html.guard-off #app {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+html.guard-off img,
+html.guard-off svg {
+  -webkit-user-drag: auto;
+  -webkit-touch-callout: default;
+}
+html.guard-off img {
+  pointer-events: auto;
+}
+
 button {
   font-family: inherit;
 }

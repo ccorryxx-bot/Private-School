@@ -10,7 +10,7 @@ import {
 } from "../lib/entitlements";
 import { requireUser, requireUserBatch } from "../lib/guard";
 import {
-  isRoomClosed,
+  isRoomClosedForUser,
   ON_SHOW_STATEMENT_COUNT,
   onShowStatements,
   onShowViewFromResults,
@@ -138,7 +138,7 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
   // preview, unless they already bought the video or their payment is waiting for approval.
   const onShow = onShowViewFromResults(results, results.length - ON_SHOW_STATEMENT_COUNT);
   await persistOnShowView(env.DB, user.tg_id, onShow, now);
-  if (!entitled && isRoomClosed(onShow, video.profile_id)) {
+  if (!entitled && isRoomClosedForUser(onShow, video.profile_id, user.tg_id)) {
     const open = await deriveUserVideoState(env.DB, user.tg_id, video.id, now);
     if (open.state !== "pending") throw new HttpError(403, "show_over");
   }

@@ -90,6 +90,7 @@ export async function handleAuth(req: Request, env: Env, now: number): Promise<R
     expiresAt: claims.exp,
     user: toPublicUser(row),
     canSeek: canUserSeek(env, row.tg_id),
+    isAdmin: isAdmin(row.tg_id),
     ...(diag ? { diag } : {}),
   });
 }
@@ -106,10 +107,10 @@ export async function handleRefresh(req: Request, env: Env, now: number): Promis
   return json({ token, expiresAt: next.exp });
 }
 
-/** GET /api/me -> { user, canSeek } (canSeek is additive; D19 tester seek) */
+/** GET /api/me -> { user, canSeek, isAdmin } (both additive; D19 tester seek, admin = may open closed rooms and skips the content guard) */
 export async function handleMe(req: Request, env: Env, now: number): Promise<Response> {
   const { user } = await requireUser(req, env, now);
-  return json({ user: toPublicUser(user), canSeek: canUserSeek(env, user.tg_id) });
+  return json({ user: toPublicUser(user), canSeek: canUserSeek(env, user.tg_id), isAdmin: isAdmin(user.tg_id) });
 }
 
 /** POST /api/age-confirm  { confirmed: true } -> { ageConfirmed: true } */

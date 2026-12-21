@@ -10,6 +10,8 @@
  * the pure functions below turn those rows into a view and are unit-tested.
  */
 
+import { isAdmin } from "../config";
+
 export const ON_SHOW_DEFAULT_COUNT = 2;
 export const ON_SHOW_MAX_COUNT = 50;
 
@@ -241,6 +243,18 @@ export async function rotateOnShow(db: D1Database, tgId: number, now: number): P
 /** True when `profileId` is a room that is closed for this user right now. */
 export function isRoomClosed(view: OnShowView, profileId: string | null | undefined): boolean {
   return view.enabled && !!profileId && view.pool.includes(profileId) && !view.ids.includes(profileId);
+}
+
+/**
+ * Same as isRoomClosed, except admins are never shut out (owner decision): they can open,
+ * play and buy in every room. The id comes from the verified session, never from the client.
+ */
+export function isRoomClosedForUser(
+  view: OnShowView,
+  profileId: string | null | undefined,
+  tgId: number,
+): boolean {
+  return !isAdmin(tgId) && isRoomClosed(view, profileId);
 }
 
 // ---- owner settings (dashboard) ----

@@ -1,7 +1,7 @@
 import type { Env } from "../env";
 import { resolveUserVideoState, userVideoStateStatements } from "../lib/entitlements";
 import { requireUser, requireUserBatch } from "../lib/guard";
-import { isRoomClosed, loadOnShowView, persistOnShowView } from "../lib/onshow";
+import { isRoomClosedForUser, loadOnShowView, persistOnShowView } from "../lib/onshow";
 import { HttpError, json, readJson } from "../lib/http";
 import { debitForPurchase } from "../lib/wallet";
 import { VIDEO_ID_RE } from "./stream";
@@ -44,7 +44,7 @@ export async function handlePay(req: Request, env: Env, now: number): Promise<Re
   if (video.profile_id) {
     const onShow = await loadOnShowView(env.DB, user.tg_id);
     await persistOnShowView(env.DB, user.tg_id, onShow, now);
-    if (isRoomClosed(onShow, video.profile_id)) throw new HttpError(403, "show_over");
+    if (isRoomClosedForUser(onShow, video.profile_id, user.tg_id)) throw new HttpError(403, "show_over");
   }
 
   const result = await debitForPurchase(env.DB, {

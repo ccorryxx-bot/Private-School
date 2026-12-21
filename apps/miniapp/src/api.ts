@@ -292,12 +292,15 @@ interface AuthResult {
   user: PublicUser;
   /** Tester-only seek flag from the server (D19); absent on older workers. */
   canSeek?: boolean;
+  /** Server-verified admin: may open closed rooms and skips the content guard; absent on older workers. */
+  isAdmin?: boolean;
 }
 
 /** GET /api/me response. `canSeek` is server-verified tester seek (D19). */
 export interface Me {
   user: PublicUser;
   canSeek?: boolean;
+  isAdmin?: boolean;
 }
 
 const AUTH_RETRY_DELAYS_MS = [400, 1200, 2500];

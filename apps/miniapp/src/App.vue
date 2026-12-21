@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import CatalogView from "./components/CatalogView.vue";
+import { setContentGuardEnabled } from "./lib/contentGuard";
 import PlayerView from "./components/PlayerView.vue";
 import ProfilesHome from "./components/ProfilesHome.vue";
 import { SOCIAL_PROOF_CONFIG, resolveOnShowIds, setServerOnShowEnabled } from "./socialSeed";
@@ -67,6 +68,12 @@ const screen = ref<Screen>("boot");
 const user = ref<PublicUser | null>(null);
 /** Tester-only seek (D19): server-verified via /api/me, never initDataUnsafe. */
 const canSeek = ref(false);
+/** Server-verified admin: opens every room (server agrees) and skips the content guard. */
+const isAdminUser = ref(false);
+function setAdminUser(admin: boolean): void {
+  isAdminUser.value = admin;
+  setContentGuardEnabled(!admin);
+}
 const videos = ref<CatalogVideo[]>([]);
 const profiles = ref<ProfileGroup[]>([]);
 const selectedProfile = ref<ProfileGroup | null>(null);
@@ -256,11 +263,14 @@ async function boot(auto = 0): Promise<void> {
     const auth = await authenticate();
     user.value = auth.user;
     canSeek.value = auth.canSeek ?? false;
+    setAdminUser(auth.isAdmin ?? false);
     balanceMmk.value = auth.user.balanceMmk;
     try {
       // /api/me is the authoritative tester-seek flag (D19); the auth value
       // above is only the fallback if this refresh fails transiently.
-      canSeek.value = (await fetchMe()).canSeek ?? canSeek.value;
+      const me = await fetchMe();
+      canSeek.value = me.canSeek ?? canSeek.value;
+      setAdminUser(me.isAdmin ?? isAdminUser.value);
     } catch (err) {
       if (err instanceof ApiError && err.code === "auth_expired") throw err;
     }
@@ -777,6 +787,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     :profile-label="selectedProfile?.label ?? null"
     :on-show="selectedOnShow"
     :off-show="selectedOffShow"
+    :admin-bypass="isAdminUser"
     :title="selectedProfile?.name ?? 'ဗီဒီယိုအားလုံး'"
     show-back
     @open="openVideo"

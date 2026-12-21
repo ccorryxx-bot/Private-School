@@ -29,8 +29,10 @@ const props = withDefaults(
     onShow?: boolean;
     /** The open profile is NOT On Show: unbought videos are closed (D61). */
     offShow?: boolean;
+    /** Admins open every room (the server agrees: it never answers show_over to an admin). */
+    adminBypass?: boolean;
   }>(),
-  { title: "ဗီဒီယိုများ", showBack: false, profileLabel: null, onShow: false, offShow: false },
+  { title: "ဗီဒီယိုများ", showBack: false, profileLabel: null, onShow: false, offShow: false, adminBypass: false },
 );
 const emit = defineEmits<{ open: [video: CatalogVideo]; topup: []; back: [] }>();
 
@@ -81,7 +83,7 @@ function progressPct(v: CatalogVideo): number {
 const OPENABLE_WHEN_CLOSED = new Set(["active", "pending"]);
 
 function isClosed(v: CatalogVideo): boolean {
-  return props.offShow && !OPENABLE_WHEN_CLOSED.has(v.state);
+  return props.offShow && !props.adminBypass && !OPENABLE_WHEN_CLOSED.has(v.state);
 }
 
 /** The single way into a video from this screen, so a closed room cannot be bypassed from a button. */

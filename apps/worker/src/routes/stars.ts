@@ -1,7 +1,7 @@
 import type { Env } from "../env";
 import { deriveUserVideoState } from "../lib/entitlements";
 import { requireUser } from "../lib/guard";
-import { isRoomClosed, loadOnShowView, persistOnShowView } from "../lib/onshow";
+import { isRoomClosedForUser, loadOnShowView, persistOnShowView } from "../lib/onshow";
 import { HttpError, json, readJson } from "../lib/http";
 import { findStarOrder, getBalance, STAR_RATE_MMK, STARS_MAX, STARS_MIN, starsFor } from "../lib/wallet";
 import { VIDEO_ID_RE } from "./stream";
@@ -28,7 +28,7 @@ export async function handleCreateStarOrder(req: Request, env: Env, now: number,
     if (video.profile_id) {
       const onShow = await loadOnShowView(env.DB, user.tg_id);
       await persistOnShowView(env.DB, user.tg_id, onShow, now);
-      if (isRoomClosed(onShow, video.profile_id)) throw new HttpError(403, "show_over");
+      if (isRoomClosedForUser(onShow, video.profile_id, user.tg_id)) throw new HttpError(403, "show_over");
     }
     videoId = video.id;
     price = video.price;
