@@ -1944,7 +1944,7 @@ onBeforeUnmount(() => {
           />
         </template>
         <span v-else-if="mode === 'blur'" class="chip">
-          <Icon name="muted" :size="14" /> Include Audio in Room
+          <Icon name="muted" :size="14" /> Audio in Private Room
         </span>
       </div>
       <ShowTicket
