@@ -6,6 +6,9 @@ import GlassLogo from "./GlassLogo.vue";
 import WatermarkOverlay from "./WatermarkOverlay.vue";
 import ActiveViewers from "./ActiveViewers.vue";
 import AnimatedLock from "./AnimatedLock.vue";
+import ShowTicket from "./ShowTicket.vue";
+import { hapticImpact } from "../telegram";
+import { playChime, primeChime } from "../lib/chime";
 import { SOCIAL_PROOF_CONFIG } from "../socialSeed";
 import {
   absUrl,
@@ -521,6 +524,27 @@ const progressPct = computed(() => {
 const remainingPreview = computed(() =>
   Math.max(0, Math.ceil(previewSec.value - currentTime.value)),
 );
+
+/** D68: remind a locked viewer during the last 40s of the free preview. The clock
+ * follows the video position, so a pause or a stall also stops the countdown. */
+const TICKET_LEAD_SEC = 40;
+const showTicket = computed(
+  () =>
+    !entitled.value && !props.isPending && !props.showWall &&
+    mode.value === "full" && !holding.value &&
+    remainingPreview.value > 0 && remainingPreview.value <= TICKET_LEAD_SEC,
+);
+const ticketPct = computed(
+  () => (remainingPreview.value / Math.min(TICKET_LEAD_SEC, previewSec.value)) * 100,
+);
+const compactTicket = computed(() => fsMode.value !== "none" || immersive.value);
+let chimed = false;
+watch(showTicket, (on) => {
+  if (!on || chimed) return;
+  chimed = true;
+  playChime();
+  hapticImpact();
+});
 
 function fmt(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -1642,6 +1666,7 @@ onBeforeUnmount(() => {
       'fs-overlay': overlayMode,
     }"
     :style="pseudoStyle"
+    @pointerdown.capture="primeChime"
   >
     <div
       ref="stageEl"
@@ -1840,8 +1865,8 @@ onBeforeUnmount(() => {
 
     <div
       class="player-bar"
-      :class="{ 'bar-hidden': overlayMode && !controlsVisible }"
-      :aria-hidden="overlayMode && !controlsVisible ? 'true' : undefined"
+      :class="{ 'bar-hidden': overlayMode && !controlsVisible, 'has-ticket': showTicket }"
+      :aria-hidden="overlayMode && !controlsVisible && !showTicket ? 'true' : undefined"
       @pointerdown="onBarActivity"
       @pointermove="onBarActivity"
     >
@@ -1911,7 +1936,7 @@ onBeforeUnmount(() => {
           {{ video.price.toLocaleString("en-US") }} {{ video.currency }}
         </button>
         <template v-if="!entitled && mode === 'full'">
-          <span class="chip chip-amber">
+          <span v-if="!showTicket" class="chip chip-amber">
             Preview {{ remainingPreview }} စက္ကန့်
           </span>
           <ActiveViewers
@@ -1922,6 +1947,18 @@ onBeforeUnmount(() => {
           <Icon name="muted" :size="14" /> အသံမရှိ
         </span>
       </div>
+      <ShowTicket
+        v-if="showTicket"
+        class="ticket"
+        :class="{ 'ticket-float': compactTicket }"
+        :name="profileName"
+        :clock="fmt(remainingPreview)"
+        :pct="ticketPct"
+        :price="`${video.price.toLocaleString('en-US')} ${video.currency}`"
+        :compact="compactTicket"
+        :disabled="payLoading"
+        @buy="emit('price-chip')"
+      />
     </div>
 
 
@@ -2191,7 +2228,23 @@ onBeforeUnmount(() => {
 }
 
 .player-bar {
+  position: relative;
   padding: 12px 16px 0;
+}
+
+/* D68: in full screen the reminder floats just above the Back button. */
+.ticket {
+  position: relative;
+  z-index: 45;
+}
+.ticket.ticket-float {
+  position: absolute;
+  left: 16px;
+  bottom: calc(100% - 4px);
+}
+.player-screen.fs-overlay .ticket.ticket-float {
+  left: calc(16px + var(--pad-l));
+  bottom: calc(100% - 26px);
 }
 
 /* D64 part 2: landscape fullscreen. The bar floats over the picture (no strip
@@ -2235,6 +2288,17 @@ onBeforeUnmount(() => {
   .player-screen.fs-overlay .player-bar.bar-hidden {
     transition: none;
   }
+}
+/* Controls auto-hide in landscape; the reminder stays. */
+.player-screen.fs-overlay .player-bar.bar-hidden.has-ticket {
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  background: none;
+  transition: none;
+}
+.player-screen.fs-overlay .player-bar.bar-hidden.has-ticket > :not(.ticket) {
+  visibility: hidden;
 }
 .player-progress {
   padding: 10px 0;

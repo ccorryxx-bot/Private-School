@@ -1,0 +1,109 @@
+<script setup lang="ts">
+/** Paid Show reminder (D68, "Live Island"). Full card under the player, one-line pill in full screen. */
+defineProps<{
+  name: string;
+  clock: string;
+  /** Share of the reminder window still left, 0-100. */
+  pct: number;
+  price: string;
+  compact: boolean;
+  disabled: boolean;
+}>();
+defineEmits<{ buy: [] }>();
+</script>
+
+<template>
+  <div class="island" :class="{ compact }" role="status">
+    <p class="line">
+      <span class="dot" aria-hidden="true" />
+      <span v-if="compact">Paid Show in <b>{{ clock }}</b></span>
+      <span v-else><b>{{ name }}</b>'s Paid Show starts in <b>{{ clock }}</b></span>
+    </p>
+    <div v-if="!compact" class="track" aria-hidden="true">
+      <div class="fill" :style="{ width: `${pct}%` }" />
+    </div>
+    <button type="button" class="buy" :disabled="disabled" @click="$emit('buy')">
+      {{ compact ? "Buy" : "Buy Ticket ·" }} {{ price }}
+    </button>
+  </div>
+</template>
+
+<style scoped>
+.island {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border-radius: 28px;
+  background: rgba(32, 34, 40, 0.94);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  animation: island 1.1s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--pink);
+  animation: beat 1s ease-in-out infinite;
+}
+.track {
+  height: 4px;
+  margin: 10px 0 12px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.18);
+}
+.fill {
+  height: 100%;
+  border-radius: 99px;
+  background: #ff5c99;
+  transition: width 300ms linear;
+}
+.buy {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 99px;
+  background: #ff5c99;
+  color: #000;
+  font: inherit;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.buy:disabled {
+  opacity: 0.6;
+}
+.compact {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 4px 4px 4px 12px;
+  border-radius: 99px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.compact .buy {
+  width: auto;
+  min-height: 40px;
+}
+@keyframes island {
+  0% { transform: translateY(-100vh) scale(0.4, 0.7); }
+  55% { transform: translateY(0) scale(0.4, 0.7); }
+}
+@keyframes beat {
+  50% { transform: scale(1.6); opacity: 0.5; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .island, .dot { animation: none; }
+  .fill { transition: none; }
+}
+</style>
