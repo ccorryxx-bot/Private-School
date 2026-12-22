@@ -3116,8 +3116,8 @@ onBeforeUnmount(() => {
 /* Fullscreen feed: under the controls in portrait, a fixed height so the video never jumps. */
 .fs-feed {
   flex: none;
-  height: 80px;
-  margin: 4px 16px calc(8px + env(safe-area-inset-bottom, 0px));
+  height: 52px;
+  margin: -4px 16px calc(8px + env(safe-area-inset-bottom, 0px));
   pointer-events: none;
 }
 
@@ -3125,8 +3125,11 @@ onBeforeUnmount(() => {
 .player-screen.fs-overlay .fs-feed {
   position: absolute;
   z-index: 41;
-  left: 56%;
-  right: calc(130px + var(--pad-r));
+  /* Start right of the centred "later" link (half width about 50px, plus a 14px gap);
+     end just before the watermark. */
+  left: calc(50% + (var(--pad-l) - var(--pad-r)) / 2 + 64px);
+  right: calc(118px + var(--pad-r));
+  height: 80px;
   bottom: calc(8px + var(--pad-b));
   margin: 0;
   transition: opacity 200ms var(--ease-out);

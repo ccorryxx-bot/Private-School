@@ -488,6 +488,27 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
+/* Portrait fullscreen: older row on one line, newest may take two. */
+.compact .feed-item:not(:last-child) .feed-text {
+  -webkit-line-clamp: 1;
+}
+
+/* Landscape column is narrow: text flows under the name instead of beside it. */
+:global(.player-screen.fs-overlay .compact .feed-row) {
+  display: block;
+  max-height: 37px;
+  overflow: hidden;
+}
+
+:global(.player-screen.fs-overlay .compact .feed-row .creator-badge) {
+  margin-right: 5px;
+  vertical-align: top;
+}
+
+:global(.player-screen.fs-overlay .compact .feed-row .feed-text) {
+  display: inline;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .feed-row,
   .stack-move,
