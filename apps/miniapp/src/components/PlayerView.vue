@@ -587,7 +587,35 @@ const compactTicket = computed(() => fsMode.value !== "none" || immersive.value)
 
 /* ---------- Broadcast HUD (Option B) ---------- */
 const goalPctValue = computed(() => goalPct(remainingPreview.value, previewSec.value));
-const goalFill = computed(() => Math.min(100, Math.max(0, goalPctValue.value)) / 100);
+/* The bar follows the real preview progress, but moves in steps at random delays. */
+const goalShown = ref(Math.min(100, Math.max(0, goalPctValue.value)));
+const goalHit = ref(false);
+const goalFill = computed(() => goalShown.value / 100);
+let goalTimer: number | undefined;
+let goalHitTimer: number | undefined;
+function stepGoal(): void {
+  const next = Math.min(100, Math.max(0, goalPctValue.value));
+  if (next === goalShown.value) return;
+  goalShown.value = next;
+  goalHit.value = true;
+  window.clearTimeout(goalHitTimer);
+  goalHitTimer = window.setTimeout(() => (goalHit.value = false), 320);
+}
+function scheduleGoal(): void {
+  goalTimer = window.setTimeout(() => {
+    stepGoal();
+    scheduleGoal();
+  }, 800 + Math.random() * 2000);
+}
+/* A full bar must land together with the paywall, so it never waits for the next step. */
+watch(goalPctValue, (v) => {
+  if (v >= 100) stepGoal();
+});
+onMounted(scheduleGoal);
+onBeforeUnmount(() => {
+  window.clearTimeout(goalTimer);
+  window.clearTimeout(goalHitTimer);
+});
 const showGoalHud = computed(() => !entitled.value && previewSec.value > 0);
 const captionText = computed(() => props.video.title.trim());
 
@@ -2116,22 +2144,28 @@ onBeforeUnmount(() => {
     <!-- Broadcast HUD (Option B): pink goal bar + caption under the video.
          Fill reaches 100% exactly when the preview ends and the paid show starts. -->
     <div v-if="showGoalHud && !anyFullscreen" class="stage-hud">
+      <p v-if="captionText" class="stage-caption">{{ captionText }}</p>
       <div
         class="goal-bar"
         role="progressbar"
         aria-label="Show start goal"
-        :aria-valuenow="Math.round(goalPctValue)"
+        :aria-valuenow="Math.round(goalShown)"
         aria-valuemin="0"
         aria-valuemax="100"
       >
         <div class="goal-fill" :style="{ transform: `scaleX(${goalFill.toFixed(4)})` }" />
         <div class="goal-content">
-          <span class="goal-icon" aria-hidden="true">◎</span>
-          <span class="goal-label">Goal: Show starts in <span>{{ fmt(remainingPreview) }}</span></span>
-          <span class="goal-pct">{{ goalPctValue.toFixed(1) }}%</span>
+          <svg class="goal-icon" :class="{ hit: goalHit }" viewBox="0 0 32 32" aria-hidden="true">
+            <circle cx="15" cy="17" r="14" fill="#ff3d86" stroke="#fff" />
+            <circle cx="15" cy="17" r="10" fill="#fff" />
+            <circle cx="15" cy="17" r="6.5" fill="#ff3d86" />
+            <circle cx="15" cy="17" r="3" fill="#fff" />
+            <path d="M15 17L26 6" stroke="#2a0c18" stroke-width="2" stroke-linecap="round" />
+            <path d="M24 4l1 5 5 1 2-3-4-1-1-4z" fill="#ffc1da" stroke="#2a0c18" stroke-linejoin="round" />
+          </svg>
+          <span class="goal-label">Goal: Show starts soon</span>
         </div>
       </div>
-      <p v-if="captionText" class="stage-caption">{{ captionText }}</p>
     </div>
 
     <ActivityTicker
@@ -2959,7 +2993,7 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-pill);
   background: linear-gradient(90deg, #ff2e7e, #ff6aa0);
   transform-origin: left center;
-  transition: transform 320ms linear;
+  transition: transform 900ms cubic-bezier(0.3, 1.4, 0.5, 1);
 }
 
 .goal-content {
@@ -2979,13 +3013,13 @@ onBeforeUnmount(() => {
 
 .goal-icon {
   flex: none;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: rgba(0, 0, 0, 0.35);
-  font-size: 11px;
+  width: 28px;
+  height: 28px;
+  transition: transform 300ms cubic-bezier(0.3, 2, 0.5, 1);
+}
+
+.goal-icon.hit {
+  transform: scale(1.22) rotate(-10deg);
 }
 
 .goal-label {
@@ -2994,12 +3028,8 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
 }
 
-.goal-pct {
-  margin-left: auto;
-}
-
 .stage-caption {
-  margin: 7px 2px 0;
+  margin: 0 2px 8px;
   font-size: 12.5px;
   line-height: 1.45;
   font-weight: 600;
@@ -3162,6 +3192,7 @@ onBeforeUnmount(() => {
 
 @media (prefers-reduced-motion: reduce) {
   .goal-fill,
+  .goal-icon,
   .unlock-btn,
   .send-btn {
     transition: none;
