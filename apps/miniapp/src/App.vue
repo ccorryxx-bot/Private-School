@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TicketRoom from "./components/TicketRoom.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import CatalogView from "./components/CatalogView.vue";
 import { setContentGuardEnabled } from "./lib/contentGuard";
@@ -175,6 +176,25 @@ let pollTimer: number | null = null;
 const inPlayerScreens = computed(
   () => screen.value === "player" || screen.value === "waiting",
 );
+
+/** Ticket Show without a ticket: its own blurred room instead of the player. */
+const ticketLocked = computed(
+  () => !!selected.value?.ticketTokens && selected.value.state !== "active",
+);
+
+/** Token button of a Ticket Show: buy from balance, else open the token packs. */
+async function onTicketBuy(): Promise<void> {
+  if (canAffordSelected.value) {
+    await onSubmitBuy();
+    return;
+  }
+  topupMode.value = "wallet";
+  topupReturn = "player";
+  topupError.value = null;
+  hideToast();
+  screen.value = "topup";
+  await refreshWalletQuiet();
+}
 
 const canAffordSelected = computed(
   () => selected.value !== null && balanceMmk.value >= selected.value.price,
@@ -830,7 +850,20 @@ bot ကနေပြန်ဖွင့်ပါ</p>
   <!-- player (+ waiting overlay above it; the gold blur wall now renders
        inside PlayerView, fed by these props, so payment state stays here) -->
   <template v-else-if="selected && inPlayerScreens">
+    <TicketRoom
+      v-if="ticketLocked"
+      :key="`ticket-${selected.id}`"
+      :video="selected"
+      :name="wallProfileName"
+      :pic-url="wallProfilePicUrl"
+      :balance-tokens="String(balanceTokens(balanceMmk))"
+      :loading="payLoading"
+      :error="payError"
+      @back="onPlayerBack"
+      @buy="onTicketBuy"
+    />
     <PlayerView
+      v-else
       ref="playerRef"
       :key="selected.id"
       :video="selected"

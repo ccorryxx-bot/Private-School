@@ -235,7 +235,7 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
       // Only sent while the feature is on; the mini app treats a missing flag as "not decided".
       ...(onShow.enabled
         ? {
-            onShow: g.videos.some((v) => v.ticketTokens !== null)
+            onShow: g.videos.every((v) => v.ticketTokens !== null)
               ? true
               : g.videos.every((v) => v.access === "free")
               ? g.videos.some((v) => v.freeLockSec === 0)
