@@ -53,14 +53,28 @@ const meState = ref<MeState>("loading");
 
 // D58: dashboard tabs. The Tracking and Users panels mount the first time they are opened and then stay
 // mounted (v-show), so switching tabs never interrupts an upload that is running on the Content tab.
-type Tab = "content" | "payment" | "users" | "tracking";
+type Tab = "content" | "ticket" | "payment" | "users" | "tracking";
 function tabFromHash(): Tab {
   const h = window.location.hash.replace("#", "");
-  return h === "payment" || h === "users" || h === "tracking" ? h : "content";
+  return h === "ticket" || h === "payment" || h === "users" || h === "tracking" ? h : "content";
 }
 const tab = ref<Tab>(tabFromHash());
+// Ticket Show tab reuses the upload form and video list, filtered to ticket videos.
+const isTicket = computed(() => tab.value === "ticket");
+const ticketTokens = ref<number | string>(8);
+const consent = ref(false);
+const shownVideos = computed(() => videos.value.filter((v) => (v.ticketTokens !== null) === isTicket.value));
 const seenTabs = reactive({ users: tab.value === "users", tracking: tab.value === "tracking" });
 function selectTab(next: Tab): void {
+  // A half-made draft belongs to the form it was started in: no switching between the two types mid-upload.
+  const form = (t: Tab) => t === "content" || t === "ticket";
+  if (form(next) && next !== tab.value) {
+    if (uploading.value && form(tab.value)) return;
+    if (!uploading.value) {
+      pendingDraftId.value = null;
+      consent.value = false;
+    }
+  }
   tab.value = next;
   if (next === "users" || next === "tracking") seenTabs[next] = true;
   window.history.replaceState(
@@ -96,7 +110,7 @@ const access = ref<"paid" | "free">("paid");
 const aiDeclared = ref(false);
 const isAi = computed(() => videoLabel.value === "ai-generation");
 /** Free exists only for AI-Generation, so a label change can never leave a free classic video. */
-const isFree = computed(() => isAi.value && access.value === "free");
+const isFree = computed(() => tab.value !== "ticket" && isAi.value && access.value === "free");
 const fileInput = ref<HTMLInputElement | null>(null);
 const uploading = ref(false);
 const progress = ref(-1);
@@ -246,11 +260,16 @@ function clipBadge(video: AdminVideo): string {
 
 function validateForm(): string {
   if (!title.value.trim()) return "Title ထည့်ပါ";
+  if (isTicket.value) {
+    const t = toInt(String(ticketTokens.value));
+    if (t === null || t < 1 || t > 1000) return "Ticket token 1 မှ 1000 ကြား ထည့်ပါ";
+    if (!consent.value) return "အသက်ပြည့်ပြီး သဘောတူကြောင်း အမှန်ခြစ်ပါ";
+  }
   if (isAi.value && !aiDeclared.value) return "AI content အတည်ပြုချက် အမှန်ခြစ်ပါ";
   const p = toInt(price.value);
-  if (!isFree.value && (p === null || p <= 0)) return "စျေးနှုန်း မှန်မှန်ထည့်ပါ (0 ထက် ကြီးတဲ့ integer)";
+  if (!isTicket.value && !isFree.value && (p === null || p <= 0)) return "စျေးနှုန်း မှန်မှန်ထည့်ပါ (0 ထက် ကြီးတဲ့ integer)";
   const pv = toInt(previewSec.value);
-  if (!isFree.value && (pv === null || pv < 0 || pv > PREVIEW_MAX)) return "Preview စက္ကန့် မှန်မှန်ထည့်ပါ (0–86400)";
+  if (!isTicket.value && !isFree.value && (pv === null || pv < 0 || pv > PREVIEW_MAX)) return "Preview စက္ကန့် မှန်မှန်ထည့်ပါ (0–86400)";
   if (clipStartInvalid.value) return "Clip စတင်ချိန် မှန်မှန်ထည့်ပါ (ဥပမာ 85 သို့ 1:25)";
   if (!file.value) return "MP4 ဖိုင် ရွေးပါ";
   if (!/\.mp4$/i.test(file.value.name)) return "MP4 ဖိုင်ပဲ ရွေးပါ";
@@ -287,6 +306,7 @@ watch(selectedProfile, (p) => {
 
 const priceLabel = computed(() => {
   if (isFree.value) return "FREE";
+  if (isTicket.value) return `${ticketTokens.value} tk`;
   const p = toInt(price.value);
   return p !== null && p > 0 ? `${p.toLocaleString()} ${currency.value}` : "";
 });
@@ -783,11 +803,12 @@ async function submit() {
     if (!videoId) {
       const created = await createVideo({
         title: title.value.trim(),
-        price: isFree.value ? 1 : (toInt(price.value) as number),
-        access: isFree.value ? "free" : "paid",
+        price: isTicket.value || isFree.value ? 1 : (toInt(price.value) as number),
+        access: !isTicket.value && isFree.value ? "free" : "paid",
+        ...(isTicket.value ? { ticketTokens: Number(ticketTokens.value), consentDeclared: consent.value } : {}),
         aiDeclared: isAi.value && aiDeclared.value,
         currency: currency.value,
-        previewSec: isFree.value ? 1 : (toInt(previewSec.value) as number),
+        previewSec: isTicket.value || isFree.value ? 1 : (toInt(previewSec.value) as number),
         clipStartSec: clipStartSec.value,
         clipLenSec: clipLen.value,
         profileId: selectedProfileId.value || null,
@@ -1225,6 +1246,16 @@ onUnmounted(() => {
           type="button"
           role="tab"
           class="preset"
+          :class="{ 'preset-on': tab === 'ticket' }"
+          :aria-selected="tab === 'ticket'"
+          @click="selectTab('ticket')"
+        >
+          🎟️ Ticket Show
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="preset"
           :class="{ 'preset-on': tab === 'payment' }"
           :aria-selected="tab === 'payment'"
           @click="selectTab('payment')"
@@ -1266,7 +1297,7 @@ onUnmounted(() => {
         @unauthorized="handle401(new ApiError(401, 'unauthorized', ''))"
       />
 
-      <div v-show="tab === 'content'">
+      <div v-show="tab === 'content' || tab === 'ticket'">
       <!-- On Show rooms: decided by the server per user and per visit (D62) -->
       <h2 class="section-title">On Show rooms</h2>
       <div class="card">
@@ -1495,7 +1526,17 @@ onUnmounted(() => {
           />
         </div>
 
-        <div v-if="!isFree" class="field">
+        <div v-if="isTicket" class="field">
+          <label for="ticket-tokens">Ticket (token)</label>
+          <input id="ticket-tokens" v-model="ticketTokens" class="input" type="number" min="1" max="1000" :disabled="uploading" />
+          <p class="hint">= {{ (Number(ticketTokens) * 300).toLocaleString() }} MMK · preview မရှိ၊ အပြည့် blur</p>
+          <label class="hint" style="display: flex; gap: 8px; margin-top: 10px">
+            <input v-model="consent" type="checkbox" :disabled="uploading" />
+            ပါဝင်သူအားလုံး အသက်ပြည့်ပြီး သဘောတူကြောင်း အထောက်အထား ရှိပါတယ်
+          </label>
+        </div>
+
+        <div v-if="!isFree && !isTicket" class="field">
           <label for="price">စျေးနှုန်း (Price)</label>
           <div class="price-row">
             <input
@@ -1515,7 +1556,7 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <div v-if="!isFree" class="field">
+        <div v-if="!isFree && !isTicket" class="field">
           <label for="preview">၃ · Free preview (စက္ကန့်)</label>
           <input
             v-model.number="previewSlider"
@@ -1597,8 +1638,8 @@ onUnmounted(() => {
         </div>
 
         <div v-if="isAi" class="field">
-          <label>Access</label>
-          <div class="presets">
+          <label v-if="!isTicket">Access</label>
+          <div v-if="!isTicket" class="presets">
             <button type="button" class="preset" :class="{ 'preset-on': access === 'paid' }" :disabled="uploading" @click="access = 'paid'">💰 Paid</button>
             <button type="button" class="preset" :class="{ 'preset-on': access === 'free' }" :disabled="uploading" @click="access = 'free'">🎁 Truly Free</button>
           </div>
@@ -1693,7 +1734,7 @@ onUnmounted(() => {
         <p>Upload ထားတာ မရှိသေးဘူး</p>
       </div>
 
-      <article v-for="video in videos" :key="video.id" class="video-row">
+      <article v-for="video in shownVideos" :key="video.id" class="video-row">
         <div class="video-head">
           <div class="video-head-main">
             <div
@@ -1747,7 +1788,8 @@ onUnmounted(() => {
             </div>
             <div v-else class="video-title">{{ video.title }}</div>
             <div class="video-meta">
-              <template v-if="video.access === 'free'">🎁 FREE ·</template>
+              <template v-if="video.ticketTokens !== null">🎟️ {{ video.ticketTokens }} tk ·</template>
+              <template v-else-if="video.access === 'free'">🎁 FREE ·</template>
               <template v-else>{{ video.price.toLocaleString() }} {{ video.currency }} · preview {{ video.previewSec }}s ·</template>
               {{ profileNameOf(video) }} · {{ durationLabel(video) }}
             </div>
@@ -1819,7 +1861,7 @@ onUnmounted(() => {
             Landscape FS: {{ video.fsOrientation === "landscape" ? "ON" : "OFF" }}
           </button>
           <button
-            v-if="video.label === 'ai-generation'"
+            v-if="video.label === 'ai-generation' && video.ticketTokens === null"
             type="button"
             class="btn btn-secondary btn-small"
             :class="{ 'btn-on': video.access === 'free' }"

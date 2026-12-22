@@ -43,6 +43,7 @@ export function isContentLabel(value: unknown): value is ContentLabel {
 
 interface CatalogRow {
   access: string;
+  ticket_tokens: number | null;
   locked_until: number | null;
   id: string;
   title: string;
@@ -71,6 +72,8 @@ interface CatalogRow {
 }
 
 interface CatalogVideo {
+  /** Ticket Show price in tokens; null for every other video. */
+  ticketTokens: number | null;
   id: string;
   title: string;
   price: number;
@@ -119,7 +122,7 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
       `SELECT v.id, v.title, v.price, v.currency, v.duration_sec, v.preview_sec, v.poster_key, v.clip_key,
               v.profile_id, v.label, v.created_at, p.position_sec,
               v.logo_width_pct, v.logo_height_pct, v.logo_opacity, v.logo_bottom_pct, v.logo_right_pct,
-              v.wm_opacity, v.wm_logo_pct, v.wm_url_pct, v.fs_orientation, v.access, f.locked_until
+              v.wm_opacity, v.wm_logo_pct, v.wm_url_pct, v.fs_orientation, v.access, v.ticket_tokens, f.locked_until
          FROM videos v
          LEFT JOIN free_views f ON f.video_id = v.id AND f.tg_id = ?1
          LEFT JOIN progress p ON p.video_id = v.id AND p.tg_id = ?1
@@ -157,8 +160,9 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
 
   const catalogVideos: CatalogVideo[] = videos.results.map((v) => {
     const st = states.get(v.id);
-    const member = user.member_until > now;
+    const member = v.ticket_tokens === null && user.member_until > now;
     return {
+      ticketTokens: v.ticket_tokens,
       id: v.id,
       title: v.title,
       price: v.price,
@@ -231,7 +235,9 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
       // Only sent while the feature is on; the mini app treats a missing flag as "not decided".
       ...(onShow.enabled
         ? {
-            onShow: g.videos.every((v) => v.access === "free")
+            onShow: g.videos.some((v) => v.ticketTokens !== null)
+              ? true
+              : g.videos.every((v) => v.access === "free")
               ? g.videos.some((v) => v.freeLockSec === 0)
               : onShow.ids.includes(g.id),
           }

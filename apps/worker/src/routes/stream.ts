@@ -41,7 +41,7 @@ function publishedPlayableVideoStatement(env: Env, videoId: string): D1PreparedS
   return env.DB.prepare(
     `SELECT id, profile_id, duration_sec, preview_sec, preview_bytes,
             logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct,
-            fs_orientation, access,
+            fs_orientation, access, ticket_tokens,
             hls_prefix, hls_seg_sec, hls_preview_segs, hls_renditions, hls_rollout
        FROM videos
       WHERE id = ?1 AND is_published = 1`,
@@ -49,6 +49,7 @@ function publishedPlayableVideoStatement(env: Env, videoId: string): D1PreparedS
 }
 
 interface PlayableVideoRow {
+  ticket_tokens: number | null;
   id: string;
   profile_id: string | null;
   duration_sec: number;
@@ -140,7 +141,8 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
   }
 
   // Member (D77): every video, also in a closed room. The token never outlives the membership.
-  if (!entitled && user.member_until > now) {
+  const isTicket = video.ticket_tokens !== null;
+  if (!entitled && !isTicket && user.member_until > now) {
     entitled = true;
     windowStartedAt = now;
     windowExpiresAt = Math.min(user.member_until, now + WINDOW_SEC);
@@ -160,7 +162,7 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
   // preview, unless they already bought the video or their payment is waiting for approval.
   const onShow = onShowViewFromResults(results, results.length - ON_SHOW_STATEMENT_COUNT);
   await persistOnShowView(env.DB, user.tg_id, onShow, now);
-  if (!entitled && isRoomClosedForUser(onShow, video.profile_id, user.tg_id)) {
+  if (!entitled && !isTicket && isRoomClosedForUser(onShow, video.profile_id, user.tg_id)) {
     const open = await deriveUserVideoState(env.DB, user.tg_id, video.id, now);
     if (open.state !== "pending") throw new HttpError(403, "show_over");
   }
@@ -171,7 +173,7 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
       u: user.tg_id,
       v: video.id,
       k: "full",
-      lim: entitled ? null : video.preview_bytes,
+      lim: entitled ? null : isTicket ? 0 : video.preview_bytes,
     },
     now,
     secret,
@@ -199,7 +201,7 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
   const rolloutOpen =
     video.hls_rollout === "on" ||
     (video.hls_rollout === "testers" && canUserSeek(env, user.tg_id));
-  if (video.hls_prefix && rungs && video.hls_seg_sec && video.hls_preview_segs !== null && rolloutOpen) {
+  if (video.hls_prefix && rungs && video.hls_seg_sec && video.hls_preview_segs !== null && rolloutOpen && (entitled || !isTicket)) {
     const hlsToken = await issueStreamToken(
       {
         u: user.tg_id,
@@ -377,6 +379,8 @@ export async function handleStream(
   const timing: StreamTiming = { dbMs, dbHit, headMs, headHit };
 
   const lim = kind === "blur" ? null : claims.lim;
+  // Locked Ticket Show: not a single full-quality byte.
+  if (lim === 0) throw new HttpError(403, "ticket_required");
   const rangeHeader = req.headers.get("Range");
   // A capped stream is presented as a complete file of `total` bytes (D47). Naming the
   // real object size made browsers ask for the next byte after the cap; the 416 that

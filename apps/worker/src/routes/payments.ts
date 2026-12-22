@@ -9,6 +9,7 @@ import { VIDEO_ID_RE } from "./stream";
 export const STATE_ROUTE_RE = /^\/api\/videos\/([^/]+)\/state$/;
 
 interface PricedVideoRow {
+  ticket_tokens: number | null;
   access: string;
   id: string;
   price: number;
@@ -17,7 +18,7 @@ interface PricedVideoRow {
 
 async function publishedVideo(db: D1Database, videoId: string): Promise<PricedVideoRow | null> {
   return db
-    .prepare("SELECT id, price, profile_id, access FROM videos WHERE id = ?1 AND is_published = 1")
+    .prepare("SELECT id, price, profile_id, access, ticket_tokens FROM videos WHERE id = ?1 AND is_published = 1")
     .bind(videoId)
     .first<PricedVideoRow>();
 }
@@ -44,13 +45,13 @@ export async function handlePay(req: Request, env: Env, now: number): Promise<Re
   if (video.access === "free") return json({ error: "free_video" }, 409);
 
   // Closed room (D62): nothing can be bought from a room that is not On Show for this user.
-  if (video.profile_id) {
+  if (video.profile_id && video.ticket_tokens === null) {
     const onShow = await loadOnShowView(env.DB, user.tg_id);
     await persistOnShowView(env.DB, user.tg_id, onShow, now);
     if (isRoomClosedForUser(onShow, video.profile_id, user.tg_id)) throw new HttpError(403, "show_over");
   }
 
-  if (user.member_until > now) return json({ error: "already_open", state: "active" }, 409);
+  if (video.ticket_tokens === null && user.member_until > now) return json({ error: "already_open", state: "active" }, 409);
 
   const result = await debitForPurchase(env.DB, {
     tgId: user.tg_id,

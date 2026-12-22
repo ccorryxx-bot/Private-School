@@ -573,7 +573,7 @@ async function processJob(job, ctx) {
     // poster frame at the preview boundary
     console.log(`[job ${job.id}] ffmpeg poster`);
     await runCommand("ffmpeg", [
-      "-y", "-ss", String(previewSec), "-i", full,
+      "-y", "-ss", String(previewSec), "-i", job.ticket ? blur : full,
       "-frames:v", "1", "-q:v", "3", poster,
     ]);
 
@@ -585,7 +585,7 @@ async function processJob(job, ctx) {
       try {
         console.log(`[job ${job.id}] ffmpeg thumbnail clip start=${win.start}s len=${win.len}s`);
         const clip = join(dir, "clip.mp4");
-        await runCommand("ffmpeg", buildClipArgs(full, clip, summary, win));
+        await runCommand("ffmpeg", buildClipArgs(job.ticket ? blur : full, clip, summary, win));
         const { size } = await stat(clip);
         if (size <= 0 || size > CLIP_MAX_BYTES) throw new Error(`clip is ${size} bytes (limit ${CLIP_MAX_BYTES})`);
         await runCommand("rclone", ["copyto", clip, remotePath(remote, `clip/${videoId}.mp4`)]);
@@ -608,6 +608,7 @@ async function processJob(job, ctx) {
         full_key: fullKey,
         blur_key: blurKey,
         poster_key: posterKey,
+        ...(job.ticket ? { blurred_preview: true } : {}),
         ...(clipKey ? { clip_key: clipKey } : {}),
       },
     });

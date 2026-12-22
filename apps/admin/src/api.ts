@@ -39,6 +39,7 @@ export interface AdminVideo {
   fsOrientation: FsOrientation;
   /** D72: 'free' = no price, locks per viewer after a full watch. */
   access: "paid" | "free";
+  ticketTokens: number | null;
   /** Per-video AV-LIVE glass logo size (% of player stage, worker 0010/0011). */
   logoWidthPct: number;
   logoHeightPct: number;
@@ -183,6 +184,8 @@ export function createVideo(input: {
   /** Content label (0009); omitted/null = unlabeled. */
   label?: ContentLabel | null;
   access?: "paid" | "free";
+  ticketTokens?: number;
+  consentDeclared?: boolean;
   /** Required by the server for AI-Generation uploads. */
   aiDeclared?: boolean;
   /** Thumbnail clip (0018): start second + 3-6 s length; omitted/null = no clip. */
@@ -199,6 +202,7 @@ export function createVideo(input: {
       ...(input.profileId ? { profile_id: input.profileId } : {}),
       ...(input.label ? { label: input.label } : {}),
       access: input.access ?? "paid",
+      ...(input.ticketTokens ? { ticketTokens: input.ticketTokens, consentDeclared: input.consentDeclared === true } : {}),
       ...(input.aiDeclared ? { aiDeclared: true } : {}),
       ...(input.clipStartSec !== null && input.clipStartSec !== undefined
         ? { clipStartSec: input.clipStartSec, clipLenSec: input.clipLenSec ?? 4 }
