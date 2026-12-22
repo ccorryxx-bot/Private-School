@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { balanceTokens } from "../lib/tokens";
+import { balanceTokens, priceTokens } from "../lib/tokens";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "./Icon.vue";
 import AppButton from "./AppButton.vue";
@@ -1866,7 +1866,7 @@ onBeforeUnmount(() => {
             >
               <span v-if="payLoading" class="wall-spinner" aria-hidden="true" />
               <Icon v-else name="play" :size="18" />
-              <span>Watch for {{ video.price.toLocaleString("en-US") }} {{ video.currency }}</span>
+              <span>Watch for {{ priceTokens(video.price) }} Token</span>
             </button>
             <p v-if="payError" class="wall-error">{{ payError }}</p>
             <p class="wall-balance">
@@ -1949,7 +1949,7 @@ onBeforeUnmount(() => {
           @click="emit('price-chip')"
         >
           <AnimatedLock :size="14" />
-          {{ video.price.toLocaleString("en-US") }} {{ video.currency }}
+          {{ priceTokens(video.price) }} Token
         </button>
         <template v-if="!entitled && mode === 'full'">
           <span v-if="!showTicket" class="chip chip-amber">
@@ -1971,7 +1971,7 @@ onBeforeUnmount(() => {
         :name="profileName"
         :clock="fmt(remainingPreview)"
         :pct="ticketPct"
-        :price="`${video.price.toLocaleString('en-US')} ${video.currency}`"
+        :price="`${priceTokens(video.price)} Token`"
         :compact="compactTicket"
         :disabled="payLoading"
         @buy="emit('price-chip')"

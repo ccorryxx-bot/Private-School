@@ -46,7 +46,7 @@ function fmtDuration(sec: number): string {
 
 function fmtPrice(v: CatalogVideo): string {
   if (v.access === "free") return "FREE";
-  return `${v.price.toLocaleString("en-US")} ${v.currency}`;
+  return `${priceTokens(v.price)} Token`;
 }
 
 function labelOf(v: CatalogVideo): ContentLabel | null {
