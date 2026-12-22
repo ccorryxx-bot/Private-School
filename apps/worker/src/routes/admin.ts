@@ -1098,7 +1098,7 @@ export const LOGO_OPACITY_MAX = 1;
 export const LOGO_BOTTOM_MIN = 0;
 export const LOGO_BOTTOM_MAX = 45;
 export const LOGO_RIGHT_MIN = 0;
-export const LOGO_RIGHT_MAX = 45;
+export const LOGO_RIGHT_MAX = 100;
 
 /** First present logo field (camelCase or snake_case): finite number, else 400; undefined when absent. */
 function logoFieldValue(body: Record<string, unknown>, ...names: string[]): number | undefined {

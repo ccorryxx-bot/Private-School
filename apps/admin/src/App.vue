@@ -1894,7 +1894,7 @@ onUnmounted(() => {
                 width: `${logoDraftOf(video).widthPct}%`,
                 height: `${logoDraftOf(video).heightPct}%`,
                 bottom: `${logoDraftOf(video).bottomPct}%`,
-                right: `${logoDraftOf(video).rightPct}%`,
+                right: `${Math.min(logoDraftOf(video).rightPct, 100 - logoDraftOf(video).widthPct)}%`,
               }"
             >
               <div class="glass-logo-mini" :style="{ opacity: logoDraftOf(video).opacity }">
@@ -1960,7 +1960,7 @@ onUnmounted(() => {
                 v-model.number="logoDrafts[video.id]!.rightPct"
                 type="range"
                 min="0"
-                max="45"
+                max="100"
                 step="1"
               />
               <span class="logo-value">{{ logoDraftOf(video).rightPct }}%</span>

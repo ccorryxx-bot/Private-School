@@ -82,6 +82,7 @@ Status: Phases 1-5 built and deployed. Mini app live at private-school-app.ccorr
 | D70 | Mock active-viewers chip moves in small steps (owner request, 2026-12-21) | Every 10s it walks 20-80 up or down inside 150-3,000 (was a new random number each time), and keeps its value per video while the app is open. Still MOCK data (D44). |
 | D71 | Pay page shows an order card (owner pick: option B, 2026-12-21) | Replaces the one-line title with a 56x72 thumbnail (hover clip when the video has one, else the poster, else an icon), a two-line title and the price. Video mode only; Top Up is unchanged. Verify on device. |
 | D72 | Truly Free videos, AI-Generation only (owner request, 2026-12-22) | No price, no blur gate. At 90% watched the video closes for that viewer (Off Show + countdown) for 24h from completion. Ignores room rotation. Admins never lock. AI uploads require a declaration (no real person's likeness, adults only). Completion is client-reported: accepted for free content. Verify on device. |
+| D73 | Logo Horizontal slider goes to 100 (owner request, 2026-12-22) | Lets the glass logo sit on the left side. 0 = right edge; (100 - width) or more = left edge. Migration 0022 rebuilds the column's CHECK and keeps saved values. |
 
 ---
 

@@ -179,7 +179,7 @@ describe("PATCH /admin/videos/:id/logo-overlay", () => {
       { ...valid, bottomPct: -1 },
       { ...valid, bottomPct: 46 },
       { ...valid, rightPct: -1 },
-      { ...valid, rightPct: 46 },
+      { ...valid, rightPct: 101 },
     ];
     for (const json of outOfRange) {
       const res = await patchLogo(id, json);
@@ -202,12 +202,13 @@ describe("PATCH /admin/videos/:id/logo-overlay", () => {
     expect((await adminVideo(id)).logoBottomPct).toBe(45);
   });
 
-  it("accepts the horizontal boundaries 0 (flush with the frame right) and 45", async () => {
+  it("accepts the horizontal boundaries 0 (flush with the frame right) and 100", async () => {
     const id = await createVideo();
     expect((await patchLogo(id, { rightPct: 0 })).status).toBe(200);
     expect((await adminVideo(id)).logoRightPct).toBe(0);
-    expect((await patchLogo(id, { right_pct: 45 })).status).toBe(200);
-    expect((await adminVideo(id)).logoRightPct).toBe(45);
+    expect((await patchLogo(id, { right_pct: 100 })).status).toBe(200);
+    expect((await adminVideo(id)).logoRightPct).toBe(100);
+    expect((await patchLogo(id, { rightPct: 101 })).status).toBe(400);
   });
 
   it("rejects empty and non-numeric payloads with 400", async () => {
