@@ -8,8 +8,9 @@ import { copyText, hapticError, hapticSelection, hapticSuccess, showAlert } from
 import type { PaidState, PaymentInfo, TopupProvider } from "../api";
 import StarsPay from "./StarsPay.vue";
 import TokenPacks from "./TokenPacks.vue";
+import TrustBadges from "./TrustBadges.vue";
 import TokenCoin from "./TokenCoin.vue";
-import { priceTokens } from "../lib/tokens";
+import { MEMBERSHIP, priceTokens } from "../lib/tokens";
 import starsLogo from "../assets/pay/stars.webp";
 import kbzLogo from "../assets/pay/kbz.webp";
 import waveLogo from "../assets/pay/wave.webp";
@@ -150,9 +151,10 @@ onBeforeUnmount(() => {
 
     <template v-if="step === 'packs'">
       <TokenPacks v-model="amount" />
+      <TrustBadges />
       <div class="packs-foot">
         <AppButton variant="primary" block @click="step = 'pay'">
-          Continue · {{ Number(amount).toLocaleString("en-US") }} MMK
+          Continue · {{ amount === String(MEMBERSHIP.mmk) ? `$${MEMBERSHIP.usd}` : `${Number(amount).toLocaleString("en-US")} MMK` }}
         </AppButton>
       </div>
     </template>

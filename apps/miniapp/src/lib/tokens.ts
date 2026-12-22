@@ -7,6 +7,9 @@ export const PACKS = [
   { tokens: 500, mmk: 127_500, save: 15 },
   { tokens: 1000, mmk: 240_000, save: 20 },
 ] as const;
+/** D77 unlimited membership, priced in USD on the list; the payment page shows MMK. */
+export const MEMBERSHIP = { usd: 25, mmk: 115_000, days: 30 } as const;
+
 /** Balances round down and prices round up, so the screen never promises more than the user has. */
 export const balanceTokens = (mmk: number) => Math.floor(mmk / TOKEN_MMK).toLocaleString("en-US");
 export const priceTokens = (mmk: number) => Math.ceil(mmk / TOKEN_MMK).toLocaleString("en-US");

@@ -139,6 +139,13 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
     }
   }
 
+  // Member (D77): every video, also in a closed room. The token never outlives the membership.
+  if (!entitled && user.member_until > now) {
+    entitled = true;
+    windowStartedAt = now;
+    windowExpiresAt = Math.min(user.member_until, now + WINDOW_SEC);
+  }
+
   // Free video (D72): everyone is entitled unless their own post-watch lock is running.
   // A paid window bought before the video became free is honoured above.
   if (!entitled && video.access === "free") {

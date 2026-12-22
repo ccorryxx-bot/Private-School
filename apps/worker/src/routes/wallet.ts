@@ -63,6 +63,7 @@ export async function handleCreateTopup(
       .bind(rawId)
       .first<{ id: string; price: number }>();
     if (!video) throw new HttpError(404, "not_found");
+    if (user.member_until > now) return json({ error: "already_open", state: "active" }, 409);
     const open = await deriveUserVideoState(env.DB, user.tg_id, video.id, now);
     if (open.state === "active" || open.state === "pending") {
       return json({ error: "already_open", state: open.state }, 409);

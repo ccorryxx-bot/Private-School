@@ -50,6 +50,8 @@ export async function handlePay(req: Request, env: Env, now: number): Promise<Re
     if (isRoomClosedForUser(onShow, video.profile_id, user.tg_id)) throw new HttpError(403, "show_over");
   }
 
+  if (user.member_until > now) return json({ error: "already_open", state: "active" }, 409);
+
   const result = await debitForPurchase(env.DB, {
     tgId: user.tg_id,
     videoId: video.id,

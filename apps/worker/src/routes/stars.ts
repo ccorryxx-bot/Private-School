@@ -24,6 +24,7 @@ export async function handleCreateStarOrder(req: Request, env: Env, now: number,
 
     if (!video) throw new HttpError(404, "not_found");
     if (video.access === "free") return json({ error: "free_video" }, 409);
+    if (user.member_until > now) return json({ error: "already_open" }, 409);
     const open = await deriveUserVideoState(env.DB, user.tg_id, video.id, now);
     if (open.state === "active" || open.state === "pending") return json({ error: "already_open" }, 409);
     // Closed room (D62): nothing can be bought from a room that is not On Show for this user.

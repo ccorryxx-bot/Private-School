@@ -8,6 +8,7 @@
  */
 
 import { expireEntitlement, normalizeTxnId } from "./entitlements";
+import { extendMembership, isMembershipPayment } from "./membership";
 
 /** Sane bounds for a manual top-up (change here + docs if the owner vetoes). */
 export const TOPUP_MIN_MMK = 1_000;
@@ -330,6 +331,12 @@ export async function decideTopup(
     return { ok: true, row, balanceAfterMmk: null, purchase: null };
   }
 
+  // Membership (D77) buys time, not balance, so there is no ledger entry.
+  if (!row.video_id && isMembershipPayment(row.amount_mmk)) {
+    await extendMembership(db, row.tg_id, now).run();
+    return { ok: true, row, balanceAfterMmk: await getBalance(db, row.tg_id), purchase: null };
+  }
+
   // A direct video payment gets no pack bonus.
   const credit = row.video_id ? row.amount_mmk : creditFor(row.amount_mmk);
   const credited = await db
@@ -497,6 +504,15 @@ export const findStarOrder = (db: D1Database, id: number) =>
 
 /** Ledger, balance and status flip in one transaction; a redelivered update is a no-op. */
 export async function settleStarOrder(db: D1Database, order: StarOrder, chargeId: string, now: number): Promise<void> {
+  if (!order.video_id && isMembershipPayment(order.amount_mmk)) {
+    await db.batch([
+      extendMembership(db, order.tg_id, now, order.id),
+      db.prepare(
+        `UPDATE star_orders SET status = 'paid', charge_id = ?2, paid_at = ?3 WHERE id = ?1 AND status = 'created'`,
+      ).bind(order.id, chargeId, now),
+    ]);
+    return;
+  }
   const credit = order.video_id ? order.amount_mmk : creditFor(order.amount_mmk);
   await db.batch([
     db.prepare(

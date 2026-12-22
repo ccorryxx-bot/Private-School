@@ -1,3 +1,4 @@
+import { isMembershipPayment } from "../lib/membership";
 import { handlePreCheckout, handleStarPaid, type PreCheckoutQuery, type SuccessfulPayment } from "./stars";
 import { ADMIN_IDS, isAdmin } from "../config";
 import type { Env } from "../env";
@@ -221,6 +222,7 @@ export function topupDecisionMessage(
   if (res.purchase) {
     return `Payment confirmed. ${res.row.amount_mmk} MMK added to your balance. Balance: ${res.balanceAfterMmk} MMK.`;
   }
+  if (!res.row.video_id && isMembershipPayment(res.row.amount_mmk)) return "Membership confirmed. 30 days added.";
   return `Top-up confirmed. Balance: ${res.balanceAfterMmk} MMK.`;
 }
 

@@ -157,6 +157,7 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
 
   const catalogVideos: CatalogVideo[] = videos.results.map((v) => {
     const st = states.get(v.id);
+    const member = user.member_until > now;
     return {
       id: v.id,
       title: v.title,
@@ -169,9 +170,9 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
       profileId: v.profile_id ?? null,
       label: isContentLabel(v.label) ? v.label : null,
       createdAt: v.created_at,
-      state: st?.state ?? "locked",
+      state: member ? "active" : (st?.state ?? "locked"),
       startedAt: st?.startedAt ?? null,
-      expiresAt: st?.expiresAt ?? null,
+      expiresAt: member ? user.member_until : (st?.expiresAt ?? null),
       positionSec: v.position_sec ?? 0,
       logoWidthPct: v.logo_width_pct ?? 28,
       logoHeightPct: v.logo_height_pct ?? 13,
@@ -192,7 +193,7 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
       fsOrientation: v.fs_orientation === "landscape" ? "landscape" : "auto",
       access: v.access === "free" ? "free" : "paid",
       freeLockSec:
-        v.access === "free" && st?.state !== "active" && !isAdmin(user.tg_id)
+        v.access === "free" && !member && st?.state !== "active" && !isAdmin(user.tg_id)
           ? Math.max(0, (v.locked_until ?? 0) - now)
           : 0,
     };
@@ -288,7 +289,7 @@ export async function handleProgress(req: Request, env: Env, now: number): Promi
 
   let position = Math.min(raw, video.duration_sec);
   // Free video watched to the end (D72): lock it and reset resume, so the next round starts at 0.
-  if (video.access === "free" && !video.bought && !isAdmin(user.tg_id) && position >= video.duration_sec * FREE_DONE_RATIO) {
+  if (video.access === "free" && !video.bought && user.member_until <= now && !isAdmin(user.tg_id) && position >= video.duration_sec * FREE_DONE_RATIO) {
     await lockFreeView(env.DB, user.tg_id, video.id, now);
     position = 0;
   }
