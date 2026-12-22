@@ -217,6 +217,7 @@ const wallProfilePicUrl = computed(
 );
 
 function fmtPrice(v: CatalogVideo): string {
+  if (v.ticketTokens) return `${v.ticketTokens} tk`;
   return `${v.price.toLocaleString("en-US")} MMK`;
 }
 
@@ -508,7 +509,8 @@ async function onSubmitBuy(): Promise<void> {
     sheetOpen.value = false;
     screen.value = "player";
     await nextTick();
-    await playerRef.value?.unlock();
+    // A ticket buy mounts a fresh, already entitled player: a second unlock() would race its own load.
+    if (!video.ticketTokens) await playerRef.value?.unlock();
   } catch (err) {
     if (!(err instanceof ApiError)) {
       payError.value = "Something went wrong. Try again";
@@ -576,7 +578,8 @@ function exitTopup(): void {
 
 /** Pay layer: fixed price of the selected video, returns to that video when confirmed. */
 async function openPay(): Promise<void> {
-  if (!selected.value) return;
+  // Ticket Show has no direct MMK page.
+  if (!selected.value || selected.value.ticketTokens) return;
   topupMode.value = "video";
   topupReturn = "player";
   topupError.value = null;

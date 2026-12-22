@@ -59,10 +59,12 @@ export async function handleCreateTopup(
   if (body.videoId !== undefined && body.videoId !== null) {
     const rawId = typeof body.videoId === "string" ? body.videoId : "";
     if (!VIDEO_ID_RE.test(rawId)) throw new HttpError(404, "not_found");
-    const video = await env.DB.prepare("SELECT id, price FROM videos WHERE id = ?1 AND is_published = 1")
+    const video = await env.DB.prepare("SELECT id, price, ticket_tokens FROM videos WHERE id = ?1 AND is_published = 1")
       .bind(rawId)
-      .first<{ id: string; price: number }>();
+      .first<{ id: string; price: number; ticket_tokens: number | null }>();
     if (!video) throw new HttpError(404, "not_found");
+    // Ticket Show is bought with tokens only: MMK buys tokens, tokens buy the ticket (POST /api/pay).
+    if (video.ticket_tokens !== null) return json({ error: "ticket_tokens_only" }, 409);
     if (user.member_until > now) return json({ error: "already_open", state: "active" }, 409);
     const open = await deriveUserVideoState(env.DB, user.tg_id, video.id, now);
     if (open.state === "active" || open.state === "pending") {

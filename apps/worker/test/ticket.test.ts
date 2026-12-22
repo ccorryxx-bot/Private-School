@@ -64,4 +64,22 @@ describe("ticket show", () => {
     const change = await call("PATCH", `/admin/videos/${id}/access`, await admin(), { access: "paid", price: 1 });
     expect(change.status).toBe(409);
   });
+
+  it("cannot be bought with MMK directly or with Stars", async () => {
+    const id = await published();
+    const t = await user();
+    const mmk = await call("POST", "/api/topups", t, { provider: "kbz", txnId: "123456", videoId: id });
+    expect(await mmk.json()).toMatchObject({ error: "ticket_tokens_only" });
+    const stars = await call("POST", "/api/stars/orders", t, { videoId: id });
+    expect(await stars.json()).toMatchObject({ error: "ticket_tokens_only" });
+  });
+
+  it("takes the tokens in one call when the balance covers the ticket", async () => {
+    const id = await published();
+    const t = await user();
+    await db.prepare("UPDATE users SET balance_mmk = 3000 WHERE tg_id = 42").run();
+    const pay = await call("POST", "/api/pay", t, { videoId: id });
+    expect(pay.status).toBe(201);
+    expect(await pay.json()).toMatchObject({ state: "active", balanceMmk: 600 });
+  });
 });
