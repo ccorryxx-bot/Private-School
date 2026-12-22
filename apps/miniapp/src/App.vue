@@ -8,7 +8,7 @@ import { SOCIAL_PROOF_CONFIG, resolveOnShowIds, setServerOnShowEnabled } from ".
 import AgeGate from "./components/AgeGate.vue";
 import AppButton from "./components/AppButton.vue";
 import TopupView from "./components/TopupView.vue";
-import { balanceTokens, priceTokens } from "./lib/tokens";
+import { balanceTokens } from "./lib/tokens";
 import AlertToast from "./components/AlertToast.vue";
 import Icon from "./components/Icon.vue";
 import {
@@ -197,7 +197,7 @@ const wallProfilePicUrl = computed(
 );
 
 function fmtPrice(v: CatalogVideo): string {
-  return `${priceTokens(v.price)} Token`;
+  return `${v.price.toLocaleString("en-US")} MMK`;
 }
 
 async function loadCatalog(): Promise<void> {
@@ -406,6 +406,7 @@ function openBuySheet(): void {
 /** Yellow wall button: buy from balance when it covers the price, else the direct Pay
  * page (D33): pay by KBZ/Wave, admin confirms, the video unlocks and the amount is
  * consumed by that purchase, so nothing is left on the account. */
+/** Token button. If the balance no longer covers the price, fall back to paying in MMK. */
 function onWallBuy(): void {
   if (canAffordSelected.value) void onSubmitBuy();
   else void openPay();
@@ -849,6 +850,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       @expired="onPlayerExpired"
       @unlocked="onPlayerUnlocked"
       @buy="onWallBuy"
+      @pay-mmk="openPay"
       @price-chip="onPriceChip"
       @check-status="goWaiting"
       @later="onPlayerBack"

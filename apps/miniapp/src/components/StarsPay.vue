@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { priceTokens } from "../lib/tokens";
 import AppButton from "./AppButton.vue";
 import { createStarOrder, fetchStarOrder, type PaidState } from "../api";
 import { hapticError, hapticSuccess, openInvoice } from "../telegram";
@@ -48,7 +47,7 @@ async function pay(): Promise<void> {
   <form class="stars" @submit.prevent="pay">
     <p v-if="note" class="note">{{ note }}</p>
     <AppButton variant="primary" type="submit" block :loading="busy">
-      {{ stars || "" }} ⭐ · {{ price ? priceTokens(price) : "" }} Token
+      {{ stars || "" }} ⭐ · {{ price ? price.toLocaleString("en-US") : "" }} MMK
     </AppButton>
   </form>
 </template>

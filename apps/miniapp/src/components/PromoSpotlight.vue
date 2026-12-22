@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { priceTokens } from "../lib/tokens";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import Icon from "./Icon.vue";
 import AppButton from "./AppButton.vue";
@@ -32,7 +31,7 @@ const slides = computed<PromoSlide[]>(() => [
       "သက်တမ်းအတွင်း Replay",
       "Resume ဆက်ကြည့်",
     ],
-    ctaLabel: props.video ? `Unlock Now — ${priceTokens(props.video.price)} Token` : "Unlock Now",
+    ctaLabel: props.video ? `Unlock Now — ${props.video.price.toLocaleString("en-US")} MMK` : "Unlock Now",
   },
   {
     icon: "wallet",

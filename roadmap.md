@@ -510,3 +510,5 @@ Motion must stay readable while detail must not.
 **D76 (2026-12-22):** Top up is two pages (packs, then payment). Animated token coin in the header balance chip. Card label chip moved to bottom-left, FREE to top-left.
 
 **D77 (2026-12-22): Unlimited membership.** $25 = 115,000 MMK (4,600), 30 days, no auto-renew, stacks on renewal. Recognised by amount (no video). Members open every video, also Off Show rooms. `users.member_until` (migration 0023). Trust badges state only true claims.
+
+**D78 (2026-12-22):** Video prices show in MMK. The token button appears only when the balance covers the video; MMK pay stays available then too.

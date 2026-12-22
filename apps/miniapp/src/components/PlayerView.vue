@@ -8,6 +8,7 @@ import WatermarkOverlay from "./WatermarkOverlay.vue";
 import ActiveViewers from "./ActiveViewers.vue";
 import AnimatedLock from "./AnimatedLock.vue";
 import ShowTicket from "./ShowTicket.vue";
+import TokenCoin from "./TokenCoin.vue";
 import { hapticImpact } from "../telegram";
 import { playChime, primeChime } from "../lib/chime";
 import { SOCIAL_PROOF_CONFIG } from "../socialSeed";
@@ -66,6 +67,8 @@ const emit = defineEmits<{
   unlocked: [];
   /** Gold ticket button: App runs the existing buy-or-top-up flow. */
   buy: [];
+  /** D78: pay this video directly in MMK (KBZ / Wave / Stars). */
+  "pay-mmk": [];
   /** Pink price chip under the player (D67). */
   "price-chip": [];
   "check-status": [];
@@ -1862,16 +1865,21 @@ onBeforeUnmount(() => {
               type="button"
               class="wall-get-btn"
               :disabled="payLoading"
-              @click="emit('buy')"
+              @click="emit('pay-mmk')"
             >
-              <span v-if="payLoading" class="wall-spinner" aria-hidden="true" />
-              <Icon v-else name="play" :size="18" />
-              <span>Watch for {{ priceTokens(video.price) }} Token</span>
+              <Icon name="play" :size="18" />
+              <span>Watch for {{ video.price.toLocaleString("en-US") }} MMK</span>
             </button>
+            <!-- D78: the token option exists only when the balance covers this video. -->
+            <template v-if="balanceMmk >= video.price">
+              <button type="button" class="wall-token-btn" :disabled="payLoading" @click="emit('buy')">
+                <span v-if="payLoading" class="wall-spinner" aria-hidden="true" />
+                <TokenCoin v-else :size="20" />
+                <span>Use {{ priceTokens(video.price) }} Token</span>
+              </button>
+              <p class="wall-balance">Balance · {{ balanceTokens(balanceMmk) }} Token</p>
+            </template>
             <p v-if="payError" class="wall-error">{{ payError }}</p>
-            <p class="wall-balance">
-              Balance · {{ balanceTokens(balanceMmk) }} Token
-            </p>
             <button type="button" class="wall-dismiss" @click="emit('later')">နောက်မှ ကြည့်မည်</button>
           </template>
         </div>
@@ -1949,7 +1957,7 @@ onBeforeUnmount(() => {
           @click="emit('price-chip')"
         >
           <AnimatedLock :size="14" />
-          {{ priceTokens(video.price) }} Token
+          {{ video.price.toLocaleString("en-US") }} MMK
         </button>
         <template v-if="!entitled && mode === 'full'">
           <span v-if="!showTicket" class="chip chip-amber">
@@ -1971,7 +1979,7 @@ onBeforeUnmount(() => {
         :name="profileName"
         :clock="fmt(remainingPreview)"
         :pct="ticketPct"
-        :price="`${priceTokens(video.price)} Token`"
+        :price="`${video.price.toLocaleString('en-US')} MMK`"
         :compact="compactTicket"
         :disabled="payLoading"
         @buy="emit('price-chip')"
@@ -2552,6 +2560,23 @@ onBeforeUnmount(() => {
   transition:
     transform 150ms var(--ease-out),
     opacity 150ms var(--ease-out);
+}
+
+.wall-token-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 200px;
+  min-height: 44px;
+  padding: 8px 22px;
+  border-radius: var(--radius-pill);
+  border: 2px solid #ff2d78;
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 700;
 }
 
 .wall-get-btn:active:not(:disabled) {

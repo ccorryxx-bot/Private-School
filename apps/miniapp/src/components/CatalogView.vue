@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import TokenCoin from "./TokenCoin.vue";
-import { balanceTokens, priceTokens } from "../lib/tokens";
+import { balanceTokens } from "../lib/tokens";
 import { computed, ref, onBeforeUnmount } from "vue";
 import Icon from "./Icon.vue";
 import AnimatedLock from "./AnimatedLock.vue";
@@ -47,7 +47,7 @@ function fmtDuration(sec: number): string {
 
 function fmtPrice(v: CatalogVideo): string {
   if (v.access === "free") return "FREE";
-  return `${priceTokens(v.price)} Token`;
+  return `${v.price.toLocaleString("en-US")} MMK`;
 }
 
 function labelOf(v: CatalogVideo): ContentLabel | null {
@@ -146,7 +146,7 @@ const ctaLabel = computed(() => {
 
 // Locked state: "Unlock" (pink) + the price, shown as two spans in the template.
 const ctaLocked = computed(() => firstVideo.value?.state === "locked" && firstVideo.value.access !== "free");
-const ctaPrice = computed(() => (firstVideo.value ? `— ${priceTokens(firstVideo.value.price)} Token` : ""));
+const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.price.toLocaleString("en-US")} MMK` : ""));
 </script>
 
 <template>

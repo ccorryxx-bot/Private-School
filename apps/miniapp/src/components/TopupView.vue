@@ -10,7 +10,7 @@ import StarsPay from "./StarsPay.vue";
 import TokenPacks from "./TokenPacks.vue";
 import TrustBadges from "./TrustBadges.vue";
 import TokenCoin from "./TokenCoin.vue";
-import { MEMBERSHIP, priceTokens } from "../lib/tokens";
+import { MEMBERSHIP } from "../lib/tokens";
 import starsLogo from "../assets/pay/stars.webp";
 import kbzLogo from "../assets/pay/kbz.webp";
 import waveLogo from "../assets/pay/wave.webp";
@@ -144,7 +144,7 @@ onBeforeUnmount(() => {
       <div class="order-info">
         <p class="order-title">{{ videoTitle }}</p>
         <p v-if="fixedAmount !== null" class="order-price">
-          {{ priceTokens(fixedAmount) }} Token
+          {{ fixedAmount.toLocaleString("en-US") }} MMK
         </p>
       </div>
     </div>
