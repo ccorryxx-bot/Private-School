@@ -46,6 +46,7 @@ function fmtDuration(sec: number): string {
 }
 
 function fmtPrice(v: CatalogVideo): string {
+  if (v.ticketTokens) return `${v.ticketTokens} tk`;
   if (v.access === "free") return "FREE";
   return `${v.price.toLocaleString("en-US")} MMK`;
 }
@@ -107,6 +108,7 @@ function backIn(v: CatalogVideo): string {
 }
 
 function isClosed(v: CatalogVideo): boolean {
+  if (v.ticketTokens) return false;
   // Free videos ignore the room rotation: only their own post-watch lock closes them.
   if (v.access === "free" && v.state !== "active" && v.state !== "pending") return isFreeLocked(v);
   return props.offShow && !props.adminBypass && !OPENABLE_WHEN_CLOSED.has(v.state);
@@ -146,7 +148,7 @@ const ctaLabel = computed(() => {
 
 // Locked state: "Unlock" (pink) + the price, shown as two spans in the template.
 const ctaLocked = computed(() => firstVideo.value?.state === "locked" && firstVideo.value.access !== "free");
-const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.price.toLocaleString("en-US")} MMK` : ""));
+const ctaPrice = computed(() => (firstVideo.value ? `— ${fmtPrice(firstVideo.value)}` : ""));
 </script>
 
 <template>
@@ -197,7 +199,7 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.pric
             <span class="card-poster-title">{{ v.title }}</span>
           </div>
           <ThumbClip
-            v-if="props.onShow && v.clipUrl && v.posterUrl"
+            v-if="(props.onShow || v.ticketTokens) && v.clipUrl && v.posterUrl"
             :src="absUrl(v.clipUrl)"
           />
           <span
@@ -208,6 +210,7 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.pric
               borderColor: LABEL_META[labelOf(v)!].color,
             }"
           ><Icon :name="LABEL_META[labelOf(v)!].icon" :size="12" />{{ LABEL_META[labelOf(v)!].chipText }}</span>
+          <span v-if="v.ticketTokens" class="chip chip-amber ticket-chip">Ticket Show</span>
           <span
             v-if="props.onShow && v.posterUrl"
             class="surface show-toggle"
@@ -233,8 +236,8 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.pric
         <div class="card-body">
           <div class="card-title">{{ v.title }}</div>
           <div class="card-meta">
-            <span>{{ fmtDuration(v.durationSec) }}</span>
-            <span v-if="v.previewSec > 0">· Preview {{ v.previewSec }} စက္ကန့်</span>
+            <span v-if="!v.ticketTokens">{{ fmtDuration(v.durationSec) }}</span>
+            <span v-if="!v.ticketTokens && v.previewSec > 0">· Preview {{ v.previewSec }} စက္ကန့်</span>
             <span class="card-price">{{ fmtPrice(v) }}</span>
           </div>
           <ReactionBar
@@ -250,7 +253,7 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.pric
       </article>
 
       <div
-        v-if="idx === 0 && social.enabled && (social.showTicker || social.showPromo) && !firstClosed && v.access !== 'free'"
+        v-if="idx === 0 && social.enabled && (social.showTicker || social.showPromo) && !firstClosed && v.access !== 'free' && !v.ticketTokens"
         class="social-below-first"
       >
         <RecentActivity
@@ -602,5 +605,10 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.pric
   background: rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
+}
+.ticket-chip {
+  position: absolute;
+  top: 10px;
+  right: 10px;
 }
 </style>

@@ -99,6 +99,8 @@ export interface CatalogVideo {
   fsOrientation?: "auto" | "landscape";
   /** D72: free videos have no price; freeLockSec > 0 means this viewer already watched it. */
   access?: "paid" | "free";
+  /** Ticket Show price in tokens; null/absent for every other video. */
+  ticketTokens?: number | null;
   freeLockSec?: number;
   /** Device-clock epoch sec derived from freeLockSec, so a wrong phone clock does not matter. */
   freeLockedUntil?: number;

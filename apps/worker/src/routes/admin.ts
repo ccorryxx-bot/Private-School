@@ -62,6 +62,7 @@ const PIC_EXT_BY_TYPE: Record<string, string> = {
 };
 
 interface VideoRow {
+  ticket_tokens: number | null;
   id: string;
   title: string;
   price: number;
@@ -120,7 +121,7 @@ interface JobRow {
 }
 
 const VIDEO_COLS =
-  "id, title, price, currency, duration_sec, preview_sec, preview_bytes, full_key, blur_key, poster_key, profile_id, label, is_published, created_at, logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct, wm_opacity, wm_logo_pct, wm_url_pct, clip_start_sec, clip_len_sec, clip_key, fs_orientation, access, ai_declared_at";
+  "id, title, price, currency, duration_sec, preview_sec, preview_bytes, full_key, blur_key, poster_key, profile_id, label, is_published, created_at, logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct, wm_opacity, wm_logo_pct, wm_url_pct, clip_start_sec, clip_len_sec, clip_key, fs_orientation, access, ai_declared_at, ticket_tokens";
 const PROFILE_COLS = "id, name, pic_key, label, sort_order, created_at";
 
 /** Optional `label` body field (0009): absent/empty = NULL, anything else must be a known label. */
@@ -191,6 +192,7 @@ function toVideoDto(video: VideoRow, job: JobRow | null, wm: WmContext): Record<
       wm.url,
     ),
     // Thumbnail preview clip (0018). Only the pick + a flag go to the dashboard.
+    ticketTokens: video.ticket_tokens ?? null,
     clipStartSec: video.clip_start_sec ?? null,
     clipLenSec: video.clip_len_sec ?? null,
     hasClip: !!video.clip_key,
@@ -325,7 +327,7 @@ async function handleListVideos(req: Request, env: Env, now: number): Promise<Re
     job_finished_at: number | null;
   };
   const { results } = await env.DB.prepare(
-    `SELECT v.id, v.title, v.price, v.currency, v.duration_sec, v.preview_sec,
+    `SELECT v.id, v.title, v.price, v.currency, v.duration_sec, v.preview_sec, v.ticket_tokens,
             v.preview_bytes, v.full_key, v.blur_key, v.poster_key, v.profile_id, v.label, v.is_published, v.created_at,
             v.logo_width_pct, v.logo_height_pct, v.logo_opacity, v.logo_bottom_pct, v.logo_right_pct,
             v.wm_opacity, v.wm_logo_pct, v.wm_url_pct, v.clip_start_sec, v.clip_len_sec, v.clip_key,
@@ -376,11 +378,17 @@ async function handleCreateVideo(req: Request, env: Env, now: number): Promise<R
   if (access !== "paid" && access !== "free") throw new HttpError(400, "bad_access");
   const free = access === "free";
 
+  // Ticket Show: the price is derived from tokens (1 token = 300 MMK) so the wallet ledger is reused.
+  const isTicket = body.ticketTokens !== undefined && body.ticketTokens !== null;
+  const tickets = isTicket ? intValue(body, "ticketTokens") : null;
+  if (isTicket && (tickets === null || tickets < 1 || tickets > 1000 || free)) throw new HttpError(400, "bad_ticket_tokens");
+  if (isTicket && body.consentDeclared !== true) throw new HttpError(400, "consent_declaration_required");
+
   // Free rows keep placeholders: price 1 (CHECK price > 0, never charged), preview 1s (poster frame).
-  const price = free ? 1 : intValue(body, "price");
+  const price = free ? 1 : tickets !== null ? tickets * 300 : intValue(body, "price");
   if (price === null || price <= 0) throw new HttpError(400, "bad_price");
 
-  const previewSec = free ? 1 : intValue(body, "preview_sec", "previewSec");
+  const previewSec = free || isTicket ? 1 : intValue(body, "preview_sec", "previewSec");
   if (previewSec === null || previewSec < 0 || previewSec > 86400) {
     throw new HttpError(400, "bad_preview_sec");
   }
@@ -431,11 +439,11 @@ async function handleCreateVideo(req: Request, env: Env, now: number): Promise<R
   const video = await env.DB.prepare(
     `INSERT INTO videos (id, title, price, currency, duration_sec, preview_sec,
                          preview_bytes, full_key, blur_key, poster_key, profile_id, is_published, created_at, label,
-                         clip_start_sec, clip_len_sec, access, ai_declared_at)
-     VALUES (?1, ?2, ?3, ?4, 1, ?5, 0, '', '', NULL, ?6, 0, ?7, ?8, ?9, ?10, ?11, ?12)
+                         clip_start_sec, clip_len_sec, access, ai_declared_at, ticket_tokens)
+     VALUES (?1, ?2, ?3, ?4, 1, ?5, 0, '', '', NULL, ?6, 0, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
      RETURNING ${VIDEO_COLS}`,
   )
-    .bind(id, title, price, currency, previewSec, profileId, now, label, clip.startSec, clip.lenSec, access, label === "ai-generation" ? now : null)
+    .bind(id, title, price, currency, previewSec, profileId, now, label, clip.startSec, clip.lenSec, access, label === "ai-generation" ? now : null, tickets)
     .first<VideoRow>();
   if (!video) throw new HttpError(500, "video_create_failed");
 
@@ -717,6 +725,7 @@ async function handleClaimNext(req: Request, env: Env, now: number): Promise<Res
       ...toJobDto(job),
       title: video?.title ?? null,
       previewSec: video?.preview_sec ?? null,
+      ticket: (video?.ticket_tokens ?? null) !== null,
       clipStartSec: video?.clip_start_sec ?? null,
       clipLenSec: video?.clip_len_sec ?? null,
     },
@@ -744,6 +753,9 @@ async function handleCompleteJob(
 
   const video = await getVideo(env, job.video_id);
   if (!video) throw new HttpError(404, "not_found");
+
+  // An outdated processor would publish a clear poster for a Ticket Show: refuse it.
+  if (video.ticket_tokens !== null && body.blurred_preview !== true) throw new HttpError(400, "ticket_needs_blurred_preview");
 
   const durationSec = intValue(body, "duration_sec", "durationSec");
   if (durationSec === null || durationSec <= 0) throw new HttpError(400, "bad_duration_sec");
@@ -1065,6 +1077,8 @@ async function handlePatchAccess(
   if (access !== "paid" && access !== "free") throw new HttpError(400, "bad_access");
   const video = await getVideo(env, videoId);
   if (!video) throw new HttpError(404, "not_found");
+
+  if (video.ticket_tokens !== null) throw new HttpError(409, "ticket_show_fixed");
 
   if (access === "free") {
     if (video.label !== "ai-generation") throw new HttpError(400, "free_requires_ai");

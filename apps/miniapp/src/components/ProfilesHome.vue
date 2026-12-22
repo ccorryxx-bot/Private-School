@@ -180,7 +180,8 @@ function onKeydown(event: KeyboardEvent, p: ProfileGroup): void {
             <span v-if="showRatings" class="profile-meta">
               <span class="profile-name-row">
                 <span class="profile-name">{{ p.name }}</span>
-                <span v-if="isOnShow(p)" class="on-show-pill"><span class="on-show-dot" aria-hidden="true"></span>On Show</span>
+                <span v-if="p.videos.some((v) => v.ticketTokens)" class="on-show-pill">Ticket Show</span>
+                <span v-else-if="isOnShow(p)" class="on-show-pill"><span class="on-show-dot" aria-hidden="true"></span>On Show</span>
               </span>
               <span class="profile-rating">
                 <b>{{ statsOf(p).rating.toFixed(1) }}</b>

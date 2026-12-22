@@ -19,10 +19,11 @@ export async function handleCreateStarOrder(req: Request, env: Env, now: number,
 
   if (typeof body.videoId === "string") {
     if (!VIDEO_ID_RE.test(body.videoId)) throw new HttpError(404, "not_found");
-    const video = await env.DB.prepare("SELECT id, price, profile_id, access FROM videos WHERE id = ?1 AND is_published = 1")
-      .bind(body.videoId).first<{ id: string; price: number; profile_id: string | null; access: string }>();
+    const video = await env.DB.prepare("SELECT id, price, profile_id, access, ticket_tokens FROM videos WHERE id = ?1 AND is_published = 1")
+      .bind(body.videoId).first<{ id: string; price: number; profile_id: string | null; access: string; ticket_tokens: number | null }>();
 
     if (!video) throw new HttpError(404, "not_found");
+    if (video.ticket_tokens !== null) return json({ error: "ticket_tokens_only" }, 409);
     if (video.access === "free") return json({ error: "free_video" }, 409);
     if (user.member_until > now) return json({ error: "already_open" }, 409);
     const open = await deriveUserVideoState(env.DB, user.tg_id, video.id, now);

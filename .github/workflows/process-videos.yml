@@ -31,8 +31,10 @@ jobs:
             sudo apt-get install -y ffmpeg
           fi
           if ! command -v rclone >/dev/null 2>&1; then
-            curl -fsSL https://rclone.org/install.sh -o "$RUNNER_TEMP/rclone-install.sh"
-            sudo bash "$RUNNER_TEMP/rclone-install.sh"
+            # A failed download must fall through to apt below, not end the step.
+            if curl -fsSL --retry 3 https://rclone.org/install.sh -o "$RUNNER_TEMP/rclone-install.sh"; then
+              sudo bash "$RUNNER_TEMP/rclone-install.sh" || true
+            fi
           fi
           if ! command -v rclone >/dev/null 2>&1; then
             sudo apt-get update
