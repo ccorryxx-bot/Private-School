@@ -70,6 +70,7 @@ onBeforeUnmount(() => {
   height: 100%;
   object-fit: cover;
   pointer-events: none;
+  filter: brightness(0.7);
 }
 .back {
   position: absolute;

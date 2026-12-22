@@ -252,6 +252,8 @@ export function buildEncodeArgs(input, output, summary, cfg, previewSec) {
 // probed source (the delivery encode preserves aspect, so proportions match).
 export const BLUR_CRUSH_SHORT_SIDE = 80;
 export const BLUR_MAX_SHORT_SIDE = 480;
+/** Ticket Show has no free preview, so its locked copy is crushed harder (On Show keeps 80). */
+export const TICKET_BLUR_CRUSH_SHORT_SIDE = 40;
 
 /** Largest even dimension <= value (min 2) — encoders need even sizes. */
 function evenFloor(value) {
@@ -259,9 +261,9 @@ function evenFloor(value) {
 }
 
 /** Crush/output sizes for the smooth blur, aspect preserved, never upscaled. */
-export function blurDimensions(width, height) {
+export function blurDimensions(width, height, crushShortSide = BLUR_CRUSH_SHORT_SIDE) {
   const shortSide = Math.min(width, height);
-  const crushScale = BLUR_CRUSH_SHORT_SIDE / shortSide;
+  const crushScale = crushShortSide / shortSide;
   const outScale = Math.min(BLUR_MAX_SHORT_SIDE, shortSide) / shortSide;
   return {
     crush: { width: evenFloor(width * crushScale), height: evenFloor(height * crushScale) },
@@ -270,8 +272,8 @@ export function blurDimensions(width, height) {
 }
 
 /** ffmpeg args for the smooth blur proxy (no audio, same duration/fps/aspect). */
-export function buildBlurArgs(input, output, summary) {
-  const { crush, output: out } = blurDimensions(summary.width, summary.height);
+export function buildBlurArgs(input, output, summary, crushShortSide = BLUR_CRUSH_SHORT_SIDE) {
+  const { crush, output: out } = blurDimensions(summary.width, summary.height, crushShortSide);
   const vf = [
     `scale=${crush.width}:${crush.height}:flags=lanczos`,
     `scale=${out.width}:${out.height}:flags=lanczos`,
@@ -568,7 +570,7 @@ async function processJob(job, ctx) {
 
     // 2) smooth blur proxy: 80px crush -> <=480px gblur, darkened, no audio
     console.log(`[job ${job.id}] ffmpeg blur proxy`);
-    await runCommand("ffmpeg", buildBlurArgs(full, blur, summary));
+    await runCommand("ffmpeg", buildBlurArgs(full, blur, summary, job.ticket ? TICKET_BLUR_CRUSH_SHORT_SIDE : BLUR_CRUSH_SHORT_SIDE));
 
     // poster frame at the preview boundary
     console.log(`[job ${job.id}] ffmpeg poster`);
