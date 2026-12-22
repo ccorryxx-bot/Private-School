@@ -257,6 +257,8 @@ const immersive = computed(() => fsOrientation.value === "landscape");
 const pseudoActive = computed(() => immersive.value && !viewportLandscape.value);
 /** Controls float over the picture in immersive mode (no bar under it). */
 const overlayMode = computed(() => immersive.value);
+/** Any fullscreen: the goal HUD gives way to the two-row message feed. */
+const anyFullscreen = computed(() => fsMode.value !== "none" || immersive.value);
 
 /** Which way the viewer tilts the phone: 90 = picture top on the right edge. Remembered. */
 const ROT_KEY = "ps_rot_dir";
@@ -2092,7 +2094,7 @@ onBeforeUnmount(() => {
 
     <!-- Broadcast HUD (Option B): pink goal bar + caption under the video.
          Fill reaches 100% exactly when the preview ends and the paid show starts. -->
-    <div v-if="showGoalHud" class="stage-hud">
+    <div v-if="showGoalHud && !anyFullscreen" class="stage-hud">
       <div
         class="goal-bar"
         role="progressbar"
@@ -2113,7 +2115,8 @@ onBeforeUnmount(() => {
 
     <ActivityTicker
       v-if="SOCIAL_PROOF_CONFIG.enabled && SOCIAL_PROOF_CONFIG.showTicker"
-      class="player-public"
+      :class="anyFullscreen ? ['fs-feed', { 'fs-feed-hidden': overlayMode && !controlsVisible }] : 'player-public'"
+      :compact="anyFullscreen"
       :creator-name="profileName"
       :stage="broadcastStage"
       :comments="comments"
@@ -2986,19 +2989,6 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
-/* Landscape fullscreen: the bar overlays the stage bottom, so the HUD docks to
-   the top and stays clear of the controls and the floating show ticket. */
-.player-screen.fs-overlay .stage-hud {
-  position: absolute;
-  left: 0;
-  right: 0;
-  z-index: 5;
-  top: 0;
-  bottom: auto;
-  padding: calc(10px + env(safe-area-inset-top, 0px)) calc(12px + var(--pad-r)) 44px calc(12px + var(--pad-l));
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.86), transparent 55%);
-}
-
 .player-public {
   margin: 12px 16px 0;
 }
@@ -3121,6 +3111,29 @@ onBeforeUnmount(() => {
 .player-screen.fs-overlay .player-public,
 .player-screen.fs-overlay .player-dock {
   display: none;
+}
+
+/* Fullscreen feed: under the controls in portrait, a fixed height so the video never jumps. */
+.fs-feed {
+  flex: none;
+  height: 80px;
+  margin: 4px 16px calc(8px + env(safe-area-inset-bottom, 0px));
+  pointer-events: none;
+}
+
+/* Landscape: the free space right of the control chips, clear of the watermark. */
+.player-screen.fs-overlay .fs-feed {
+  position: absolute;
+  z-index: 41;
+  left: 56%;
+  right: calc(130px + var(--pad-r));
+  bottom: calc(8px + var(--pad-b));
+  margin: 0;
+  transition: opacity 200ms var(--ease-out);
+}
+
+.player-screen.fs-overlay .fs-feed.fs-feed-hidden {
+  opacity: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

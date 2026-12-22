@@ -24,6 +24,8 @@ const props = withDefaults(
     watchingCount?: number;
     intervalMs?: number;
     maxRows?: number;
+    /** Fullscreen: rows only (no card, tabs or pinned line), two at a time. */
+    compact?: boolean;
   }>(),
   {
     items: () => [],
@@ -57,7 +59,7 @@ let broadcastTimer: number | null = null;
 const GAP_MIN_MS = 10_000;
 const GAP_MAX_MS = 30_000;
 const VISIBLE_ROWS = 4;
-const visibleRows = computed(() => rows.value.slice(-VISIBLE_ROWS));
+const visibleRows = computed(() => rows.value.slice(props.compact ? -2 : -VISIBLE_ROWS));
 let itemTimer: number | null = null;
 let itemCursor = 0;
 
@@ -193,8 +195,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="livebox public-card" role="region" aria-label="Public feed">
-    <div class="tabs" role="tablist" aria-label="Feed tabs">
+  <div class="livebox" :class="compact ? 'compact' : 'public-card'" role="region" aria-label="Public feed">
+    <div v-if="!compact" class="tabs" role="tablist" aria-label="Feed tabs">
       <button
         type="button"
         class="tab"
@@ -227,8 +229,8 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <template v-if="tab === 'public'">
-      <div v-if="pinnedText" class="feed-pinned">
+    <template v-if="compact || tab === 'public'">
+      <div v-if="pinnedText && !compact" class="feed-pinned">
         <span class="creator-badge rounded">
           <span class="cam" aria-hidden="true">▶</span>{{ creatorName }}
         </span>
@@ -460,6 +462,30 @@ onBeforeUnmount(() => {
   line-height: 1.5;
   font-weight: 600;
   color: var(--muted);
+}
+
+.compact {
+  overflow: hidden;
+}
+
+.compact .feed {
+  height: 100%;
+  justify-content: flex-end;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.compact .feed-row {
+  font-size: 11.5px;
+  line-height: 1.35;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+}
+
+.compact .feed-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 @media (prefers-reduced-motion: reduce) {
