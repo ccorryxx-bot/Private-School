@@ -24,6 +24,12 @@ function labelOf(p: ProfileGroup): ContentLabel | null {
   return effectiveProfileLabel(p);
 }
 
+/** D74: a card says FREE only while it has a free video this viewer can watch right now. */
+function hasOpenFree(p: ProfileGroup): boolean {
+  const nowSec = Date.now() / 1000;
+  return p.videos.some((v) => v.access === "free" && (v.freeLockedUntil ?? 0) <= nowSec);
+}
+
 function plural(n: number, one: string, many: string): string {
   return n === 1 ? one : many;
 }
@@ -166,6 +172,7 @@ function onKeydown(event: KeyboardEvent, p: ProfileGroup): void {
                   borderColor: LABEL_META[labelOf(p)!].color,
                 }"
               ><Icon :name="LABEL_META[labelOf(p)!].icon" :size="11" />{{ LABEL_META[labelOf(p)!].chipText }}</span>
+              <span v-if="hasOpenFree(p)" class="chip profile-free-chip">FREE</span>
               <span class="chip profile-count-chip">{{ p.videoCount }} {{ plural(p.videoCount, "Video", "Videos") }}</span>
             </span>
             <span v-if="showRatings" class="profile-meta">
@@ -389,6 +396,20 @@ function onKeydown(event: KeyboardEvent, p: ProfileGroup): void {
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   white-space: nowrap;
+}
+
+/* Sits under the label chip. Solid fill so it reads at a glance over any picture. */
+.profile-free-chip {
+  position: absolute;
+  top: 40px;
+  left: 8px;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  padding: 3px 8px;
+  background: var(--lime);
+  color: #0a0b0e;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
 }
 
 .profile-count-chip {

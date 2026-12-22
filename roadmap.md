@@ -83,6 +83,7 @@ Status: Phases 1-5 built and deployed. Mini app live at private-school-app.ccorr
 | D71 | Pay page shows an order card (owner pick: option B, 2026-12-21) | Replaces the one-line title with a 56x72 thumbnail (hover clip when the video has one, else the poster, else an icon), a two-line title and the price. Video mode only; Top Up is unchanged. Verify on device. |
 | D72 | Truly Free videos, AI-Generation only (owner request, 2026-12-22) | No price, no blur gate. At 90% watched the video closes for that viewer (Off Show + countdown) for 24h from completion. Ignores room rotation. Admins never lock. AI uploads require a declaration (no real person's likeness, adults only). Completion is client-reported: accepted for free content. Verify on device. |
 | D73 | Logo Horizontal slider goes to 100 (owner request, 2026-12-22) | Lets the glass logo sit on the left side. 0 = right edge; (100 - width) or more = left edge. Migration 0022 rebuilds the column's CHECK and keeps saved values. |
+| D74 | FREE mark on profile cards (owner request, 2026-12-22) | Under the label chip. Shown while the profile has a free video the viewer can watch now; hidden during their 24h lock. |
 
 ---
 
