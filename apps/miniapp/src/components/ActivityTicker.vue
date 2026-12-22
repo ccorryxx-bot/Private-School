@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { CommentItem } from "../api";
 import {
   BROADCAST_INTERVAL_MS,
@@ -49,7 +49,6 @@ interface FeedRow {
 
 const tab = ref<Tab>("public");
 const rows = ref<FeedRow[]>([]);
-const feedEl = ref<HTMLElement | null>(null);
 const seenComments = new Set<number>();
 let rowSeq = 0;
 let lastCreatorText = "";
@@ -71,14 +70,6 @@ function prefersReducedMotion(): boolean {
     typeof window.matchMedia === "function" &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches
   );
-}
-
-function scrollFeed(): void {
-  void nextTick(() => {
-    const el = feedEl.value;
-    if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: prefersReducedMotion() ? "auto" : "smooth" });
-  });
 }
 
 function appendRow(row: FeedRow): void {
@@ -135,7 +126,6 @@ function syncComments(list: CommentItem[]): void {
     });
     changed = true;
   }
-  if (changed) scrollFeed();
 }
 
 watch(
@@ -152,7 +142,6 @@ onMounted(() => {
     broadcastTimer = window.setInterval(() => {
       if (document.hidden) return;
       pushCreatorLine(nextCreatorLine());
-      scrollFeed();
     }, props.intervalMs);
     return;
   }
@@ -180,7 +169,6 @@ onMounted(() => {
           text: it.text,
           mine: false,
         });
-        scrollFeed();
       }
       itemCursor++;
     }, props.intervalMs);
@@ -235,16 +223,16 @@ onBeforeUnmount(() => {
         </span>
         <span class="feed-text">{{ pinnedText }}</span>
       </div>
-      <div
-        ref="feedEl"
+      <TransitionGroup
+        tag="div"
+        name="stack"
         class="feed optB-feed"
         role="log"
         aria-live="polite"
         aria-label="Public messages"
       >
+        <div v-for="row in rows" :key="row.key" class="feed-item">
         <div
-          v-for="row in rows"
-          :key="row.key"
           class="feed-row"
           :class="{ user: row.kind === 'user', you: row.mine }"
         >
@@ -260,7 +248,8 @@ onBeforeUnmount(() => {
             </span>
           </template>
         </div>
-      </div>
+        </div>
+      </TransitionGroup>
     </template>
     <p v-else-if="tab === 'private'" class="tab-note">Private room opens after unlock.</p>
     <p v-else class="tab-note">{{ formatK(watching) }} watching now.</p>
@@ -334,8 +323,9 @@ onBeforeUnmount(() => {
 .feed {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  max-height: 210px;
+  justify-content: flex-end;
+  gap: 10px;
+  height: 190px;
   overflow: hidden;
 }
 
@@ -348,18 +338,47 @@ onBeforeUnmount(() => {
   line-height: 1.45;
   font-weight: 600;
   color: var(--text);
-  animation: feed-enter 280ms var(--ease-out);
+  transform-origin: left bottom;
+  transition:
+    transform 450ms var(--ease-out),
+    opacity 450ms var(--ease-out);
 }
 
-@keyframes feed-enter {
-  from {
-    opacity: 0;
-    transform: translateY(7px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+.feed-item {
+  flex-shrink: 0;
+}
+
+/* Shrink stack: newest row is full size, older rows shrink, fade, then hide. */
+.feed-item:nth-last-child(2) .feed-row {
+  opacity: 0.75;
+  transform: scale(0.95);
+}
+
+.feed-item:nth-last-child(3) .feed-row {
+  opacity: 0.5;
+  transform: scale(0.9);
+}
+
+.feed-item:nth-last-child(4) .feed-row {
+  opacity: 0.25;
+  transform: scale(0.85);
+}
+
+.feed-item:nth-last-child(n + 5) .feed-row {
+  opacity: 0;
+  transform: scale(0.8);
+}
+
+.stack-move,
+.stack-enter-active {
+  transition:
+    transform 450ms var(--ease-out),
+    opacity 450ms var(--ease-out);
+}
+
+.stack-enter-from {
+  opacity: 0;
+  transform: translateY(20px);
 }
 
 .creator-badge {
@@ -418,8 +437,10 @@ onBeforeUnmount(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .feed-row {
-    animation: none;
+  .feed-row,
+  .stack-move,
+  .stack-enter-active {
+    transition: none;
   }
 }
 </style>

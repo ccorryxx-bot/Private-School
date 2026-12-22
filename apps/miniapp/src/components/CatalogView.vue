@@ -7,7 +7,7 @@ import AnimatedLock from "./AnimatedLock.vue";
 import AppButton from "./AppButton.vue";
 import ReactionBar from "./ReactionBar.vue";
 import StatsStrip from "./StatsStrip.vue";
-import ActivityTicker from "./ActivityTicker.vue";
+import RecentActivity from "./RecentActivity.vue";
 import PromoSpotlight from "./PromoSpotlight.vue";
 import ThumbClip from "./ThumbClip.vue";
 import MoreLikeThis from "./MoreLikeThis.vue";
@@ -253,7 +253,7 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.pric
         v-if="idx === 0 && social.enabled && (social.showTicker || social.showPromo) && !firstClosed && v.access !== 'free'"
         class="social-below-first"
       >
-        <ActivityTicker
+        <RecentActivity
           v-if="social.showTicker"
           :items="activityItems"
           :interval-ms="social.tickerIntervalMs"
