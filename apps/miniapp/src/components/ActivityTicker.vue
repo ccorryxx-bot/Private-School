@@ -53,6 +53,11 @@ const seenComments = new Set<number>();
 let rowSeq = 0;
 let lastCreatorText = "";
 let broadcastTimer: number | null = null;
+/** Creator lines arrive at a random 10-30 s gap. */
+const GAP_MIN_MS = 10_000;
+const GAP_MAX_MS = 30_000;
+const VISIBLE_ROWS = 4;
+const visibleRows = computed(() => rows.value.slice(-VISIBLE_ROWS));
 let itemTimer: number | null = null;
 let itemCursor = 0;
 
@@ -134,15 +139,21 @@ watch(
   { deep: true },
 );
 
+function scheduleCreatorLine(): void {
+  const gap = GAP_MIN_MS + Math.random() * (GAP_MAX_MS - GAP_MIN_MS);
+  broadcastTimer = window.setTimeout(() => {
+    if (!document.hidden) pushCreatorLine(nextCreatorLine());
+    scheduleCreatorLine();
+  }, gap);
+}
+
 onMounted(() => {
   if (isCreatorMode.value) {
     const lines = broadcastLines(props.stage);
-    pushCreatorLine(lines[1] ?? lines[0] ?? "");
+    // Start with a full feed so it does not sit half empty until the first tick.
+    for (let i = 0; i < VISIBLE_ROWS; i++) pushCreatorLine(nextCreatorLine());
     syncComments(props.comments);
-    broadcastTimer = window.setInterval(() => {
-      if (document.hidden) return;
-      pushCreatorLine(nextCreatorLine());
-    }, props.intervalMs);
+    scheduleCreatorLine();
     return;
   }
 
@@ -176,7 +187,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  if (broadcastTimer !== null) window.clearInterval(broadcastTimer);
+  if (broadcastTimer !== null) window.clearTimeout(broadcastTimer);
   if (itemTimer !== null) window.clearInterval(itemTimer);
 });
 </script>
@@ -231,7 +242,7 @@ onBeforeUnmount(() => {
         aria-live="polite"
         aria-label="Public messages"
       >
-        <div v-for="row in rows" :key="row.key" class="feed-item">
+        <div v-for="row in visibleRows" :key="row.key" class="feed-item">
         <div
           class="feed-row"
           :class="{ user: row.kind === 'user', you: row.mine }"
@@ -323,9 +334,8 @@ onBeforeUnmount(() => {
 .feed {
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
+  position: relative;
   gap: 10px;
-  height: 190px;
   overflow: hidden;
 }
 
@@ -374,6 +384,22 @@ onBeforeUnmount(() => {
   transition:
     transform 450ms var(--ease-out),
     opacity 450ms var(--ease-out);
+}
+
+/* The oldest row slides up under the pinned message and disappears. */
+.stack-leave-active {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  transition:
+    transform 450ms var(--ease-out),
+    opacity 450ms var(--ease-out);
+}
+
+.stack-leave-to {
+  opacity: 0;
+  transform: translateY(-24px) scale(0.8);
 }
 
 .stack-enter-from {
@@ -439,7 +465,8 @@ onBeforeUnmount(() => {
 @media (prefers-reduced-motion: reduce) {
   .feed-row,
   .stack-move,
-  .stack-enter-active {
+  .stack-enter-active,
+  .stack-leave-active {
     transition: none;
   }
 }

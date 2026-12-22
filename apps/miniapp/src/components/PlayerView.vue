@@ -1991,27 +1991,6 @@ onBeforeUnmount(() => {
       </Transition>
     </div>
 
-    <!-- Broadcast HUD (Option B): pink goal bar + caption under the video.
-         Fill reaches 100% exactly when the preview ends and the paid show starts. -->
-    <div v-if="showGoalHud" class="stage-hud">
-      <div
-        class="goal-bar"
-        role="progressbar"
-        aria-label="Show start goal"
-        :aria-valuenow="Math.round(goalPctValue)"
-        aria-valuemin="0"
-        aria-valuemax="100"
-      >
-        <div class="goal-fill" :style="{ transform: `scaleX(${goalFill.toFixed(4)})` }" />
-        <div class="goal-content">
-          <span class="goal-icon" aria-hidden="true">◎</span>
-          <span class="goal-label">Goal: Show starts in <span>{{ fmt(remainingPreview) }}</span></span>
-          <span class="goal-pct">{{ goalPctValue.toFixed(1) }}%</span>
-        </div>
-      </div>
-      <p v-if="captionText" class="stage-caption">{{ captionText }}</p>
-    </div>
-
     <div
       class="player-bar"
       :class="{ 'bar-hidden': overlayMode && !controlsVisible, 'has-ticket': showTicket }"
@@ -2109,6 +2088,27 @@ onBeforeUnmount(() => {
         :disabled="payLoading"
         @buy="emit('price-chip')"
       />
+    </div>
+
+    <!-- Broadcast HUD (Option B): pink goal bar + caption under the video.
+         Fill reaches 100% exactly when the preview ends and the paid show starts. -->
+    <div v-if="showGoalHud" class="stage-hud">
+      <div
+        class="goal-bar"
+        role="progressbar"
+        aria-label="Show start goal"
+        :aria-valuenow="Math.round(goalPctValue)"
+        aria-valuemin="0"
+        aria-valuemax="100"
+      >
+        <div class="goal-fill" :style="{ transform: `scaleX(${goalFill.toFixed(4)})` }" />
+        <div class="goal-content">
+          <span class="goal-icon" aria-hidden="true">◎</span>
+          <span class="goal-label">Goal: Show starts in <span>{{ fmt(remainingPreview) }}</span></span>
+          <span class="goal-pct">{{ goalPctValue.toFixed(1) }}%</span>
+        </div>
+      </div>
+      <p v-if="captionText" class="stage-caption">{{ captionText }}</p>
     </div>
 
     <ActivityTicker
