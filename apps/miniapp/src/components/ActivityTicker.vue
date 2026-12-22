@@ -516,6 +516,15 @@ onBeforeUnmount(() => {
   display: inline;
 }
 
+/* Messages are view only: no tap, selection or highlight. Tabs stay tappable. */
+.feed-pinned,
+.feed {
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .feed-row,
   .stack-move,
