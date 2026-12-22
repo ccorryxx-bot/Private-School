@@ -1,131 +1,430 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import type { ActivityItem } from "../socialSeed";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import type { CommentItem } from "../api";
+import {
+  BROADCAST_INTERVAL_MS,
+  PUBLIC_FEED_CAP,
+  broadcastLines,
+  formatK,
+  seededWatchingCount,
+  type ActivityItem,
+  type BroadcastStage,
+} from "../socialSeed";
 
 const props = withDefaults(
-  defineProps<{ items: ActivityItem[]; intervalMs?: number }>(),
-  { intervalMs: 3000 },
-);
-
-const index = ref(0);
-const prevIndex = computed(() => (index.value - 1 + props.items.length) % Math.max(props.items.length, 1));
-let timer: number | null = null;
-
-watch(
-  () => props.items.length,
-  () => {
-    index.value = 0;
+  defineProps<{
+    /** Legacy catalog activity pool (CatalogView); used when there is no creator feed. */
+    items?: ActivityItem[];
+    /** Real, Worker-persisted comments (PlayerView). */
+    comments?: CommentItem[];
+    /** Creator name for broadcast rows; null = catalog activity mode. */
+    creatorName?: string | null;
+    stage?: BroadcastStage;
+    videoId?: string;
+    watchingCount?: number;
+    intervalMs?: number;
+    maxRows?: number;
+  }>(),
+  {
+    items: () => [],
+    comments: () => [],
+    creatorName: null,
+    stage: 1,
+    videoId: "",
+    intervalMs: BROADCAST_INTERVAL_MS,
+    maxRows: PUBLIC_FEED_CAP,
   },
 );
 
+type Tab = "public" | "private" | "watching";
+
+interface FeedRow {
+  key: string;
+  kind: "creator" | "user";
+  name: string;
+  text: string;
+  mine: boolean;
+  commentId?: number;
+}
+
+const tab = ref<Tab>("public");
+const rows = ref<FeedRow[]>([]);
+const feedEl = ref<HTMLElement | null>(null);
+const seenComments = new Set<number>();
+let rowSeq = 0;
+let lastCreatorText = "";
+let broadcastTimer: number | null = null;
+let itemTimer: number | null = null;
+let itemCursor = 0;
+
+const isCreatorMode = computed(() => Boolean(props.creatorName));
+const pinnedText = computed(() =>
+  props.creatorName ? (broadcastLines(props.stage)[0] ?? "") : "",
+);
+const watching = computed(
+  () => props.watchingCount ?? seededWatchingCount(props.videoId || "public"),
+);
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
+function scrollFeed(): void {
+  void nextTick(() => {
+    const el = feedEl.value;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+  });
+}
+
+function appendRow(row: FeedRow): void {
+  rows.value.push(row);
+  if (rows.value.length > props.maxRows) {
+    rows.value.splice(0, rows.value.length - props.maxRows);
+  }
+}
+
+function pushCreatorLine(text: string): void {
+  if (!text) return;
+  lastCreatorText = text;
+  appendRow({
+    key: `b-${++rowSeq}`,
+    kind: "creator",
+    name: props.creatorName ?? "Creator",
+    text,
+    mine: false,
+  });
+}
+
+function nextCreatorLine(): string {
+  const lines = broadcastLines(props.stage);
+  if (lines.length === 0) return "";
+  if (lines.length === 1) return lines[0]!;
+  const candidates = lines.filter((line) => line !== lastCreatorText);
+  return candidates[Math.floor(Math.random() * candidates.length)] ?? lines[0]!;
+}
+
+function syncComments(list: CommentItem[]): void {
+  const ids = new Set(list.map((c) => c.id));
+  const before = rows.value.length;
+  rows.value = rows.value.filter((row) => row.commentId === undefined || ids.has(row.commentId));
+  let changed = rows.value.length !== before;
+  for (const c of list) {
+    const name = c.username || "Guest";
+    if (seenComments.has(c.id)) {
+      const row = rows.value.find((r) => r.commentId === c.id);
+      if (row && (row.name !== name || row.text !== c.text)) {
+        row.name = name;
+        row.text = c.text;
+        changed = true;
+      }
+      continue;
+    }
+    seenComments.add(c.id);
+    appendRow({
+      key: `c-${c.id}`,
+      kind: "user",
+      name,
+      text: c.text,
+      mine: c.mine,
+      commentId: c.id,
+    });
+    changed = true;
+  }
+  if (changed) scrollFeed();
+}
+
+watch(
+  () => props.comments,
+  (list) => syncComments(list),
+  { deep: true },
+);
+
 onMounted(() => {
-  if (props.items.length < 2) return;
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  timer = window.setInterval(() => {
-    if (document.hidden) return;
-    index.value = (index.value + 1) % props.items.length;
-  }, props.intervalMs);
+  if (isCreatorMode.value) {
+    const lines = broadcastLines(props.stage);
+    pushCreatorLine(lines[1] ?? lines[0] ?? "");
+    syncComments(props.comments);
+    broadcastTimer = window.setInterval(() => {
+      if (document.hidden) return;
+      pushCreatorLine(nextCreatorLine());
+      scrollFeed();
+    }, props.intervalMs);
+    return;
+  }
+
+  // Catalog activity fallback: rows are the seeded recent-activity lines.
+  props.items.slice(0, props.maxRows).forEach((it, i) => {
+    appendRow({
+      key: `a-${i}`,
+      kind: "user",
+      name: it.maskedName,
+      text: it.text,
+      mine: false,
+    });
+  });
+  if (props.items.length > 0) {
+    itemCursor = props.items.length;
+    itemTimer = window.setInterval(() => {
+      if (document.hidden) return;
+      const it = props.items[itemCursor % props.items.length];
+      if (it) {
+        appendRow({
+          key: `a-${++rowSeq}`,
+          kind: "user",
+          name: it.maskedName,
+          text: it.text,
+          mine: false,
+        });
+        scrollFeed();
+      }
+      itemCursor++;
+    }, props.intervalMs);
+  }
 });
 
 onBeforeUnmount(() => {
-  if (timer !== null) window.clearInterval(timer);
+  if (broadcastTimer !== null) window.clearInterval(broadcastTimer);
+  if (itemTimer !== null) window.clearInterval(itemTimer);
 });
 </script>
 
 <template>
-  <div class="livebox" role="region" aria-label="Recent activity">
-    <div class="live-head">
-      <span class="live-dot" aria-hidden="true" />
-      <b>Recent activity</b>
-    </div>
-    <span class="sr-only" aria-live="off">{{ items[0] ? `${items[0].maskedName} ${items[0].text}` : "" }}</span>
-    <!-- Stacked in one grid cell: the box keeps the height of the longest line. -->
-    <div class="ticker-stack" aria-hidden="true">
-      <p
-        v-for="(it, i) in items"
-        :key="i"
-        class="ticker-text"
-        :class="{ 'is-active': i === index, 'is-prev': i === prevIndex }"
+  <div class="livebox public-card" role="region" aria-label="Public feed">
+    <div class="tabs" role="tablist" aria-label="Feed tabs">
+      <button
+        type="button"
+        class="tab"
+        :class="{ active: tab === 'public' }"
+        role="tab"
+        :aria-selected="tab === 'public'"
+        @click="tab = 'public'"
       >
-        {{ it.maskedName }} · {{ it.text }}
-      </p>
+        ◉ Public
+      </button>
+      <button
+        type="button"
+        class="tab"
+        :class="{ active: tab === 'private' }"
+        role="tab"
+        :aria-selected="tab === 'private'"
+        @click="tab = 'private'"
+      >
+        ◌ Private
+      </button>
+      <button
+        type="button"
+        class="tab"
+        :class="{ active: tab === 'watching' }"
+        role="tab"
+        :aria-selected="tab === 'watching'"
+        @click="tab = 'watching'"
+      >
+        👤 <span class="num">{{ formatK(watching) }}</span>
+      </button>
     </div>
+
+    <template v-if="tab === 'public'">
+      <div v-if="pinnedText" class="feed-pinned">
+        <span class="creator-badge rounded">
+          <span class="cam" aria-hidden="true">▶</span>{{ creatorName }}
+        </span>
+        <span class="feed-text">{{ pinnedText }}</span>
+      </div>
+      <div
+        ref="feedEl"
+        class="feed optB-feed"
+        role="log"
+        aria-live="polite"
+        aria-label="Public messages"
+      >
+        <div
+          v-for="row in rows"
+          :key="row.key"
+          class="feed-row"
+          :class="{ user: row.kind === 'user', you: row.mine }"
+        >
+          <template v-if="row.kind === 'creator'">
+            <span class="creator-badge rounded">
+              <span class="cam" aria-hidden="true">▶</span>{{ row.name }}
+            </span>
+            <span class="feed-text">{{ row.text }}</span>
+          </template>
+          <template v-else>
+            <span class="feed-text">
+              <span class="uname">{{ row.name }}</span>{{ row.text }}
+            </span>
+          </template>
+        </div>
+      </div>
+    </template>
+    <p v-else-if="tab === 'private'" class="tab-note">Private room opens after unlock.</p>
+    <p v-else class="tab-note">{{ formatK(watching) }} watching now.</p>
   </div>
 </template>
 
 <style scoped>
-.livebox {
+.public-card {
   background: var(--surface-deep);
   border: 2px solid rgba(255, 255, 255, 0.12);
-  border-radius: 16px;
-  padding: 10px 12px;
-  font-size: 14px;
-  line-height: 1.5;
+  border-radius: 18px;
+  padding: 10px 11px;
 }
 
-.live-head {
+.tabs {
   display: flex;
+  gap: 4px;
+  border-bottom: 2px solid rgba(255, 255, 255, 0.1);
+  margin: -2px -2px 8px;
+  padding: 0 2px;
+}
+
+.tab {
+  position: relative;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 14px;
+  gap: 5px;
+  padding: 7px 10px 9px;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--muted);
+  background: none;
+  border: none;
+  font-family: inherit;
+  cursor: pointer;
 }
 
-.live-dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--danger);
-  animation: live-pulse 1.4s ease-in-out infinite;
+.tab.active {
+  color: var(--text);
 }
 
-@keyframes live-pulse {
-  0%,
-  100% {
+.tab.active::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: -2px;
+  height: 2.5px;
+  border-radius: 3px;
+  background: var(--pink);
+}
+
+.tab .num {
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.feed-pinned {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 7px 8px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 12.5px;
+  line-height: 1.45;
+  font-weight: 600;
+}
+
+.feed {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 190px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+
+.feed::-webkit-scrollbar {
+  display: none;
+}
+
+.feed-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  font-weight: 600;
+  color: var(--text);
+  animation: feed-enter 280ms var(--ease-out);
+}
+
+@keyframes feed-enter {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
     opacity: 1;
-  }
-  50% {
-    opacity: 0.25;
+    transform: none;
   }
 }
 
-.ticker-stack {
-  display: grid;
-  margin-top: 4px;
+.creator-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px 2px 4px;
+  border-radius: 6px;
+  background: #c2183a;
+  color: var(--text);
+  font-size: 10.5px;
+  font-weight: 800;
+  margin-top: 1px;
+  white-space: nowrap;
 }
 
-.ticker-text {
-  grid-area: 1 / 1;
-  margin: 0;
-  min-height: 21px;
-  opacity: 0;
-  transform: translateY(8px);
-  transition:
-    opacity 250ms var(--ease-out),
-    transform 250ms var(--ease-out);
+.creator-badge.rounded {
+  border-radius: 99px;
 }
 
-.ticker-text.is-prev {
-  transform: translateY(-8px);
+.creator-badge .cam {
+  width: 13px;
+  height: 13px;
+  border-radius: 3px;
+  background: var(--text);
+  color: #c2183a;
+  display: inline-grid;
+  place-items: center;
+  font-size: 8px;
 }
 
-.ticker-text.is-active {
-  opacity: 1;
-  transform: none;
+.feed-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.feed-row.user .uname {
+  color: var(--orange);
+  font-weight: 800;
+  margin-right: 4px;
+}
+
+.feed-row.you .uname {
+  color: var(--lime);
+  font-weight: 800;
+  margin-right: 4px;
+}
+
+.tab-note {
+  margin: 2px 2px 4px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  font-weight: 600;
+  color: var(--muted);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ticker-text {
-    transition: none;
+  .feed-row {
+    animation: none;
   }
-}
-
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
 }
 </style>

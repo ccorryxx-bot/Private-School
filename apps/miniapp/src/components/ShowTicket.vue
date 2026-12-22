@@ -20,7 +20,7 @@ defineEmits<{ buy: [] }>();
       <span v-else><b>{{ name }}</b>'s Paid Show starts in <b>{{ clock }}</b></span>
     </p>
     <div v-if="!compact" class="track" aria-hidden="true">
-      <div class="fill" :style="{ width: `${pct}%` }" />
+      <div class="fill" :style="{ transform: `scaleX(${Math.min(100, Math.max(0, pct)) / 100})` }" />
     </div>
     <button type="button" class="buy" :disabled="disabled" @click="$emit('buy')">
       {{ compact ? "Buy" : "Buy Ticket ·" }} {{ price }}
@@ -33,6 +33,7 @@ defineEmits<{ buy: [] }>();
   margin-top: 16px;
   padding: 14px 16px;
   border-radius: 28px;
+  border: 2px solid rgba(255, 46, 126, 0.45);
   background: rgba(32, 34, 40, 0.94);
   color: #fff;
   font-size: 15px;
@@ -61,10 +62,12 @@ defineEmits<{ buy: [] }>();
   background: rgba(255, 255, 255, 0.18);
 }
 .fill {
+  width: 100%;
   height: 100%;
   border-radius: 99px;
-  background: #ff5c99;
-  transition: width 300ms linear;
+  background: linear-gradient(90deg, #ff2e7e, #ff6aa0);
+  transform-origin: left center;
+  transition: transform 320ms linear;
 }
 .buy {
   width: 100%;
@@ -72,7 +75,7 @@ defineEmits<{ buy: [] }>();
   padding: 0 14px;
   border: 0;
   border-radius: 99px;
-  background: #ff5c99;
+  background: var(--pink);
   color: #000;
   font: inherit;
   font-weight: 800;

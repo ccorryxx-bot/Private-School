@@ -843,6 +843,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       :is-pending="selected.state === 'pending'"
       :show-wall="sheetOpen && screen === 'player'"
       :can-seek="canSeek"
+      :user-name="user?.username ?? null"
       @back="onPlayerBack"
       @free-done="onFreeDone"
       @free-ended="onFreeEnded"

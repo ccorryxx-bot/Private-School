@@ -9,15 +9,26 @@ import ActiveViewers from "./ActiveViewers.vue";
 import AnimatedLock from "./AnimatedLock.vue";
 import ShowTicket from "./ShowTicket.vue";
 import TokenCoin from "./TokenCoin.vue";
+import ActivityTicker from "./ActivityTicker.vue";
 import { hapticImpact } from "../telegram";
 import { playChime, primeChime } from "../lib/chime";
-import { SOCIAL_PROOF_CONFIG } from "../socialSeed";
+import {
+  COMMENT_MAX_LEN,
+  ENTRY_STAGE_SEC,
+  SOCIAL_PROOF_CONFIG,
+  goalPct,
+  maskName,
+  selectBroadcastStage,
+} from "../socialSeed";
 import {
   ApiError,
   absUrl,
+  fetchComments,
   fetchPlay,
+  postComment,
   saveProgress,
   type CatalogVideo,
+  type CommentItem,
   type PlayInfo,
 } from "../api";
 import {
@@ -59,6 +70,8 @@ const props = defineProps<{
   /** Tester-only seek (D19): server-verified via /api/me. False/absent means
    * the seek bar does not render at all (D15/D18 behaviour unchanged). */
   canSeek?: boolean;
+  /** Verified Telegram username for the comment input ("Comment as <masked>…"). */
+  userName?: string | null;
 }>();
 const emit = defineEmits<{
   back: [];
@@ -548,6 +561,84 @@ const ticketPct = computed(
   () => (remainingPreview.value / Math.min(TICKET_LEAD_SEC, previewSec.value)) * 100,
 );
 const compactTicket = computed(() => fsMode.value !== "none" || immersive.value);
+
+/* ---------- Broadcast HUD (Option B) ---------- */
+const goalPctValue = computed(() => goalPct(remainingPreview.value, previewSec.value));
+const goalFill = computed(() => Math.min(100, Math.max(0, goalPctValue.value)) / 100);
+const showGoalHud = computed(() => !entitled.value && previewSec.value > 0);
+const captionText = computed(() => props.video.title.trim());
+
+const enterSeconds = ref(0);
+let enterTimer: number | null = null;
+const broadcastStage = computed(() =>
+  selectBroadcastStage({
+    remainingPreview: remainingPreview.value,
+    previewSec: previewSec.value,
+    entitled: entitled.value,
+    previewStarted: currentTime.value > 0,
+    enterSeconds: enterSeconds.value,
+    locked: props.showWall || props.isPending || mode.value === "blur",
+  }),
+);
+
+/* ---------- Public feed comments (Worker-enforced identity + validation) ---------- */
+const comments = ref<CommentItem[]>([]);
+const draft = ref("");
+const posting = ref(false);
+const commentError = ref("");
+let nextTempCommentId = 0;
+
+const ownName = computed(() => props.userName?.trim() || "Guest");
+const commentPlaceholder = computed(() => `Comment as ${maskName(ownName.value)}…`);
+const canSendComment = computed(() => draft.value.trim().length > 0 && !posting.value);
+
+async function loadComments(): Promise<void> {
+  try {
+    const res = await fetchComments(props.video.id);
+    comments.value = res.comments;
+  } catch {
+    // Older worker without the comments route: creator broadcasts still fill the feed.
+  }
+}
+
+async function submitComment(): Promise<void> {
+  const text = draft.value.trim().slice(0, COMMENT_MAX_LEN);
+  if (!text || posting.value) return;
+  posting.value = true;
+  commentError.value = "";
+  const tempId = --nextTempCommentId;
+  comments.value = [
+    ...comments.value,
+    {
+      id: tempId,
+      username: ownName.value,
+      text,
+      createdAt: Math.floor(Date.now() / 1000),
+      mine: true,
+    },
+  ];
+  draft.value = "";
+  try {
+    const res = await postComment(props.video.id, text);
+    // Keep the temp id so the feed row updates in place instead of duplicating.
+    comments.value = comments.value.map((c) =>
+      c.id === tempId
+        ? { ...res.comment, id: tempId, username: res.comment.username || ownName.value, mine: true }
+        : c,
+    );
+  } catch (err) {
+    comments.value = comments.value.filter((c) => c.id !== tempId);
+    if (!draft.value) draft.value = text;
+    commentError.value =
+      err instanceof ApiError && err.status === 429
+        ? "Slow down a second."
+        : err instanceof ApiError && err.status === 400
+          ? "Check that comment."
+          : "Couldn't post. Try again.";
+  } finally {
+    posting.value = false;
+  }
+}
 let chimed = false;
 watch(showTicket, (on) => {
   if (!on || chimed) return;
@@ -1624,6 +1715,15 @@ function onFullError(): void {
 
 onMounted(() => {
   void loadInitial();
+  void loadComments();
+  const enteredAt = Date.now();
+  enterTimer = window.setInterval(() => {
+    enterSeconds.value = Math.floor((Date.now() - enteredAt) / 1000);
+    if (enterSeconds.value >= ENTRY_STAGE_SEC && enterTimer !== null) {
+      window.clearInterval(enterTimer);
+      enterTimer = null;
+    }
+  }, 1000);
   if (immersive.value) startImmersive();
   document.addEventListener("fullscreenchange", syncFs);
   document.addEventListener("webkitfullscreenchange", syncFs);
@@ -1650,6 +1750,10 @@ onBeforeUnmount(() => {
   if (progressTimer !== null) {
     window.clearInterval(progressTimer);
     progressTimer = null;
+  }
+  if (enterTimer !== null) {
+    window.clearInterval(enterTimer);
+    enterTimer = null;
   }
   if (resumeTimer !== null) {
     window.clearTimeout(resumeTimer);
@@ -1885,6 +1989,26 @@ onBeforeUnmount(() => {
         </div>
       </div>
       </Transition>
+      <!-- Broadcast HUD (Option B): pink goal bar + caption overlaid on the stage.
+           Fill reaches 100% exactly when the preview ends and the paid show starts. -->
+      <div v-if="showGoalHud" class="stage-hud">
+        <div
+          class="goal-bar"
+          role="progressbar"
+          aria-label="Show start goal"
+          :aria-valuenow="Math.round(goalPctValue)"
+          aria-valuemin="0"
+          aria-valuemax="100"
+        >
+          <div class="goal-fill" :style="{ transform: `scaleX(${goalFill.toFixed(4)})` }" />
+          <div class="goal-content">
+            <span class="goal-icon" aria-hidden="true">◎</span>
+            <span class="goal-label">Goal: Show starts in <span>{{ fmt(remainingPreview) }}</span></span>
+            <span class="goal-pct">{{ goalPctValue.toFixed(1) }}%</span>
+          </div>
+        </div>
+        <p v-if="captionText" class="stage-caption">{{ captionText }}</p>
+      </div>
     </div>
 
     <div
@@ -1986,6 +2110,48 @@ onBeforeUnmount(() => {
       />
     </div>
 
+    <ActivityTicker
+      v-if="SOCIAL_PROOF_CONFIG.enabled && SOCIAL_PROOF_CONFIG.showTicker"
+      class="player-public"
+      :creator-name="profileName"
+      :stage="broadcastStage"
+      :comments="comments"
+      :video-id="video.id"
+    />
+
+    <div class="player-dock">
+      <button
+        v-if="!entitled"
+        type="button"
+        class="unlock-btn"
+        :disabled="payLoading"
+        @click="emit('price-chip')"
+      >
+        <span aria-hidden="true">🔒</span>
+        <span><span class="u-word">Unlock</span> — {{ video.price.toLocaleString("en-US") }} MMK</span>
+      </button>
+      <form class="comment-bar" @submit.prevent="submitComment">
+        <input
+          v-model="draft"
+          class="comment-input"
+          type="text"
+          :placeholder="commentPlaceholder"
+          :maxlength="COMMENT_MAX_LEN"
+          autocomplete="off"
+          enterkeyhint="send"
+          aria-label="Comment"
+        />
+        <button
+          type="submit"
+          class="send-btn"
+          :disabled="!canSendComment"
+          aria-label="Send comment"
+        >
+          ➤
+        </button>
+      </form>
+      <p v-if="commentError" class="comment-error" role="status">{{ commentError }}</p>
+    </div>
 
     <Teleport to="body">
       <Transition name="rot-hint">
@@ -2742,6 +2908,226 @@ onBeforeUnmount(() => {
 @media (prefers-reduced-motion: reduce) {
   .rot-hint-enter-active,
   .rot-hint-leave-active {
+    transition: none;
+  }
+}
+
+/* ---------- Broadcast HUD (Option B) ---------- */
+.stage-hud {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5; /* above video/watermark, below the pay wall (30) */
+  padding: 44px 10px 10px;
+  background: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.86) 55%);
+  pointer-events: none;
+}
+
+.goal-bar {
+  position: relative;
+  height: 32px;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.5);
+  border: 2px solid rgba(255, 46, 126, 0.55);
+}
+
+.goal-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, #ff2e7e, #ff6aa0);
+  transform-origin: left center;
+  transition: transform 320ms linear;
+}
+
+.goal-content {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  font-variant-numeric: tabular-nums;
+}
+
+.goal-icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.35);
+  font-size: 11px;
+}
+
+.goal-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.goal-pct {
+  margin-left: auto;
+}
+
+.stage-caption {
+  margin: 7px 2px 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  font-weight: 600;
+  color: var(--text);
+  text-shadow: 0 1px 5px rgba(0, 0, 0, 0.85);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Landscape fullscreen: the bar overlays the stage bottom, so the HUD docks to
+   the top and stays clear of the controls and the floating show ticket. */
+.player-screen.fs-overlay .stage-hud {
+  top: 0;
+  bottom: auto;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) calc(12px + var(--pad-r)) 44px calc(12px + var(--pad-l));
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.86), transparent 55%);
+}
+
+.player-public {
+  margin: 12px 16px 0;
+}
+
+.player-dock {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  margin: 0 0 calc(-16px - env(safe-area-inset-bottom, 0px));
+  padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0), #000 22%);
+}
+
+.unlock-btn {
+  width: 100%;
+  min-height: 50px;
+  border-radius: var(--radius-pill);
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  background: rgba(24, 26, 31, 0.92);
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  cursor: pointer;
+  transition:
+    transform 150ms var(--ease-out),
+    background 150ms;
+}
+
+.unlock-btn:active {
+  transform: scale(0.97);
+  background: var(--pink-soft);
+}
+
+.unlock-btn:disabled {
+  opacity: 0.6;
+}
+
+.u-word {
+  color: var(--pink);
+}
+
+.comment-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.comment-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  border-radius: var(--radius-pill);
+  border: 2px solid rgba(255, 255, 255, 0.18);
+  background: rgba(13, 14, 17, 0.92);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 0 14px;
+  outline: none;
+}
+
+.comment-input::placeholder {
+  color: rgba(255, 255, 255, 0.55);
+  font-weight: 500;
+}
+
+.comment-input:focus,
+.comment-input:focus-visible {
+  outline: none;
+  border-color: var(--pink);
+}
+
+.send-btn {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: none;
+  background: var(--pink);
+  color: #000;
+  font-size: 16px;
+  font-weight: 900;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: transform 150ms var(--ease-out);
+}
+
+.send-btn:active {
+  transform: scale(0.92);
+}
+
+.send-btn:disabled {
+  opacity: 0.45;
+}
+
+.comment-error {
+  margin: 6px 2px 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--danger);
+}
+
+/* Fullscreen modes show the stage + controls only; feed and dock stay in-page. */
+.player-screen.theatre .player-public,
+.player-screen.theatre .player-dock,
+.player-screen:fullscreen .player-public,
+.player-screen:fullscreen .player-dock,
+.player-screen:-webkit-full-screen .player-public,
+.player-screen:-webkit-full-screen .player-dock,
+.player-screen.pseudo .player-public,
+.player-screen.pseudo .player-dock,
+.player-screen.fs-overlay .player-public,
+.player-screen.fs-overlay .player-dock {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .goal-fill,
+  .unlock-btn,
+  .send-btn {
     transition: none;
   }
 }

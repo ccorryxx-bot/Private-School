@@ -11,7 +11,10 @@
   --amber-soft: rgba(255, 194, 26, 0.12);
   --lime: #a3e635;
   --pink: #ff2e7e; /* AV-LIVE brand pink (BrandLogo) */
+  --pink-soft: rgba(255, 46, 126, 0.14);
+  --orange: #f59e0b;
   --danger: #ff7a7a;
+  --muted: rgba(255, 255, 255, 0.72);
   --text: #ffffff;
   --radius-pill: 999px;
   --radius-card: 20px;

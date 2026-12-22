@@ -503,6 +503,27 @@ export function fetchPlay(videoId: string): Promise<PlayInfo> {
   return apiJson(`/api/videos/${encodeURIComponent(videoId)}/play`, { method: "POST" });
 }
 
+export interface CommentItem {
+  id: number;
+  username: string;
+  text: string;
+  createdAt: number;
+  mine: boolean;
+}
+
+/** GET /api/videos/:id/comments — latest 50 real comments, oldest first. */
+export function fetchComments(videoId: string): Promise<{ comments: CommentItem[] }> {
+  return apiJson(`/api/videos/${encodeURIComponent(videoId)}/comments`);
+}
+
+/** POST /api/videos/:id/comments — Worker validates author, 120-char limit and rate limit. */
+export function postComment(videoId: string, text: string): Promise<{ comment: CommentItem }> {
+  return apiJson(`/api/videos/${encodeURIComponent(videoId)}/comments`, {
+    method: "POST",
+    body: JSON.stringify({ text }),
+  });
+}
+
 /** Fire-and-forget resume-position save. keepalive lets it survive unmount. */
 export function saveProgress(videoId: string, positionSec: number): void {
   const headers: Record<string, string> = {

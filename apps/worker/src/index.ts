@@ -5,6 +5,11 @@ import { handleAgeConfirm, handleAuth, handleMe, handleRefresh } from "./routes/
 import { handleAdmin } from "./routes/admin";
 import { handleCreateStarOrder, handleStarOrderState, STAR_ORDER_ROUTE_RE } from "./routes/stars";
 import { handlePay, handleState, STATE_ROUTE_RE } from "./routes/payments";
+import {
+  COMMENTS_ROUTE_RE,
+  handleListComments,
+  handlePostComment,
+} from "./routes/comments";
 import { handleCreateTopup, handleTopupState, handleWallet, TOPUP_STATE_ROUTE_RE } from "./routes/wallet";
 import {
   CLIP_ROUTE_RE,
@@ -122,6 +127,10 @@ export async function handle(
       res = await handleHls(req, env, now, hlsMatch?.[1] ?? "", hlsMatch?.[2] ?? "");
     } else if (req.method === "GET" && STATE_ROUTE_RE.test(pathname)) {
       res = await handleState(req, apiEnv, now);
+    } else if (req.method === "GET" && COMMENTS_ROUTE_RE.test(pathname)) {
+      res = await handleListComments(req, apiEnv, now);
+    } else if (req.method === "POST" && COMMENTS_ROUTE_RE.test(pathname)) {
+      res = await handlePostComment(req, apiEnv, now);
     } else if (req.method === "GET" && TOPUP_STATE_ROUTE_RE.test(pathname)) {
       res = await handleTopupState(req, apiEnv, now);
     } else if (req.method === "GET" && STAR_ORDER_ROUTE_RE.test(pathname)) {

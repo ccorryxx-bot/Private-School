@@ -38,6 +38,9 @@ export const SOCIAL_PROOF_CONFIG = {
   activeViewersIntervalMs: 10000,
   tickerIntervalMs: 3000,
   promoIntervalMs: 3000,
+  /** Broadcast HUD: creator line cadence and Public feed row cap. */
+  broadcastIntervalMs: 5000,
+  publicFeedCap: 9,
 } as const;
 
 export interface VideoSocialStats {
@@ -162,6 +165,118 @@ export function getProfileSocialStats(profile: ProfileGroup): ProfileSocialStats
     rating: profile.rating ?? rating,
     ratingCount: profile.ratingCount ?? ratingCount,
   };
+}
+
+/* ---------- Broadcast HUD (Option B): goal bar, creator broadcasts, Public feed ---------- */
+
+export const COMMENT_MAX_LEN = 120;
+export const BROADCAST_INTERVAL_MS = SOCIAL_PROOF_CONFIG.broadcastIntervalMs;
+export const PUBLIC_FEED_CAP = SOCIAL_PROOF_CONFIG.publicFeedCap;
+
+/**
+ * Goal-bar fill percent: 0 at preview start, 100 exactly when the preview ends
+ * (remainingPreview hits 0 / the paid show starts). Mirrors the mockup formula
+ * `elapsed / total` = `1 - remaining / total`, clamped to 0..100.
+ */
+export function goalPct(remainingPreview: number, previewSec: number): number {
+  if (!(previewSec > 0)) return 100;
+  const remaining = Math.min(Math.max(remainingPreview, 0), previewSec);
+  return Math.min(100, Math.max(0, 100 * (1 - remaining / previewSec)));
+}
+
+/** Psychology Corner broadcast plan, grouped by player stage. No "Fan club" lines. */
+export type BroadcastStage = 1 | 2 | 3 | 4;
+
+export const BROADCAST_PLAN: Record<BroadcastStage, { label: string; lines: readonly string[] }> = {
+  1: {
+    label: "Room entry (welcome)",
+    lines: [
+      "Welcome in 😘 Stay a minute — it gets better.",
+      "You made it. I was waiting for someone like you.",
+      "New face? Good. Sit close.",
+    ],
+  },
+  2: {
+    label: "Pre-show (anticipation)",
+    lines: [
+      "Show starts in 15 min. Don't be late…",
+      "I'm getting ready. You'll want to see this.",
+      "Only the people in this room will see it live.",
+    ],
+  },
+  3: {
+    label: "Preview seconds (curiosity gap)",
+    lines: [
+      "That's only the preview 😏 The rest is… a lot.",
+      "If you liked that, wait till the show starts.",
+      "10 seconds left. Your move.",
+    ],
+  },
+  4: {
+    label: "Unlock nudge (social proof)",
+    lines: [
+      "Everyone's already inside. Come join us.",
+      "Goal is filling fast — don't miss the start.",
+      "You won't get this moment twice.",
+    ],
+  },
+};
+
+export function broadcastLines(stage: BroadcastStage): readonly string[] {
+  return BROADCAST_PLAN[stage].lines;
+}
+
+export function pickBroadcastLine(stage: BroadcastStage, rnd: () => number = Math.random): string {
+  const lines = broadcastLines(stage);
+  return lines[Math.floor(rnd() * lines.length) % lines.length] ?? lines[0]!;
+}
+
+export interface BroadcastStageInput {
+  remainingPreview: number;
+  previewSec: number;
+  entitled: boolean;
+  /** Preview playback has started (currentTime > 0). */
+  previewStarted?: boolean;
+  /** Seconds since the room opened; drives the welcome stage. */
+  enterSeconds?: number;
+  /** Paywall / pending / blurred state counts as locked even mid-preview. */
+  locked?: boolean;
+}
+
+/** Room-entry window in seconds before the pre-show / preview stage takes over. */
+export const ENTRY_STAGE_SEC = 10;
+/** Last seconds of the preview that switch to the curiosity-gap stage. */
+export const PREVIEW_STAGE_LEAD_SEC = 40;
+
+/**
+ * Picks the broadcast stage from player state:
+ * 4 = locked (wall/pending/blur, or preview finished), 1 = just entered the
+ * room, 3 = last seconds of the preview (curiosity gap), 2 = pre-show
+ * anticipation / general room chatter.
+ */
+export function selectBroadcastStage(input: BroadcastStageInput): BroadcastStage {
+  const previewSec = Math.max(0, input.previewSec);
+  const remaining = Math.max(0, input.remainingPreview);
+  if (!input.entitled && previewSec > 0 && (input.locked || remaining <= 0)) return 4;
+  if ((input.enterSeconds ?? 0) < ENTRY_STAGE_SEC) return 1;
+  if (
+    !input.entitled &&
+    input.previewStarted &&
+    previewSec > 0 &&
+    remaining > 0 &&
+    remaining <= PREVIEW_STAGE_LEAD_SEC
+  ) {
+    return 3;
+  }
+  return 2;
+}
+
+/** Deterministic watching count for the Public feed's watching tab. */
+export function seededWatchingCount(videoId: string): number {
+  const rnd = seededRng(`watching:${videoId}`);
+  const min = SOCIAL_PROOF_CONFIG.activeViewersMin;
+  const max = SOCIAL_PROOF_CONFIG.activeViewersMax;
+  return Math.round(min + rnd() * (max - min));
 }
 
 /* ---------- "On Show" rotation (UI-only seed) ---------- */
