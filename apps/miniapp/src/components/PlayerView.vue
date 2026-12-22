@@ -1989,26 +1989,27 @@ onBeforeUnmount(() => {
         </div>
       </div>
       </Transition>
-      <!-- Broadcast HUD (Option B): pink goal bar + caption overlaid on the stage.
-           Fill reaches 100% exactly when the preview ends and the paid show starts. -->
-      <div v-if="showGoalHud" class="stage-hud">
-        <div
-          class="goal-bar"
-          role="progressbar"
-          aria-label="Show start goal"
-          :aria-valuenow="Math.round(goalPctValue)"
-          aria-valuemin="0"
-          aria-valuemax="100"
-        >
-          <div class="goal-fill" :style="{ transform: `scaleX(${goalFill.toFixed(4)})` }" />
-          <div class="goal-content">
-            <span class="goal-icon" aria-hidden="true">◎</span>
-            <span class="goal-label">Goal: Show starts in <span>{{ fmt(remainingPreview) }}</span></span>
-            <span class="goal-pct">{{ goalPctValue.toFixed(1) }}%</span>
-          </div>
+    </div>
+
+    <!-- Broadcast HUD (Option B): pink goal bar + caption under the video.
+         Fill reaches 100% exactly when the preview ends and the paid show starts. -->
+    <div v-if="showGoalHud" class="stage-hud">
+      <div
+        class="goal-bar"
+        role="progressbar"
+        aria-label="Show start goal"
+        :aria-valuenow="Math.round(goalPctValue)"
+        aria-valuemin="0"
+        aria-valuemax="100"
+      >
+        <div class="goal-fill" :style="{ transform: `scaleX(${goalFill.toFixed(4)})` }" />
+        <div class="goal-content">
+          <span class="goal-icon" aria-hidden="true">◎</span>
+          <span class="goal-label">Goal: Show starts in <span>{{ fmt(remainingPreview) }}</span></span>
+          <span class="goal-pct">{{ goalPctValue.toFixed(1) }}%</span>
         </div>
-        <p v-if="captionText" class="stage-caption">{{ captionText }}</p>
       </div>
+      <p v-if="captionText" class="stage-caption">{{ captionText }}</p>
     </div>
 
     <div
@@ -2914,13 +2915,7 @@ onBeforeUnmount(() => {
 
 /* ---------- Broadcast HUD (Option B) ---------- */
 .stage-hud {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 5; /* above video/watermark, below the pay wall (30) */
-  padding: 44px 10px 10px;
-  background: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.86) 55%);
+  padding: 10px 16px 0;
   pointer-events: none;
 }
 
@@ -2994,6 +2989,10 @@ onBeforeUnmount(() => {
 /* Landscape fullscreen: the bar overlays the stage bottom, so the HUD docks to
    the top and stays clear of the controls and the floating show ticket. */
 .player-screen.fs-overlay .stage-hud {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 5;
   top: 0;
   bottom: auto;
   padding: calc(10px + env(safe-area-inset-top, 0px)) calc(12px + var(--pad-r)) 44px calc(12px + var(--pad-l));

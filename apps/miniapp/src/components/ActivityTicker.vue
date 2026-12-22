@@ -334,18 +334,13 @@ onBeforeUnmount(() => {
 .feed {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  max-height: 190px;
-  overflow-y: auto;
-  scrollbar-width: none;
-  overscroll-behavior: contain;
-}
-
-.feed::-webkit-scrollbar {
-  display: none;
+  gap: 12px;
+  max-height: 210px;
+  overflow: hidden;
 }
 
 .feed-row {
+  flex-shrink: 0;
   display: flex;
   align-items: flex-start;
   gap: 6px;
