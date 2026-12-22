@@ -47,6 +47,13 @@ const METHODS = [
 
 const method = ref<Method | null>(props.manualPay ? null : "stars");
 const copied = ref(false);
+/** D76: wallet top up is two pages, packs first. A video payment has a fixed price, so it skips to pay. */
+const step = ref<"packs" | "pay">(props.mode === "wallet" ? "packs" : "pay");
+
+function onBack(): void {
+  if (props.mode === "wallet" && step.value === "pay") step.value = "packs";
+  else emit("back");
+}
 let copiedTimer: number | null = null;
 
 const current = computed(() => METHODS.find((m) => m.id === method.value) ?? null);
@@ -119,7 +126,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="screen topup">
     <header class="topup-head">
-      <button type="button" class="back-circle" aria-label="Back" @click="emit('back')">
+      <button type="button" class="back-circle" aria-label="Back" @click="onBack">
         <Icon name="back" :size="26" />
       </button>
       <h2 class="topup-title">{{ mode === "video" ? "Pay" : "Top Up" }}</h2>
@@ -141,7 +148,16 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <TokenPacks v-if="mode === 'wallet'" v-model="amount" />
+    <template v-if="step === 'packs'">
+      <TokenPacks v-model="amount" />
+      <div class="packs-foot">
+        <AppButton variant="primary" block @click="step = 'pay'">
+          Continue · {{ Number(amount).toLocaleString("en-US") }} MMK
+        </AppButton>
+      </div>
+    </template>
+
+    <template v-else>
 
     <div v-if="manualPay" class="method-switch" role="group" aria-label="Payment method">
       <button
@@ -256,10 +272,16 @@ onBeforeUnmount(() => {
         </p>
       </div>
     </form>
+    </template>
   </div>
 </template>
 
 <style scoped>
+.packs-foot {
+  margin-top: auto;
+  padding-bottom: 8px;
+}
+
 .topup {
   padding-top: 12px;
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TokenCoin from "./TokenCoin.vue";
 import { balanceTokens } from "../lib/tokens";
 import { computed } from "vue";
 import BrandLogo from "./BrandLogo.vue";
@@ -114,7 +115,7 @@ function onKeydown(event: KeyboardEvent, p: ProfileGroup): void {
     <div class="profiles-header">
       <h1 class="brand-heading"><BrandLogo /></h1>
       <button type="button" class="chip balance-chip" @click="emit('topup')">
-        <Icon name="wallet" :size="16" />
+        <TokenCoin :size="24" beat />
         <span>{{ balanceTokens(props.balanceMmk) }} Token</span>
       </button>
     </div>
@@ -383,7 +384,7 @@ function onKeydown(event: KeyboardEvent, p: ProfileGroup): void {
 
 .profile-label-chip {
   position: absolute;
-  top: 8px;
+  bottom: 8px;
   left: 8px;
   display: inline-flex;
   align-items: center;
@@ -399,10 +400,10 @@ function onKeydown(event: KeyboardEvent, p: ProfileGroup): void {
   white-space: nowrap;
 }
 
-/* Sits under the label chip. Solid fill so it reads at a glance over any picture. */
+/* Top-left corner (D76). Solid fill so it reads at a glance over any picture. */
 .profile-free-chip {
   position: absolute;
-  top: 40px;
+  top: 8px;
   left: 8px;
   font-size: 11px;
   font-weight: 900;

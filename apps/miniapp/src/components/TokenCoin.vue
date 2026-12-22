@@ -3,7 +3,8 @@ defineProps<{ size?: number; beat?: boolean }>();
 </script>
 
 <template>
-  <svg class="coin" :width="size ?? 20" :height="size ?? 20" viewBox="0 0 96 96" aria-hidden="true">
+  <svg class="coin" :class="{ live: beat }" :width="size ?? 20" :height="size ?? 20" viewBox="0 0 96 96" aria-hidden="true">
+    <circle v-if="beat" class="ring" cx="48" cy="48" r="44" fill="none" stroke="#FF2D78" stroke-width="5" />
     <circle cx="48" cy="48" r="44" fill="#FF2D78" />
     <circle cx="48" cy="48" r="37" fill="#C9165A" />
     <g :class="{ beat }">
@@ -14,8 +15,11 @@ defineProps<{ size?: number; beat?: boolean }>();
 </template>
 
 <style scoped>
-.coin { flex: none; vertical-align: middle; }
-.beat { transform-origin: 48px 48px; animation: beat 3s ease-in-out infinite; }
-@keyframes beat { 15% { transform: scale(1.07); } 30% { transform: scale(1); } }
-@media (prefers-reduced-motion: reduce) { .beat { animation: none; } }
+.coin { flex: none; vertical-align: middle; overflow: visible; }
+.beat, .ring { transform-origin: 48px 48px; }
+.beat { animation: beat 2s ease-in-out infinite; }
+.ring { opacity: 0; animation: ring 2s ease-out infinite; }
+@keyframes beat { 12% { transform: scale(1.18); } 24% { transform: scale(1); } 36% { transform: scale(1.12); } 48% { transform: scale(1); } }
+@keyframes ring { 0% { transform: scale(1); opacity: 0.9; } 60%, 100% { transform: scale(1.4); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .beat, .ring { animation: none; } }
 </style>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TokenCoin from "./TokenCoin.vue";
 import { balanceTokens, priceTokens } from "../lib/tokens";
 import { computed, ref, onBeforeUnmount } from "vue";
 import Icon from "./Icon.vue";
@@ -164,7 +165,7 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${priceTokens(firstVide
         <h1 class="screen-title">{{ props.title }}</h1>
       </div>
       <button type="button" class="chip balance-chip" @click="emit('topup')">
-        <Icon name="wallet" :size="16" />
+        <TokenCoin :size="24" beat />
         <span>{{ balanceTokens(props.balanceMmk) }} Token</span>
       </button>
     </div>
