@@ -15,6 +15,17 @@ export const TOPUP_MAX_MMK = 1_000_000;
 
 const TOPUP_RATE_WINDOW_SEC = 60;
 
+/** D75 token packs: [MMK paid, MMK credited]. 1 token = 300 MMK. Keep in step with miniapp lib/tokens.ts. */
+const PACK_CREDITS: readonly (readonly [number, number])[] = [
+  [25_500, 27_000], [54_000, 60_000], [127_500, 150_000], [240_000, 300_000],
+];
+
+/** Server-side bonus. A Stars payment rounds up, so up to 79 MMK above a pack price still matches. */
+export function creditFor(paidMmk: number): number {
+  const pack = PACK_CREDITS.find(([price]) => paidMmk >= price && paidMmk < price + 80);
+  return pack ? pack[1] + (paidMmk - pack[0]) : paidMmk;
+}
+
 /** A pending top-up/payment nobody decided within this long is auto-cancelled (D33). */
 export const TOPUP_EXPIRY_SEC = 10 * 60;
 
@@ -319,11 +330,13 @@ export async function decideTopup(
     return { ok: true, row, balanceAfterMmk: null, purchase: null };
   }
 
+  // A direct video payment gets no pack bonus.
+  const credit = row.video_id ? row.amount_mmk : creditFor(row.amount_mmk);
   const credited = await db
     .prepare(
       `UPDATE users SET balance_mmk = balance_mmk + ?2 WHERE tg_id = ?1 RETURNING balance_mmk`,
     )
-    .bind(row.tg_id, row.amount_mmk)
+    .bind(row.tg_id, credit)
     .first<{ balance_mmk: number }>();
   const balanceAfter = credited?.balance_mmk ?? 0;
   await db
@@ -331,7 +344,7 @@ export async function decideTopup(
       `INSERT INTO wallet_entries (tg_id, kind, amount_mmk, balance_after_mmk, ref_type, ref_id, created_at)
        VALUES (?1, 'topup', ?2, ?3, 'topup', ?4, ?5)`,
     )
-    .bind(row.tg_id, row.amount_mmk, balanceAfter, row.id, now)
+    .bind(row.tg_id, credit, balanceAfter, row.id, now)
     .run();
 
   if (!row.video_id) return { ok: true, row, balanceAfterMmk: balanceAfter, purchase: null };
@@ -484,16 +497,17 @@ export const findStarOrder = (db: D1Database, id: number) =>
 
 /** Ledger, balance and status flip in one transaction; a redelivered update is a no-op. */
 export async function settleStarOrder(db: D1Database, order: StarOrder, chargeId: string, now: number): Promise<void> {
+  const credit = order.video_id ? order.amount_mmk : creditFor(order.amount_mmk);
   await db.batch([
     db.prepare(
       `INSERT INTO wallet_entries (tg_id, kind, amount_mmk, balance_after_mmk, ref_type, ref_id, created_at)
-       SELECT o.tg_id, 'topup', o.amount_mmk, u.balance_mmk + o.amount_mmk, 'star_order', o.id, ?2
+       SELECT o.tg_id, 'topup', ?3, u.balance_mmk + ?3, 'star_order', o.id, ?2
        FROM star_orders o JOIN users u ON u.tg_id = o.tg_id WHERE o.id = ?1 AND o.status = 'created'`,
-    ).bind(order.id, now),
+    ).bind(order.id, now, credit),
     db.prepare(
       `UPDATE users SET balance_mmk = balance_mmk + ?2 WHERE tg_id = ?3
        AND EXISTS (SELECT 1 FROM star_orders WHERE id = ?1 AND status = 'created')`,
-    ).bind(order.id, order.amount_mmk, order.tg_id),
+    ).bind(order.id, credit, order.tg_id),
     db.prepare(
       `UPDATE star_orders SET status = 'paid', charge_id = ?2, paid_at = ?3 WHERE id = ?1 AND status = 'created'`,
     ).bind(order.id, chargeId, now),

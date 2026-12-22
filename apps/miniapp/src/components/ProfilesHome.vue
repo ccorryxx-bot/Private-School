@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { balanceTokens } from "../lib/tokens";
 import { computed } from "vue";
 import BrandLogo from "./BrandLogo.vue";
 import Icon from "./Icon.vue";
@@ -114,7 +115,7 @@ function onKeydown(event: KeyboardEvent, p: ProfileGroup): void {
       <h1 class="brand-heading"><BrandLogo /></h1>
       <button type="button" class="chip balance-chip" @click="emit('topup')">
         <Icon name="wallet" :size="16" />
-        <span>လက်ကျန် {{ props.balanceMmk.toLocaleString("en-US") }} MMK</span>
+        <span>{{ balanceTokens(props.balanceMmk) }} Token</span>
       </button>
     </div>
 

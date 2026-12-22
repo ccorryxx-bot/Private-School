@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { priceTokens } from "../lib/tokens";
 import Icon from "./Icon.vue";
 import { absUrl, type CatalogVideo } from "../api";
 import { formatK, getVideoSocialStats } from "../socialSeed";
@@ -7,7 +8,7 @@ const props = defineProps<{ videos: CatalogVideo[] }>();
 const emit = defineEmits<{ open: [video: CatalogVideo] }>();
 
 function metaLine(v: CatalogVideo): string {
-  return `${formatK(getVideoSocialStats(v).views)} views · ${v.access === "free" ? "FREE" : `${v.price.toLocaleString("en-US")} MMK`}`;
+  return `${formatK(getVideoSocialStats(v).views)} views · ${v.access === "free" ? "FREE" : `${priceTokens(v.price)} Token`}`;
 }
 </script>
 

@@ -139,7 +139,7 @@ const ACTIVITY_SEED: ActivitySeedEntry[] = [
 
 export function buildActivityItems(video: CatalogVideo): ActivityItem[] {
   return ACTIVITY_SEED.map((e) => {
-    const amount = e.withAmount ? ` ${video.price.toLocaleString("en-US")} MMK` : "";
+    const amount = e.withAmount ? ` ${Math.ceil(video.price / 300)} Token` : "";
     return {
       maskedName: maskName(e.name),
       // Short English line: "bought 5,999 MMK · 2 min ago" (the title is left out on purpose).

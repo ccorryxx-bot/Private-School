@@ -7,6 +7,9 @@ import { absUrl } from "../api";
 import { copyText, hapticError, hapticSelection, hapticSuccess, showAlert } from "../telegram";
 import type { PaidState, PaymentInfo, TopupProvider } from "../api";
 import StarsPay from "./StarsPay.vue";
+import TokenPacks from "./TokenPacks.vue";
+import TokenCoin from "./TokenCoin.vue";
+import { priceTokens } from "../lib/tokens";
 import starsLogo from "../assets/pay/stars.webp";
 import kbzLogo from "../assets/pay/kbz.webp";
 import waveLogo from "../assets/pay/wave.webp";
@@ -58,7 +61,7 @@ const number = computed(() => {
  * anything else is typed or pasted. Cosmetic only: the Worker enforces it again (txn_digits_only).
  * Whitespace is dropped silently (a pasted receipt often carries a trailing space).
  */
-const NUMBER_ONLY_MSG = "Number သာ ထည့်ပါ";
+const NUMBER_ONLY_MSG = "Numbers only";
 const ALERT_GAP_MS = 1500;
 let lastAlertAt = 0;
 
@@ -120,7 +123,7 @@ onBeforeUnmount(() => {
         <Icon name="back" :size="26" />
       </button>
       <h2 class="topup-title">{{ mode === "video" ? "Pay" : "Top Up" }}</h2>
-      <span class="balance-chip" :aria-label="`လက်ကျန် ${balanceText}`">{{ balanceText }}</span>
+      <span class="balance-chip" :aria-label="`Balance ${balanceText}`"><TokenCoin :size="18" />&nbsp;{{ balanceText }}</span>
     </header>
 
     <!-- D71: what is being bought. Poster first, the silent clip fades in over it. -->
@@ -133,10 +136,12 @@ onBeforeUnmount(() => {
       <div class="order-info">
         <p class="order-title">{{ videoTitle }}</p>
         <p v-if="fixedAmount !== null" class="order-price">
-          {{ fixedAmount.toLocaleString("en-US") }} MMK
+          {{ priceTokens(fixedAmount) }} Token
         </p>
       </div>
     </div>
+
+    <TokenPacks v-if="mode === 'wallet'" v-model="amount" />
 
     <div v-if="manualPay" class="method-switch" role="group" aria-label="Payment method">
       <button
@@ -162,7 +167,7 @@ onBeforeUnmount(() => {
     >
       <img :src="starsLogo" alt="" width="36" height="36" />
       <span class="stars-name">Telegram Stars</span>
-      <small>50 stars = 4,000 MMK</small>
+      <small>1 ⭐ = 80 MMK</small>
     </button>
 
     <p v-if="!method" class="topup-hint">Select a payment method to continue</p>
@@ -170,7 +175,7 @@ onBeforeUnmount(() => {
     <StarsPay
       v-else-if="method === 'stars'"
       :video-id="mode === 'video' ? videoId : null"
-      :price="fixedAmount"
+      :price="mode === 'video' ? fixedAmount : Number(amount)"
       @paid="emit('paid', $event)"
     />
 
@@ -185,7 +190,7 @@ onBeforeUnmount(() => {
           <div class="number-card rise d2">
             <div class="number-main">
               <span class="field-label">{{ current.name }} number</span>
-              <p class="number-text">{{ number || "အချက်အလက် မရှိသေးဘူး" }}</p>
+              <p class="number-text">{{ number || "Not available yet" }}</p>
             </div>
             <button
               type="button"
@@ -211,22 +216,11 @@ onBeforeUnmount(() => {
         </div>
         <div class="step-body">
           <h3 class="step-title rise d3">Confirm your payment</h3>
-          <div v-if="mode === 'video' && fixedAmount !== null" class="rise d4">
-            <span class="field-label">ပမာဏ (MMK)</span>
-            <div class="fixed-amount">{{ fixedAmount.toLocaleString("en-US") }} MMK</div>
-          </div>
-          <div v-else class="rise d4">
-            <label class="field-label" for="topup-amount">ပမာဏ (MMK)</label>
-            <input
-              id="topup-amount"
-              v-model="amount"
-              class="text-input"
-              type="text"
-              inputmode="numeric"
-              autocomplete="off"
-              spellcheck="false"
-              placeholder="5000"
-            />
+          <div class="rise d4">
+            <span class="field-label">You pay</span>
+            <div class="fixed-amount">
+              {{ Number(mode === "video" ? fixedAmount : amount).toLocaleString("en-US") }} MMK
+            </div>
           </div>
           <div class="rise d5">
             <label class="field-label" for="topup-txn">Payment Txn ID</label>
@@ -239,7 +233,7 @@ onBeforeUnmount(() => {
               maxlength="64"
               autocomplete="off"
               spellcheck="false"
-              placeholder="ပြေစာ ၅ လုံးထည့်ပါ"
+              placeholder="Last 5 digits of receipt"
               @input="onTxnInput"
               @compositionend="onTxnInput"
             />
@@ -281,8 +275,8 @@ onBeforeUnmount(() => {
   flex: none;
   display: grid;
   place-items: center;
-  width: 48px;
-  height: 48px;
+  width: 40px;
+  height: 40px;
   padding: 0;
   border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.18);
@@ -298,7 +292,7 @@ onBeforeUnmount(() => {
 .topup-title {
   flex: 1;
   margin: 0;
-  font-size: 30px;
+  font-size: 22px;
   font-weight: 700;
   line-height: 1.2;
 }

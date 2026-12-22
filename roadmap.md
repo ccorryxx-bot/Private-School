@@ -504,3 +504,5 @@ Motion must stay readable while detail must not.
 **D40 (2026-12-17): Admins exempt from `protect_content`.** Applies to new messages only. The mini app cannot block screen recording: it is a web page, and Telegram Android's bot WebView does not handle protected media (DRM), per its master source.
 
 **D50 (2026-12-18): Content guard in the mini app.** No text selection, copy or cut, no long-press menu, no drag, and no image/video download popup inside the WebView. Done by CSS on the roots (`user-select`, `-webkit-touch-callout`), `pointer-events: none` on `img`/`video`, `controlslist="nodownload noremoteplayback"` plus PiP/remote-playback off on both player videos, and capture-phase `contextmenu`/`selectstart`/`dragstart`/`copy`/`cut` blockers in `src/lib/contentGuard.ts`. Inputs (amount, txn id) are exempt. UX deterrent only, not security: the Worker paywall stays the real control. Verify on device (Telegram Android and iOS WebView).
+
+**D75 (2026-12-22): Token display and packs.** 1 token = 300 MMK. Ledger stays MMK (no migration). Pack bonus is applied by the Worker (`creditFor`). Coin: Heart Play. Top Up copy is English.

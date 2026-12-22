@@ -8,6 +8,7 @@ import { SOCIAL_PROOF_CONFIG, resolveOnShowIds, setServerOnShowEnabled } from ".
 import AgeGate from "./components/AgeGate.vue";
 import AppButton from "./components/AppButton.vue";
 import TopupView from "./components/TopupView.vue";
+import { balanceTokens, priceTokens } from "./lib/tokens";
 import AlertToast from "./components/AlertToast.vue";
 import Icon from "./components/Icon.vue";
 import {
@@ -196,7 +197,7 @@ const wallProfilePicUrl = computed(
 );
 
 function fmtPrice(v: CatalogVideo): string {
-  return `${v.price.toLocaleString("en-US")} ${v.currency}`;
+  return `${priceTokens(v.price)} Token`;
 }
 
 async function loadCatalog(): Promise<void> {
@@ -318,7 +319,7 @@ async function onAgeConfirm(): Promise<void> {
       gateOpen.value = false;
       screen.value = "banned";
     } else {
-      ageError.value = "မဖြစ်မြောက်ဘူး။ ပြန်ကြိုးစားပါ";
+      ageError.value = "Something went wrong. Try again";
     }
   }
 }
@@ -489,14 +490,14 @@ async function onSubmitBuy(): Promise<void> {
     await playerRef.value?.unlock();
   } catch (err) {
     if (!(err instanceof ApiError)) {
-      payError.value = "မဖြစ်မြောက်ဘူး။ ပြန်ကြိုးစားပါ";
+      payError.value = "Something went wrong. Try again";
       hapticError();
       return;
     }
     switch (err.code) {
       case "insufficient_balance":
         if (typeof err.balanceMmk === "number") balanceMmk.value = err.balanceMmk;
-        payError.value = "လက်ကျန် မလုံလောက်ဘူး";
+        payError.value = "Not enough tokens";
         break;
       case "show_over":
         payError.value = "The show is over now, but maybe you'll catch it next time.";
@@ -515,7 +516,7 @@ async function onSubmitBuy(): Promise<void> {
           await playerRef.value?.unlock();
           return;
         }
-        payError.value = "ပေးချေမှု ပွင့်နေဆဲပါ";
+        payError.value = "A payment is still open";
         break;
       case "banned":
         screen.value = "banned";
@@ -527,16 +528,12 @@ async function onSubmitBuy(): Promise<void> {
         payError.value = "ဗီဒီယို မတွေ့ဘူး";
         break;
       default:
-        payError.value = "မဖြစ်မြောက်ဘူး။ ပြန်ကြိုးစားပါ";
+        payError.value = "Something went wrong. Try again";
     }
     hapticError();
   } finally {
     payLoading.value = false;
   }
-}
-
-function fmtMmk(n: number): string {
-  return `${n.toLocaleString("en-US")} MMK`;
 }
 
 function stopTopupPolling(): void {
@@ -596,13 +593,13 @@ async function onSubmitTopup(provider: TopupProvider): Promise<void> {
   const txnId = topupTxn.value.trim();
   if (!txnId) {
     hapticError();
-    showAlert("ပြေစာ iD ထည့်သွင်းပါ");
+    showAlert("Enter the receipt ID");
     return;
   }
   // KBZ Pay / Wave receipts are numbers only (the Worker checks again: txn_digits_only).
   if (!/^\d+$/.test(txnId)) {
     hapticError();
-    showAlert("Number သာ ထည့်ပါ");
+    showAlert("Numbers only");
     return;
   }
   const video = topupMode.value === "video" ? selected.value : null;
@@ -610,7 +607,7 @@ async function onSubmitTopup(provider: TopupProvider): Promise<void> {
   if (!video) {
     amount = Number(topupAmount.value.replace(/[,\s]/g, ""));
     if (!Number.isInteger(amount) || amount < TOPUP_MIN_MMK || amount > TOPUP_MAX_MMK) {
-      topupError.value = `${TOPUP_MIN_MMK.toLocaleString("en-US")} မှ ${TOPUP_MAX_MMK.toLocaleString("en-US")} MMK ကြား ထည့်ပါ`;
+      topupError.value = `Choose a token pack`;
       hapticError();
       return;
     }
@@ -627,28 +624,28 @@ async function onSubmitTopup(provider: TopupProvider): Promise<void> {
     startTopupPolling();
   } catch (err) {
     if (!(err instanceof ApiError)) {
-      topupError.value = "မဖြစ်မြောက်ဘူး။ ပြန်ကြိုးစားပါ";
+      topupError.value = "Something went wrong. Try again";
       hapticError();
       return;
     }
     switch (err.code) {
       case "duplicate_txn":
-        topupError.value = "ဒီ txn id ကို သုံးပြီးသားပါ။ တခြား id ထည့်ပါ";
+        topupError.value = "This Txn ID was already used";
         break;
       case "bad_amount":
-        topupError.value = "ပမာဏ မမှန်ဘူး";
+        topupError.value = "Invalid amount";
         break;
       case "bad_txn_id":
-        topupError.value = "txn id ပုံစံ မမှန်ဘူး";
+        topupError.value = "Invalid Txn ID";
         break;
       case "txn_digits_only":
-        topupError.value = "Number သာ ထည့်ပါ";
+        topupError.value = "Numbers only";
         break;
       case "rate_limited":
-        topupError.value = "ခဏစောင့်ပြီး ပြန်ကြိုးစားပါ";
+        topupError.value = "Please wait and try again";
         break;
       case "already_pending":
-        topupError.value = "ဒီဗီဒီယိုအတွက် တောင်းဆိုမှု စစ်ဆေးနေဆဲပါ";
+        topupError.value = "Your request is still being checked";
         break;
       case "already_open":
         if (err.state === "active" && video) {
@@ -658,7 +655,7 @@ async function onSubmitTopup(provider: TopupProvider): Promise<void> {
           await playerRef.value?.unlock();
           return;
         }
-        topupError.value = "ပေးချေမှု ပွင့်နေဆဲပါ";
+        topupError.value = "A payment is still open";
         break;
       case "banned":
         screen.value = "banned";
@@ -667,7 +664,7 @@ async function onSubmitTopup(provider: TopupProvider): Promise<void> {
         goReopen();
         return;
       default:
-        topupError.value = "မဖြစ်မြောက်ဘူး။ ပြန်ကြိုးစားပါ";
+        topupError.value = "Something went wrong. Try again";
     }
     hapticError();
   } finally {
@@ -863,13 +860,13 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       <div class="screen">
         <div class="center-col">
           <div class="state-icon-pill"><Icon name="clock" :size="40" /></div>
-          <h2 class="state-title">လက်ခံရရှိပြီ။ စစ်ဆေးနေသည်။</h2>
-          <p class="state-text">admin အတည်ပြုပြီးရင် အလိုအလျောက် ဆက်ကြည့်နိုင်မည်</p>
+          <h2 class="state-title">Payment received. Checking.</h2>
+          <p class="state-text">Playback resumes after admin confirms</p>
           <div class="progress-pill waiting-pill">
             <div class="progress-pill-fill" />
-            <div class="progress-pill-label">စစ်ဆေးနေသည်</div>
+            <div class="progress-pill-label">Checking</div>
           </div>
-          <AppButton variant="ghost" @click="stopPolling(); screen = 'player'">နောက်သို့</AppButton>
+          <AppButton variant="ghost" @click="stopPolling(); screen = 'player'">Back</AppButton>
         </div>
       </div>
     </div>
@@ -880,7 +877,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     v-else-if="screen === 'topup'"
     v-model:amount="topupAmount"
     v-model:txn="topupTxn"
-    :balance-text="fmtMmk(balanceMmk)"
+    :balance-text="`${balanceTokens(balanceMmk)} Token`"
     :payment-info="paymentInfo"
     :loading="topupLoading"
     :error="topupError"
@@ -900,15 +897,15 @@ bot ကနေပြန်ဖွင့်ပါ</p>
   <div v-else-if="screen === 'topup-waiting'" class="screen">
     <div class="center-col">
       <div class="state-icon-pill"><Icon name="clock" :size="40" /></div>
-      <h2 class="state-title">လက်ခံရရှိပြီ။ စစ်ဆေးနေသည်</h2>
+      <h2 class="state-title">Payment received. Checking</h2>
       <p class="state-text">
-        {{ topupMode === "video" ? "admin အတည်ပြုပြီးရင် ဗီဒီယိုကို ဆက်ကြည့်နိုင်မည်" : "admin အတည်ပြုပြီးရင် လက်ကျန်ထဲ ထည့်ပေးမည်" }}
+        {{ topupMode === "video" ? "Your video opens after admin confirms" : "Tokens are added after admin confirms" }}
       </p>
       <div class="progress-pill waiting-pill">
         <div class="progress-pill-fill" />
-        <div class="progress-pill-label">စစ်ဆေးနေသည်</div>
+        <div class="progress-pill-label">Checking</div>
       </div>
-      <AppButton variant="ghost" @click="exitTopup">နောက်သို့</AppButton>
+      <AppButton variant="ghost" @click="exitTopup">Back</AppButton>
     </div>
   </div>
 
@@ -921,7 +918,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
 ထပ်ကြိုးစားနိုင်သည်</p>
       <div class="stack">
         <AppButton variant="primary" block @click="openBuySheet">ထပ်ကြိုးစားပါ · {{ fmtPrice(selected) }}</AppButton>
-        <AppButton variant="ghost" block @click="backToCatalog">နောက်သို့</AppButton>
+        <AppButton variant="ghost" block @click="backToCatalog">Back</AppButton>
       </div>
     </div>
   </div>
@@ -934,7 +931,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       <p class="state-text">ထပ်ကြည့်ရန် ပြန်ဝယ်ပါ</p>
       <div class="stack">
         <AppButton variant="primary" block @click="openBuySheet">ထပ်ဝယ်ရန် · {{ fmtPrice(selected) }}</AppButton>
-        <AppButton variant="ghost" block @click="backToCatalog">နောက်သို့</AppButton>
+        <AppButton variant="ghost" block @click="backToCatalog">Back</AppButton>
       </div>
     </div>
   </div>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { balanceTokens } from "../lib/tokens";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "./Icon.vue";
 import AppButton from "./AppButton.vue";
@@ -1869,7 +1870,7 @@ onBeforeUnmount(() => {
             </button>
             <p v-if="payError" class="wall-error">{{ payError }}</p>
             <p class="wall-balance">
-              လက်ကျန် · {{ balanceMmk.toLocaleString("en-US") }} MMK
+              Balance · {{ balanceTokens(balanceMmk) }} Token
             </p>
             <button type="button" class="wall-dismiss" @click="emit('later')">နောက်မှ ကြည့်မည်</button>
           </template>

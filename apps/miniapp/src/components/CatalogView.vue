@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { balanceTokens, priceTokens } from "../lib/tokens";
 import { computed, ref, onBeforeUnmount } from "vue";
 import Icon from "./Icon.vue";
 import AnimatedLock from "./AnimatedLock.vue";
@@ -144,7 +145,7 @@ const ctaLabel = computed(() => {
 
 // Locked state: "Unlock" (pink) + the price, shown as two spans in the template.
 const ctaLocked = computed(() => firstVideo.value?.state === "locked" && firstVideo.value.access !== "free");
-const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.price.toLocaleString("en-US")} MMK` : ""));
+const ctaPrice = computed(() => (firstVideo.value ? `— ${priceTokens(firstVideo.value.price)} Token` : ""));
 </script>
 
 <template>
@@ -164,7 +165,7 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${firstVideo.value.pric
       </div>
       <button type="button" class="chip balance-chip" @click="emit('topup')">
         <Icon name="wallet" :size="16" />
-        <span>လက်ကျန် {{ props.balanceMmk.toLocaleString("en-US") }} MMK</span>
+        <span>{{ balanceTokens(props.balanceMmk) }} Token</span>
       </button>
     </div>
 
