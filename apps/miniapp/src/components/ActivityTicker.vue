@@ -493,16 +493,23 @@ onBeforeUnmount(() => {
   -webkit-line-clamp: 1;
 }
 
-/* Landscape column is narrow: text flows under the name instead of beside it. */
+/* Landscape: one line per row; only a long newest line may wrap under the name. */
 :global(.player-screen.fs-overlay .compact .feed-row) {
   display: block;
-  max-height: 37px;
+  max-height: 35px;
   overflow: hidden;
+  font-size: 11px;
+}
+
+:global(.player-screen.fs-overlay .compact .feed-item:not(:last-child) .feed-row) {
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 :global(.player-screen.fs-overlay .compact .feed-row .creator-badge) {
   margin-right: 5px;
   vertical-align: top;
+  font-size: 10px;
 }
 
 :global(.player-screen.fs-overlay .compact .feed-row .feed-text) {

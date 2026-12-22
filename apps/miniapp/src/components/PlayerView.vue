@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { balanceTokens, priceTokens } from "../lib/tokens";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+  onUpdated,
+} from "vue";
 import Icon from "./Icon.vue";
 import AppButton from "./AppButton.vue";
 import GlassLogo from "./GlassLogo.vue";
@@ -259,6 +266,20 @@ const pseudoActive = computed(() => immersive.value && !viewportLandscape.value)
 const overlayMode = computed(() => immersive.value);
 /** Any fullscreen: the goal HUD gives way to the two-row message feed. */
 const anyFullscreen = computed(() => fsMode.value !== "none" || immersive.value);
+/** Where the last control chip ends, so the landscape feed can start right after it.
+    offset* values are layout pixels, so the rotated (pseudo) player does not skew them. */
+const chipsEnd = ref<number | null>(null);
+function measureChips(): void {
+  const row = rootEl.value?.querySelector<HTMLElement>(".player-chips-row");
+  const ends = Array.from(row?.children ?? [], (c) => {
+    const el = c as HTMLElement;
+    return el.offsetLeft + el.offsetWidth;
+  });
+  const end = overlayMode.value && ends.length ? Math.max(...ends) : null;
+  if (end !== chipsEnd.value) chipsEnd.value = end;
+}
+onMounted(measureChips);
+onUpdated(measureChips);
 
 /** Which way the viewer tilts the phone: 90 = picture top on the right edge. Remembered. */
 const ROT_KEY = "ps_rot_dir";
@@ -2117,6 +2138,7 @@ onBeforeUnmount(() => {
       v-if="SOCIAL_PROOF_CONFIG.enabled && SOCIAL_PROOF_CONFIG.showTicker"
       :class="anyFullscreen ? ['fs-feed', { 'fs-feed-hidden': overlayMode && !controlsVisible }] : 'player-public'"
       :compact="anyFullscreen"
+      :style="chipsEnd !== null ? { '--chips-end': `${chipsEnd}px` } : undefined"
       :creator-name="profileName"
       :stage="broadcastStage"
       :comments="comments"
@@ -3125,9 +3147,8 @@ onBeforeUnmount(() => {
 .player-screen.fs-overlay .fs-feed {
   position: absolute;
   z-index: 41;
-  /* Start right of the centred "later" link (half width about 50px, plus a 14px gap);
-     end just before the watermark. */
-  left: calc(50% + (var(--pad-l) - var(--pad-r)) / 2 + 64px);
+  /* Start right after the last chip; end just before the watermark. */
+  left: calc(var(--chips-end, 56%) + 8px);
   right: calc(118px + var(--pad-r));
   height: 80px;
   bottom: calc(8px + var(--pad-b));
