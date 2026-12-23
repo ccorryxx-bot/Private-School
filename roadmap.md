@@ -511,6 +511,8 @@ Motion must stay readable while detail must not.
 
 **D77 (2026-12-22): Unlimited membership.** $25 = 115,000 MMK (4,600), 30 days, no auto-renew, stacks on renewal. Recognised by amount (no video). Members open every video, also Off Show rooms. `users.member_until` (migration 0023). Trust badges state only true claims.
 
+**D81 (2026-12-24): Last Show card.** Off Show rooms show one card (profile picture, name, a random line) instead of the sentence on every poster; a paid video that plays to the end shows the same card with Watch again / Back. No fake "last seen" time or counts.
+
 **D80 (2026-12-24): Pre Profile list and two image slots.** The tab lists only cards created there (`profiles.is_pre`, migration `0027`). The form takes an official profile picture (public) and a mark image (admin only), each with Paste and file pick; Ctrl+V fills the outlined slot. The mark image is required to create a card.
 
 **D79 (2026-12-24): Pre Profile tab.** Profiles are created ahead with a private mark image (`profiles.mark_key`, migration `0026`, `PUT/GET /admin/profiles/:id/mark`, admin only, never in the catalog). "Video တင်" on a card opens the upload form with that profile selected and shows the mark above it. Profiles with no published video stay hidden in the mini app.

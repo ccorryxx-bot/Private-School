@@ -9,6 +9,7 @@ import ReactionBar from "./ReactionBar.vue";
 import StatsStrip from "./StatsStrip.vue";
 import RecentActivity from "./RecentActivity.vue";
 import PromoSpotlight from "./PromoSpotlight.vue";
+import LastShowCard from "./LastShowCard.vue";
 import ThumbClip from "./ThumbClip.vue";
 import MoreLikeThis from "./MoreLikeThis.vue";
 import { absUrl, type CatalogVideo, type ContentLabel } from "../api";
@@ -33,8 +34,10 @@ const props = withDefaults(
     offShow?: boolean;
     /** Admins open every room (the server agrees: it never answers show_over to an admin). */
     adminBypass?: boolean;
+    /** Profile picture, background of the Last Show card. */
+    picUrl?: string | null;
   }>(),
-  { title: "ဗီဒီယိုများ", showBack: false, profileLabel: null, onShow: false, offShow: false, adminBypass: false },
+  { title: "ဗီဒီယိုများ", showBack: false, profileLabel: null, onShow: false, offShow: false, adminBypass: false, picUrl: null },
 );
 const emit = defineEmits<{ open: [video: CatalogVideo]; topup: []; back: [] }>();
 
@@ -175,6 +178,7 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${fmtPrice(firstVideo.v
     <p v-if="props.videos.length === 0" class="state-text">ဗီဒီယို မရှိသေးဘူး</p>
 
     <div v-else class="catalog-list">
+      <LastShowCard v-if="props.offShow && !props.adminBypass" :name="props.title" :pic-url="props.picUrl" />
       <template v-for="(v, idx) in props.videos" :key="v.id">
       <article
         class="card"
@@ -221,7 +225,6 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${fmtPrice(firstVideo.v
           <span v-if="idx === 0 && social.enabled" class="poster-float f3" aria-hidden="true">😮</span>
           <div v-if="isClosed(v)" class="off-show-cover">
             <span class="off-show-tag"><span class="off-show-dot" aria-hidden="true"></span>Off Show</span>
-            <p class="off-show-text">The show is over now, but maybe you'll catch it next time.</p>
             <span v-if="isFreeLocked(v)" class="off-show-tag">Back in {{ backIn(v) }}</span>
           </div>
           <span class="chip card-state-chip" :class="stateChip(v).cls">
@@ -474,13 +477,6 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${fmtPrice(firstVideo.v
   background: #8a8a8a;
 }
 
-.off-show-text {
-  margin: 0;
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1.4;
-}
 
 .card-state-chip {
   position: absolute;

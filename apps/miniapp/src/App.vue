@@ -836,6 +836,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     :profile-label="selectedProfile?.label ?? null"
     :on-show="selectedOnShow"
     :off-show="selectedOffShow"
+    :pic-url="selectedProfile?.picUrl ?? null"
     :admin-bypass="isAdminUser"
     :title="selectedProfile?.name ?? 'ဗီဒီယိုအားလုံး'"
     show-back
