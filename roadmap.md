@@ -511,6 +511,8 @@ Motion must stay readable while detail must not.
 
 **D77 (2026-12-22): Unlimited membership.** $25 = 115,000 MMK (4,600), 30 days, no auto-renew, stacks on renewal. Recognised by amount (no video). Members open every video, also Off Show rooms. `users.member_until` (migration 0023). Trust badges state only true claims.
 
+**D92 (2026-12-24): Ticket hugs the corner, wall shows watchers (owner).** Compact Paid Show ticket moves to the left corner and lifts clear of the black strip below the stage. The wall's `Balance · x Token` line becomes `{x} people already watching`, starting random 15-25 and climbing slowly to a 32-40 cap over ~30-60s (balance stays on the stage pill).
+
 **D91 (2026-12-24): Landscape videos land on the room page first (owner).** `fsOrientation: landscape` no longer goes immersive on profile click; the intermediate room page shows thumbnail + hover, caption, Watch For and Public messages, and immersive landscape starts only when play is tapped. Portrait/auto videos unchanged.
 
 **D90 (2026-12-24): Play opens fullscreen (owner).** Tapping play on the room thumbnail starts the video and enters fullscreen in the same tap; caption + Watch For belong to the thumbnail/hover page only. Fixes the paywall overlapping the caption when play was tapped without fullscreen first.

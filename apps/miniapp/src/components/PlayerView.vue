@@ -143,6 +143,16 @@ const needsTap = ref(false);
 const started = ref(false);
 /** D88 rail heart: local only, no server count. */
 const liked = ref(false);
+/** D92 wall social proof: starts random-low, climbs slowly toward a cap. */
+const watchingNow = ref(15 + Math.floor(Math.random() * 11));
+const watchingCap = 32 + Math.floor(Math.random() * 9);
+let watchingTimer: number | undefined;
+onMounted(() => {
+  watchingTimer = window.setInterval(() => {
+    if (watchingNow.value < watchingCap && Math.random() < 0.7) watchingNow.value += 1;
+  }, 2600);
+});
+onUnmounted(() => window.clearInterval(watchingTimer));
 function startVideo(): void {
   if (started.value) return;
   started.value = true;
@@ -2143,7 +2153,7 @@ onBeforeUnmount(() => {
               <TokenCoin v-else :size="22" />
               <span>Watch For {{ priceTokens(video.price) }}/tk</span>
             </button>
-            <p class="wall-balance">Balance · {{ balanceTokens(balanceMmk) }} Token</p>
+            <p class="wall-balance">👁 {{ watchingNow }} people already watching</p>
             <p v-if="payError" class="wall-error">{{ payError }}</p>
             <button type="button" class="wall-dismiss" @click="emit('later')">နောက်မှ ကြည့်မည်</button>
           </template>
@@ -2640,12 +2650,12 @@ onBeforeUnmount(() => {
 }
 .ticket.ticket-float {
   position: absolute;
-  left: 16px;
-  bottom: calc(100% - 4px);
+  left: 8px;
+  bottom: calc(100% + 10px);
 }
 .player-screen.fs-overlay .ticket.ticket-float {
-  left: calc(16px + var(--pad-l));
-  bottom: calc(100% - 26px);
+  left: calc(8px + var(--pad-l));
+  bottom: calc(100% - 12px);
 }
 
 /* D64 part 2: landscape fullscreen. The bar floats over the picture (no strip
