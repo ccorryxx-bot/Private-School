@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import {
   ApiError,
+  absUrl,
   createProfile,
   createVideo,
   fetchVideoPosterObjectUrl,
@@ -38,7 +39,9 @@ import TrackingPanel from "./components/TrackingPanel.vue";
 import UsersPanel from "./components/UsersPanel.vue";
 import {
   ClipboardImageError,
+  fitBackground,
   fitProfilePic,
+  isLowResBackground,
   imageFromPasteEvent,
   readClipboardImage,
 } from "./clipboardImage";
@@ -632,6 +635,34 @@ async function onReplacePic(event: Event) {
   } finally {
     profileBusy.value = false;
   }
+}
+
+// D82: Last Show background of the selected profile (auto resized, replaces at once).
+const bgInput = ref<HTMLInputElement | null>(null);
+
+async function setBackground(getFile: () => Promise<File>) {
+  const id = selectedProfileId.value;
+  if (!id || profileBusy.value) return;
+  profileErr.value = "";
+  profileMsg.value = "";
+  profileBusy.value = true;
+  try {
+    const file = await fitBackground(await getFile());
+    const low = await isLowResBackground(file);
+    mergeProfile((await uploadProfilePic(id, file, "bg")).profile);
+    profileMsg.value = low ? "Background သိမ်းပြီး — ပုံက အကျယ် 720px အောက်မို့ နည်းနည်း ဝါးနိုင်တယ်" : "Background ပုံ သိမ်းပြီးပြီ";
+  } catch (err) {
+    if (!handle401(err)) profileErr.value = picErrorText(err);
+  } finally {
+    profileBusy.value = false;
+  }
+}
+
+function onBgPicked(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (file) void setBackground(async () => file);
 }
 
 /**
@@ -1448,6 +1479,16 @@ onUnmounted(() => {
             </button>
           </div>
           <input ref="replacePicInput" type="file" accept="image/*" hidden @change="onReplacePic" />
+        </div>
+
+        <div v-if="selectedProfile" class="field" style="margin-top: 16px">
+          <label>Background ပုံ (Last Show card)</label>
+          <img v-if="selectedProfile.bgUrl" :src="absUrl(selectedProfile.bgUrl) as string" alt="Background" style="max-width: 160px; border-radius: 14px" />
+          <div class="pic-tools">
+            <button type="button" class="btn btn-secondary btn-small" :disabled="profileBusy || uploading" @click="setBackground(readClipboardImage)">Paste</button>
+            <button type="button" class="btn btn-secondary btn-small" :disabled="profileBusy || uploading" @click="bgInput?.click()">ဖိုင်ရွေး</button>
+          </div>
+          <input ref="bgInput" type="file" accept="image/*" hidden @change="onBgPicked" />
         </div>
 
         <div class="field" style="margin-top: 16px">

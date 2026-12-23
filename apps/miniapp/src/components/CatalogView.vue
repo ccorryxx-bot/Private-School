@@ -36,8 +36,9 @@ const props = withDefaults(
     adminBypass?: boolean;
     /** Profile picture, background of the Last Show card. */
     picUrl?: string | null;
+    bgUrl?: string | null;
   }>(),
-  { title: "ဗီဒီယိုများ", showBack: false, profileLabel: null, onShow: false, offShow: false, adminBypass: false, picUrl: null },
+  { title: "ဗီဒီယိုများ", showBack: false, profileLabel: null, onShow: false, offShow: false, adminBypass: false, picUrl: null, bgUrl: null },
 );
 const emit = defineEmits<{ open: [video: CatalogVideo]; topup: []; back: [] }>();
 
@@ -117,6 +118,12 @@ function isClosed(v: CatalogVideo): boolean {
   return props.offShow && !props.adminBypass && !OPENABLE_WHEN_CLOSED.has(v.state);
 }
 
+/** In an Off Show room the closed videos are not listed at all: the Last Show card stands for them.
+ *  Bought, pending and free videos stay. */
+function isHidden(v: CatalogVideo): boolean {
+  return props.offShow && v.access !== "free" && isClosed(v);
+}
+
 /** The single way into a video from this screen, so a closed room cannot be bypassed from a button. */
 function openVideo(v: CatalogVideo): void {
   if (isClosed(v)) return;
@@ -178,9 +185,10 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${fmtPrice(firstVideo.v
     <p v-if="props.videos.length === 0" class="state-text">ဗီဒီယို မရှိသေးဘူး</p>
 
     <div v-else class="catalog-list">
-      <LastShowCard v-if="props.offShow && !props.adminBypass" :name="props.title" :pic-url="props.picUrl" />
+      <LastShowCard v-if="props.offShow && !props.adminBypass" :name="props.title" :pic-url="props.picUrl" :bg-url="props.bgUrl" />
       <template v-for="(v, idx) in props.videos" :key="v.id">
       <article
+        v-if="!isHidden(v)"
         class="card"
         data-clip-host
         role="button"

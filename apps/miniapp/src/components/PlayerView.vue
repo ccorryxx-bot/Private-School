@@ -66,6 +66,7 @@ const props = defineProps<{
   profileName: string;
   /** Profile pic path (relative worker URL) or null -> letter avatar. */
   profilePicUrl: string | null;
+  profileBgUrl?: string | null;
   balanceMmk: number;
   canAfford: boolean;
   payLoading: boolean;
@@ -2194,7 +2195,7 @@ onBeforeUnmount(() => {
     />
 
     <div v-if="showEnded" class="show-ended" role="dialog" aria-label="Show ended">
-      <LastShowCard :name="profileName" :pic-url="profilePicUrl">
+      <LastShowCard :name="profileName" :pic-url="profilePicUrl" :bg-url="profileBgUrl">
         <AppButton variant="primary" block @click="watchAgain">Watch again</AppButton>
         <AppButton variant="secondary" block @click="emit('later')">Back</AppButton>
       </LastShowCard>
