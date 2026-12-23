@@ -2057,7 +2057,7 @@ onBeforeUnmount(() => {
       />
       <!-- D88 Live Stage overlay: back + balance on top, right rail,
            name/title/Watch For at the bottom. No control rows under the stage. -->
-      <div class="stage-ui" :class="{ 'ui-hidden': overlayMode && !controlsVisible }">
+      <div class="stage-ui" :class="{ 'ui-hidden': overlayMode && !controlsVisible, started, fs: anyFullscreen }">
         <div class="stage-ui-top">
           <button type="button" class="surface stage-circle" aria-label="Back" @click.stop="emit('back')">
             <Icon name="back" :size="22" />
@@ -2397,6 +2397,12 @@ onBeforeUnmount(() => {
   position: absolute; right: 12px; bottom: 128px;
   display: flex; flex-direction: column; gap: 14px; align-items: center;
 }
+/** D97: the started stage is 16/9 — the rail must fit under the top bar
+    instead of floating up over the balance pill when fullscreen exits. */
+.stage-ui.started .stage-rail { bottom: 10px; gap: 8px; }
+.stage-ui.started .stage-rail .stage-circle { width: 36px; height: 36px; }
+.stage-ui.fs .stage-rail { bottom: 128px; gap: 14px; }
+.stage-ui.fs .stage-rail .stage-circle { width: 40px; height: 40px; }
 .stage-ui-bottom {
   position: absolute; left: 14px; right: 76px; bottom: 14px;
   text-shadow: 0 2px 14px rgba(0,0,0,0.9);

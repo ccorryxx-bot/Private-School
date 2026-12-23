@@ -591,12 +591,17 @@ function exitTopup(): void {
 async function openTokenTopup(): Promise<void> {
   if (!selected.value) return;
   hideToast();
-  sheetOpen.value = false;
   topupSheetOpen.value = true;
   await refreshWalletQuiet();
 }
 
 /** D96: tokens landed in the sheet — back to the wall for the one-tap unlock. */
+function onTopupSheetClose(): void {
+  topupSheetOpen.value = false;
+  // D97: closing the sheet returns to the paywall, never bare blur.
+  if (selected.value && selected.value.state !== "active") sheetOpen.value = true;
+}
+
 function onTopupSheetPaid(balance: number): void {
   balanceMmk.value = balance;
   topupSheetOpen.value = false;
@@ -894,7 +899,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       :balance-mmk="balanceMmk"
       :payment-info="paymentInfo"
       :manual-pay="manualPay"
-      @close="topupSheetOpen = false"
+      @close="onTopupSheetClose"
       @balance="balanceMmk = $event"
       @paid="onTopupSheetPaid"
     />
