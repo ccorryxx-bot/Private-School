@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TokenCoin from "./TokenCoin.vue";
 /** Paid Show reminder (D68, "Live Island"). Full card under the player, one-line pill in full screen. */
 defineProps<{
   name: string;
@@ -23,7 +24,7 @@ defineEmits<{ buy: [] }>();
       <div class="fill" :style="{ transform: `scaleX(${Math.min(100, Math.max(0, pct)) / 100})` }" />
     </div>
     <button type="button" class="buy" :disabled="disabled" @click="$emit('buy')">
-      {{ compact ? "Buy" : "Buy Ticket ·" }} {{ price }}
+      <TokenCoin :size="18" /> {{ compact ? "Buy" : "Buy Ticket ·" }} {{ price }}
     </button>
   </div>
 </template>
@@ -70,6 +71,10 @@ defineEmits<{ buy: [] }>();
   transition: transform 320ms linear;
 }
 .buy {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   width: 100%;
   min-height: 48px;
   padding: 0 14px;

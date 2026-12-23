@@ -2,8 +2,6 @@
 import { computed, onBeforeUnmount, ref } from "vue";
 import AppButton from "./AppButton.vue";
 import Icon from "./Icon.vue";
-import ThumbClip from "./ThumbClip.vue";
-import { absUrl } from "../api";
 import { copyText, hapticError, hapticSelection, hapticSuccess, showAlert } from "../telegram";
 import type { PaidState, PaymentInfo, TopupProvider } from "../api";
 import StarsPay from "./StarsPay.vue";
@@ -28,13 +26,7 @@ const props = defineProps<{
   paymentInfo: PaymentInfo;
   loading: boolean;
   error: string | null;
-  /** "wallet" = Top Up (editable amount); "video" = Pay (fixed price, buys that video). */
-  mode: "wallet" | "video";
-  fixedAmount: number | null;
-  videoTitle: string | null;
-  videoId: string | null;
-  posterUrl: string | null;
-  clipUrl: string | null;
+  /** D86: wallet only — MMK (and Stars) buy tokens; tokens buy videos. */
   manualPay: boolean;
 }>();
 const emit = defineEmits<{ back: []; submit: [provider: TopupProvider]; paid: [state: PaidState] }>();
@@ -48,11 +40,11 @@ const METHODS = [
 
 const method = ref<Method | null>(props.manualPay ? null : "stars");
 const copied = ref(false);
-/** D76: wallet top up is two pages, packs first. A video payment has a fixed price, so it skips to pay. */
-const step = ref<"packs" | "pay">(props.mode === "wallet" ? "packs" : "pay");
+/** D76: top up is two pages, packs first. */
+const step = ref<"packs" | "pay">("packs");
 
 function onBack(): void {
-  if (props.mode === "wallet" && step.value === "pay") step.value = "packs";
+  if (step.value === "pay") step.value = "packs";
   else emit("back");
 }
 let copiedTimer: number | null = null;
@@ -130,24 +122,9 @@ onBeforeUnmount(() => {
       <button type="button" class="back-circle" aria-label="Back" @click="onBack">
         <Icon name="back" :size="26" />
       </button>
-      <h2 class="topup-title">{{ mode === "video" ? "Pay" : "Top Up" }}</h2>
+      <h2 class="topup-title">Top Up</h2>
       <span class="balance-chip" :aria-label="`Balance ${balanceText}`"><TokenCoin :size="18" />&nbsp;{{ balanceText }}</span>
     </header>
-
-    <!-- D71: what is being bought. Poster first, the silent clip fades in over it. -->
-    <div v-if="mode === 'video' && videoTitle" class="order-card" data-clip-host>
-      <div class="order-thumb">
-        <img v-if="posterUrl" :src="absUrl(posterUrl)" alt="" />
-        <Icon v-else name="play" :size="22" />
-        <ThumbClip v-if="clipUrl && posterUrl" :src="absUrl(clipUrl)" />
-      </div>
-      <div class="order-info">
-        <p class="order-title">{{ videoTitle }}</p>
-        <p v-if="fixedAmount !== null" class="order-price">
-          {{ fixedAmount.toLocaleString("en-US") }} MMK
-        </p>
-      </div>
-    </div>
 
     <template v-if="step === 'packs'">
       <TokenPacks v-model="amount" />
@@ -192,8 +169,7 @@ onBeforeUnmount(() => {
 
     <StarsPay
       v-else-if="method === 'stars'"
-      :video-id="mode === 'video' ? videoId : null"
-      :price="mode === 'video' ? fixedAmount : Number(amount)"
+      :price="Number(amount)"
       @paid="emit('paid', $event)"
     />
 
@@ -237,7 +213,7 @@ onBeforeUnmount(() => {
           <div class="rise d4">
             <span class="field-label">You pay</span>
             <div class="fixed-amount">
-              {{ Number(mode === "video" ? fixedAmount : amount).toLocaleString("en-US") }} MMK
+              {{ Number(amount).toLocaleString("en-US") }} MMK
             </div>
           </div>
           <div class="rise d5">

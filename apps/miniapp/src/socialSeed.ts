@@ -69,12 +69,6 @@ export function maskName(name: string): string {
   return `${clean[0]}***${clean[clean.length - 1]}`;
 }
 
-export function formatMinutesAgo(minutes: number): string {
-  if (minutes < 60) return `${minutes} min ago`;
-  const h = Math.floor(minutes / 60);
-  return h < 24 ? `${h}h ago` : `${Math.floor(h / 24)}d ago`;
-}
-
 /** FNV-1a hash -> mulberry32 stream, so baselines are stable for a video id. */
 function seededRng(seedText: string): () => number {
   let h = 0x811c9dc5;
@@ -116,39 +110,6 @@ export function getVideoSocialStats(video: CatalogVideo): VideoSocialStats {
       wow: video.reactions?.wow ?? seeded.reactions.wow,
     },
   };
-}
-
-export interface ActivityItem {
-  maskedName: string;
-  text: string;
-}
-
-interface ActivitySeedEntry {
-  name: string;
-  action: string;
-  minutesAgo: number;
-  withAmount: boolean;
-}
-
-/** Curated recent-activity pool; names are masked before render. */
-const ACTIVITY_SEED: ActivitySeedEntry[] = [
-  { name: "Aungthet", action: "bought", minutesAgo: 2, withAmount: true },
-  { name: "Khineko", action: "unlocked after Preview", minutesAgo: 5, withAmount: false },
-  { name: "Maynandar", action: "reacted ❤️", minutesAgo: 8, withAmount: false },
-  { name: "Thura", action: "bought", minutesAgo: 13, withAmount: true },
-  { name: "Nanda", action: "unlocked after Preview", minutesAgo: 19, withAmount: false },
-  { name: "Zwehtet", action: "bought", minutesAgo: 27, withAmount: true },
-];
-
-export function buildActivityItems(video: CatalogVideo): ActivityItem[] {
-  return ACTIVITY_SEED.map((e) => {
-    const amount = e.withAmount ? ` ${video.price.toLocaleString("en-US")} MMK` : "";
-    return {
-      maskedName: maskName(e.name),
-      // Short English line: "bought 5,999 MMK · 2 min ago" (the title is left out on purpose).
-      text: `${e.action}${amount} · ${formatMinutesAgo(e.minutesAgo)}`,
-    };
-  });
 }
 
 export interface ProfileSocialStats {

@@ -24,22 +24,19 @@ import {
   TOPUP_MAX_MMK,
   TOPUP_MIN_MMK,
 } from "../lib/wallet";
-import { VIDEO_ID_RE } from "./stream";
 import type { Deps } from "./telegram";
 
 export const TOPUP_STATE_ROUTE_RE = /^\/api\/topups\/(\d{1,12})\/state$/;
 
 /**
- * POST /api/topups { provider, txnId, amountMmk | videoId }
- * Two layers share one table (D33):
- *  - wallet top-up   { provider, txnId, amountMmk }: admin confirm credits the balance.
- *  - direct pay      { provider, txnId, videoId }: the amount is the video's price read
- *    server-side (never trusted from the client); admin confirm credits it AND buys the
- *    video in the same decision, so nothing is left on the account.
- * The user paid KBZ Pay / Wave out of band; only an admin decision (dashboard or the
- * shared admin bot's ps_ok:/ps_no: tap via admin-router, or the main bot's tc:/tr:)
- * moves money, and an undecided request auto-cancels after 10 minutes.
- * KBZ Pay / Wave txn ids are digits only (Worker-enforced, see normalizeTopupTxn). Banned users never reach the body parse (requireUser 403s first).
+ * POST /api/topups { provider, txnId, amountMmk }
+ * D86: wallet top-up only — MMK buys tokens, tokens buy videos (POST /api/pay).
+ * A body carrying videoId (the old D33 direct pay) is rejected tokens_only.
+ * Legacy pending direct-pay rows still confirm through decideTopup, so money
+ * already sent is never stranded. The user paid KBZ Pay / Wave out of band;
+ * only an admin decision moves money, and an undecided request auto-cancels
+ * after 10 minutes. Txn ids are digits only (Worker-enforced). Banned users
+ * never reach the body parse (requireUser 403s first).
  */
 export async function handleCreateTopup(
   req: Request,
@@ -54,25 +51,13 @@ export async function handleCreateTopup(
   if (!isTopupProvider(body.provider)) throw new HttpError(400, "bad_provider");
   const provider = body.provider;
 
-  let videoId: string | null = null;
-  let amountMmk: number;
+  // D86: no direct MMK video payment, whatever the client sends.
   if (body.videoId !== undefined && body.videoId !== null) {
-    const rawId = typeof body.videoId === "string" ? body.videoId : "";
-    if (!VIDEO_ID_RE.test(rawId)) throw new HttpError(404, "not_found");
-    const video = await env.DB.prepare("SELECT id, price, ticket_tokens FROM videos WHERE id = ?1 AND is_published = 1")
-      .bind(rawId)
-      .first<{ id: string; price: number; ticket_tokens: number | null }>();
-    if (!video) throw new HttpError(404, "not_found");
-    // Ticket Show is bought with tokens only: MMK buys tokens, tokens buy the ticket (POST /api/pay).
-    if (video.ticket_tokens !== null) return json({ error: "ticket_tokens_only" }, 409);
-    if (user.member_until > now) return json({ error: "already_open", state: "active" }, 409);
-    const open = await deriveUserVideoState(env.DB, user.tg_id, video.id, now);
-    if (open.state === "active" || open.state === "pending") {
-      return json({ error: "already_open", state: open.state }, 409);
-    }
-    videoId = video.id;
-    amountMmk = video.price;
-  } else {
+    return json({ error: "tokens_only" }, 409);
+  }
+  const videoId: string | null = null;
+  let amountMmk: number;
+  {
     const rawAmount = body.amountMmk;
     if (
       typeof rawAmount !== "number" ||

@@ -1,25 +1,20 @@
 <script setup lang="ts">
 import { shownLength, trimFor } from "../lib/trim";
 import TokenCoin from "./TokenCoin.vue";
-import { balanceTokens } from "../lib/tokens";
+import { balanceTokens, priceTokens } from "../lib/tokens";
 import { computed, ref, onBeforeUnmount } from "vue";
 import Icon from "./Icon.vue";
 import AnimatedLock from "./AnimatedLock.vue";
 import AppButton from "./AppButton.vue";
 import ReactionBar from "./ReactionBar.vue";
 import StatsStrip from "./StatsStrip.vue";
-import RecentActivity from "./RecentActivity.vue";
 import PromoSpotlight from "./PromoSpotlight.vue";
 import LastShowCard from "./LastShowCard.vue";
 import ThumbClip from "./ThumbClip.vue";
 import MoreLikeThis from "./MoreLikeThis.vue";
 import { absUrl, type CatalogVideo, type ContentLabel } from "../api";
 import { LABEL_META, effectiveVideoLabel } from "../labels";
-import {
-  SOCIAL_PROOF_CONFIG,
-  buildActivityItems,
-  getVideoSocialStats,
-} from "../socialSeed";
+import { SOCIAL_PROOF_CONFIG, getVideoSocialStats } from "../socialSeed";
 
 const props = withDefaults(
   defineProps<{
@@ -46,7 +41,7 @@ const emit = defineEmits<{ open: [video: CatalogVideo]; topup: []; back: [] }>()
 function fmtPrice(v: CatalogVideo): string {
   if (v.ticketTokens) return `${v.ticketTokens} tk`;
   if (v.access === "free") return "FREE";
-  return `${v.price.toLocaleString("en-US")} MMK`;
+  return `${priceTokens(v.price)}/tk`;
 }
 
 function labelOf(v: CatalogVideo): ContentLabel | null {
@@ -140,7 +135,6 @@ function statsFor(v: CatalogVideo) {
 }
 
 const firstVideo = computed(() => props.videos[0] ?? null);
-const activityItems = computed(() => (firstVideo.value ? buildActivityItems(firstVideo.value) : []));
 const moreVideos = computed(() => props.videos.slice(1));
 const firstClosed = computed(() => (firstVideo.value ? isClosed(firstVideo.value) : false));
 
@@ -244,7 +238,7 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${fmtPrice(firstVideo.v
           <div class="card-title">{{ v.title }}</div>
           <!-- D85: no duration, no preview seconds on the card. Price only. -->
           <div class="card-meta">
-            <span class="card-price">{{ fmtPrice(v) }}</span>
+            <span class="card-price"><TokenCoin v-if="v.access !== 'free'" :size="18" />{{ fmtPrice(v) }}</span>
           </div>
           <ReactionBar
             v-if="social.enabled && social.showReactions"
@@ -259,14 +253,10 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${fmtPrice(firstVideo.v
       </article>
 
       <div
-        v-if="idx === 0 && social.enabled && (social.showTicker || social.showPromo) && !firstClosed && v.access !== 'free' && !v.ticketTokens"
+        v-if="idx === 0 && social.enabled && social.showPromo && !firstClosed && v.access !== 'free' && !v.ticketTokens"
         class="social-below-first"
       >
-        <RecentActivity
-          v-if="social.showTicker"
-          :items="activityItems"
-          :interval-ms="social.tickerIntervalMs"
-        />
+        <!-- D86: the fake Recent activity demo card is gone. -->
         <PromoSpotlight
           v-if="social.showPromo"
           :video="firstVideo"
@@ -291,7 +281,7 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${fmtPrice(firstVideo.v
       <AppButton :variant="social.enabled && social.showPromo ? 'secondary' : 'primary'" block @click="openVideo(firstVideo)">
         <Icon v-if="firstVideo.state === 'active'" name="play" :size="20" />
         <AnimatedLock v-else :size="20" />
-        <span v-if="ctaLocked"><span class="cta-unlock">Unlock</span> {{ ctaPrice }}</span>
+        <span v-if="ctaLocked"><span class="cta-unlock">Unlock</span> {{ ctaPrice }} <TokenCoin :size="18" /></span>
         <span v-else>{{ ctaLabel }}</span>
       </AppButton>
     </div>
@@ -542,6 +532,9 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${fmtPrice(firstVideo.v
 
 .card-price {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 16px;
   font-weight: 700;
   color: var(--text);

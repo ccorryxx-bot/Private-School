@@ -5,7 +5,7 @@ import { createStarOrder, fetchStarOrder, type PaidState } from "../api";
 import { hapticError, hapticSuccess, openInvoice } from "../telegram";
 
 const RATE = 80; // display only; the Worker computes the real amount
-const props = defineProps<{ videoId: string | null; price: number | null }>();
+const props = defineProps<{ price: number | null }>();
 const emit = defineEmits<{ paid: [state: PaidState] }>();
 const busy = ref(false);
 const note = ref("");
@@ -20,7 +20,7 @@ async function pay(): Promise<void> {
   busy.value = true;
   note.value = "";
   try {
-    const order = await createStarOrder(props.videoId ? { videoId: props.videoId } : { stars: stars.value });
+    const order = await createStarOrder({ stars: stars.value });
     const status = await openInvoice(order.invoiceUrl);
     if (status === "unsupported") note.value = "Please update Telegram";
     if (status === "failed") note.value = "Payment failed. Try again";

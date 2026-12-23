@@ -301,11 +301,11 @@ describe("closed rooms", () => {
     expect((await call("POST", "/api/pay", token, { videoId: open })).status).toBe(201);
   });
 
-  it("a Stars order for a closed-room video is refused", async () => {
+  it("a Stars order for a video is refused: Stars buy tokens only (D86)", async () => {
     const { token, closed } = await closedAndOpenVideo();
     const res = await call("POST", "/api/stars/orders", token, { videoId: closed });
-    expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: "show_over" });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "tokens_only" });
     expect(db.row<{ n: number }>("SELECT COUNT(*) AS n FROM star_orders")?.n).toBe(0);
   });
 

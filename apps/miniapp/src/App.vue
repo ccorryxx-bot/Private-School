@@ -9,7 +9,7 @@ import { SOCIAL_PROOF_CONFIG, resolveOnShowIds, setServerOnShowEnabled } from ".
 import AgeGate from "./components/AgeGate.vue";
 import AppButton from "./components/AppButton.vue";
 import TopupView from "./components/TopupView.vue";
-import { balanceTokens } from "./lib/tokens";
+import { balanceTokens, priceTokens } from "./lib/tokens";
 import AlertToast from "./components/AlertToast.vue";
 import Icon from "./components/Icon.vue";
 import {
@@ -139,8 +139,6 @@ const topupLoading = ref(false);
 const topupError = ref<string | null>(null);
 const pendingTopupId = ref<number | null>(null);
 let topupReturn: "player" | "catalog" | "profiles" = "catalog";
-/** "wallet" = Top Up (balance button); "video" = Pay (yellow wall button, buys that video). */
-const topupMode = ref<"wallet" | "video">("wallet");
 
 /** Transient "declined" alert: auto-hides after 5 s (admin reject or 10-minute auto-cancel). */
 const TOAST_MS = 5000;
@@ -188,7 +186,6 @@ async function onTicketBuy(): Promise<void> {
     await onSubmitBuy();
     return;
   }
-  topupMode.value = "wallet";
   topupReturn = "player";
   topupError.value = null;
   hideToast();
@@ -218,7 +215,7 @@ const wallProfilePicUrl = computed(
 
 function fmtPrice(v: CatalogVideo): string {
   if (v.ticketTokens) return `${v.ticketTokens} tk`;
-  return `${v.price.toLocaleString("en-US")} MMK`;
+  return `${priceTokens(v.price)}/tk`;
 }
 
 async function loadCatalog(): Promise<void> {
@@ -424,13 +421,10 @@ function openBuySheet(): void {
   screen.value = "player";
 }
 
-/** Yellow wall button: buy from balance when it covers the price, else the direct Pay
- * page (D33): pay by KBZ/Wave, admin confirms, the video unlocks and the amount is
- * consumed by that purchase, so nothing is left on the account. */
-/** Token button. If the balance no longer covers the price, fall back to paying in MMK. */
+/** D86: Watch For {x}/tk. Balance covers it -> buy now; else token packs (MMK buys tokens only). */
 function onWallBuy(): void {
   if (canAffordSelected.value) void onSubmitBuy();
-  else void openPay();
+  else void openTokenTopup();
 }
 
 /** D67: price chip -> pay page. Never ask for a second transfer: a pending
@@ -443,7 +437,7 @@ function onPriceChip(): void {
   else if (canAffordSelected.value) {
     payError.value = null;
     sheetOpen.value = true;
-  } else void openPay();
+  } else void openTokenTopup();
 }
 
 function goWaiting(): void {
@@ -576,11 +570,9 @@ function exitTopup(): void {
   }
 }
 
-/** Pay layer: fixed price of the selected video, returns to that video when confirmed. */
-async function openPay(): Promise<void> {
-  // Ticket Show has no direct MMK page.
-  if (!selected.value || selected.value.ticketTokens) return;
-  topupMode.value = "video";
+/** D86: not enough tokens -> token packs; confirming returns to this video's wall. */
+async function openTokenTopup(): Promise<void> {
+  if (!selected.value) return;
   topupReturn = "player";
   topupError.value = null;
   hideToast();
@@ -591,7 +583,6 @@ async function openPay(): Promise<void> {
 
 /** Top Up layer (balance button): editable amount, credits the wallet when confirmed. */
 async function openTopup(from: "catalog" | "profiles"): Promise<void> {
-  topupMode.value = "wallet";
   topupReturn = from;
   topupError.value = null;
   hideToast();
@@ -626,23 +617,17 @@ async function onSubmitTopup(provider: TopupProvider): Promise<void> {
     showAlert("Numbers only");
     return;
   }
-  const video = topupMode.value === "video" ? selected.value : null;
-  let amount = 0;
-  if (!video) {
-    amount = Number(topupAmount.value.replace(/[,\s]/g, ""));
-    if (!Number.isInteger(amount) || amount < TOPUP_MIN_MMK || amount > TOPUP_MAX_MMK) {
-      topupError.value = `Choose a token pack`;
-      hapticError();
-      return;
-    }
+  const amount = Number(topupAmount.value.replace(/[,\s]/g, ""));
+  if (!Number.isInteger(amount) || amount < TOPUP_MIN_MMK || amount > TOPUP_MAX_MMK) {
+    topupError.value = `Choose a token pack`;
+    hapticError();
+    return;
   }
 
   topupLoading.value = true;
   hideToast();
   try {
-    const res = await createTopup(
-      video ? { provider, txnId, videoId: video.id } : { provider, txnId, amountMmk: amount },
-    );
+    const res = await createTopup({ provider, txnId, amountMmk: amount });
     pendingTopupId.value = res.topupId;
     screen.value = "topup-waiting";
     startTopupPolling();
@@ -672,13 +657,6 @@ async function onSubmitTopup(provider: TopupProvider): Promise<void> {
         topupError.value = "Your request is still being checked";
         break;
       case "already_open":
-        if (err.state === "active" && video) {
-          selected.value = { ...video, state: "active" };
-          screen.value = "player";
-          await nextTick();
-          await playerRef.value?.unlock();
-          return;
-        }
         topupError.value = "A payment is still open";
         break;
       case "banned":
@@ -701,15 +679,10 @@ async function onPaid(st: PaidState): Promise<void> {
   topupTxn.value = "";
   balanceMmk.value = st.balanceMmk;
   await refreshCatalogQuiet();
-  const video = selected.value;
-  if (topupMode.value === "video" && video && st.videoId === video.id) {
+  // D86: tokens landed. Back to the video wall for the one-tap unlock, else the list.
+  if (topupReturn === "player" && selected.value) {
     screen.value = "player";
-    sheetOpen.value = false;
-    if (st.videoState === "active") {
-      selected.value = { ...video, state: "active" };
-      await nextTick();
-      await playerRef.value?.unlock();
-    }
+    sheetOpen.value = selected.value.state !== "active";
   } else {
     screen.value = videosScreen();
   }
@@ -890,7 +863,6 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       @expired="onPlayerExpired"
       @unlocked="onPlayerUnlocked"
       @buy="onWallBuy"
-      @pay-mmk="openPay"
       @price-chip="onPriceChip"
       @check-status="goWaiting"
       @later="onPlayerBack"
@@ -923,14 +895,8 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     :payment-info="paymentInfo"
     :loading="topupLoading"
     :error="topupError"
-    :mode="topupMode"
-    :fixed-amount="selected?.price ?? null"
-    :video-title="selected?.title ?? null"
-    :poster-url="selected?.posterUrl ?? null"
-    :clip-url="selected?.clipUrl ?? null"
     @back="exitTopup"
     @submit="onSubmitTopup"
-    :video-id="selected?.id ?? null"
     :manual-pay="manualPay"
     @paid="onPaid"
   />
@@ -941,7 +907,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       <div class="state-icon-pill"><Icon name="clock" :size="40" /></div>
       <h2 class="state-title">Payment received. Checking</h2>
       <p class="state-text">
-        {{ topupMode === "video" ? "Your video opens after admin confirms" : "Tokens are added after admin confirms" }}
+        Tokens are added after admin confirms
       </p>
       <div class="progress-pill waiting-pill">
         <div class="progress-pill-fill" />

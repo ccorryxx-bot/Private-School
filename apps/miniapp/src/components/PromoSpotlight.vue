@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import Icon from "./Icon.vue";
 import AppButton from "./AppButton.vue";
 import type { CatalogVideo } from "../api";
+import { priceTokens } from "../lib/tokens";
 
 const props = withDefaults(
   defineProps<{ video: CatalogVideo | null; intervalMs?: number }>(),
@@ -31,7 +32,7 @@ const slides = computed<PromoSlide[]>(() => [
       "သက်တမ်းအတွင်း Replay",
       "Resume ဆက်ကြည့်",
     ],
-    ctaLabel: props.video ? `Unlock Now — ${props.video.price.toLocaleString("en-US")} MMK` : "Unlock Now",
+    ctaLabel: props.video ? `Unlock Now — ${priceTokens(props.video.price)}/tk` : "Unlock Now",
   },
   {
     icon: "wallet",
@@ -52,7 +53,7 @@ const slides = computed<PromoSlide[]>(() => [
     sub: "Private School Catalog",
     benefits: [
       "Catalog တွင် ရွေးချယ်စရာများ",
-      "Price · Duration ရှင်းလင်း",
+      "Token price ရှင်းလင်း",
       "Progress Bar ဖြင့် မှတ်သား",
     ],
     ctaLabel: "Browse Catalog",

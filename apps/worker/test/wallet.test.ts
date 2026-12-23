@@ -544,7 +544,15 @@ describe("/admin/settings/payment", () => {
   });
 });
 
-describe("D33 direct video payment, auto-cancel and the admin queue", () => {
+describe("D86 tokens only (legacy D33 rows still confirm), auto-cancel and the admin queue", () => {
+  /** A direct-pay row created before D86: seeded, since the API now rejects videoId. */
+  function seedLegacyDirectPay(videoId: string, amountMmk: number, txnRef: string, provider = "kbz"): number {
+    db.exec(
+      `INSERT INTO topups (tg_id, bot_id, amount_mmk, txn_ref, status, created_at, provider, video_id)
+       VALUES (42, NULL, ${amountMmk}, '${txnRef}', 'pending', ${NOW}, '${provider}', '${videoId}')`,
+    );
+    return Number(db.row<{ id: number }>("SELECT id FROM topups WHERE txn_ref = ?1", txnRef)?.id);
+  }
   const passwordEnv = () => makeEnv(db, { ADMIN_DASHBOARD_PASSWORD: DASHBOARD_PASSWORD });
 
   async function adminToken(e: Env): Promise<string> {
@@ -584,20 +592,16 @@ describe("D33 direct video payment, auto-cancel and the admin queue", () => {
     expect(await res.json()).toEqual({ error: "bad_provider" });
   });
 
-  it("direct pay: amount comes from the video price, confirm credits AND buys it, net balance stays 0", async () => {
+  it("direct MMK video payment is rejected tokens_only; a legacy pending row still confirms and buys", async () => {
     seedVideo("v1", 5000);
     const token = await login();
-    const res = await createTopup(token, { videoId: "v1", amountMmk: 1, txnId: "2002", provider: "wave" });
-    expect(res.status).toBe(201);
-    const created = (await res.json()) as { topupId: number; amountMmk: number; videoId: string; expiresAt: number };
-    expect(created).toMatchObject({ amountMmk: 5000, videoId: "v1", expiresAt: NOW + 600 });
-    expect(db.row("SELECT provider, video_id, amount_mmk FROM topups WHERE id = ?1", created.topupId)).toMatchObject({
-      provider: "wave",
-      video_id: "v1",
-      amount_mmk: 5000,
-    });
+    const res = await createTopup(token, { videoId: "v1", amountMmk: 5000, txnId: "2002", provider: "wave" });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "tokens_only" });
+    expect(db.row("SELECT COUNT(*) AS n FROM topups")?.n).toBe(0);
 
-    const decided = await decideTopup(env.DB, created.topupId, "confirmed", ADMIN_A, NOW + 30);
+    const topupId = seedLegacyDirectPay("v1", 5000, "2002", "wave");
+    const decided = await decideTopup(env.DB, topupId, "confirmed", ADMIN_A, NOW + 30);
     expect(decided).toMatchObject({ ok: true, purchase: { ok: true }, balanceAfterMmk: 0 });
     expect(balanceOf()).toBe(0);
     expect(db.row("SELECT status FROM entitlements WHERE tg_id = 42 AND video_id = 'v1'")?.status).toBe("active");
@@ -607,26 +611,26 @@ describe("D33 direct video payment, auto-cancel and the admin queue", () => {
       { kind: "purchase", amount_mmk: -5000 },
     ]);
 
-    const state = (await (await topupState(token, created.topupId, NOW + 40)).json()) as {
+    const state = (await (await topupState(token, topupId, NOW + 40)).json()) as {
       status: string;
       videoState: string;
     };
     expect(state).toMatchObject({ status: "confirmed", videoState: "active" });
   });
 
-  it("direct pay leaves an existing balance untouched", async () => {
+  it("legacy direct pay leaves an existing balance untouched", async () => {
     seedVideo("v1", 5000);
     const token = await login();
     setBalance(42, 2000);
-    const created = (await (await createTopup(token, { videoId: "v1", txnId: "2005" })).json()) as { topupId: number };
-    await decideTopup(env.DB, created.topupId, "confirmed", ADMIN_A, NOW + 30);
+    const topupId = seedLegacyDirectPay("v1", 5000, "2005");
+    await decideTopup(env.DB, topupId, "confirmed", ADMIN_A, NOW + 30);
     expect(balanceOf()).toBe(2000);
   });
 
   it("if the buy cannot complete the credit stays as balance (money is never lost)", async () => {
     seedVideo("v1", 5000);
     const token = await login();
-    const created = (await (await createTopup(token, { videoId: "v1", txnId: "2006" })).json()) as { topupId: number };
+    const created = { topupId: seedLegacyDirectPay("v1", 5000, "2006") };
     setBalance(42, 9000);
     expect((await buy(token, "v1", NOW + 5)).status).toBe(201); // opens an entitlement via wallet first
     const decided = await decideTopup(env.DB, created.topupId, "confirmed", ADMIN_A, NOW + 30);
@@ -634,13 +638,13 @@ describe("D33 direct video payment, auto-cancel and the admin queue", () => {
     expect(balanceOf()).toBe(9000 - 5000 + 5000);
   });
 
-  it("rejects a second pending payment for the same video and an already-open video", async () => {
+  it("rejects every direct video payment, pending or not (D86)", async () => {
     seedVideo("v1", 5000);
     const token = await login();
-    expect((await createTopup(token, { videoId: "v1", txnId: "2003" })).status).toBe(201);
+    seedLegacyDirectPay("v1", 5000, "2003");
     const dup = await createTopup(token, { videoId: "v1", txnId: "2004" }, NOW + 61);
     expect(dup.status).toBe(409);
-    expect(await dup.json()).toEqual({ error: "already_pending" });
+    expect(await dup.json()).toEqual({ error: "tokens_only" });
   });
 
   it("auto-cancels after 10 minutes: poll reports cancelled, an admin can no longer confirm, no money moves", async () => {
@@ -682,9 +686,7 @@ describe("D33 direct video payment, auto-cancel and the admin queue", () => {
     seedVideo("v1", 5000);
     db.exec("UPDATE videos SET profile_id = 'p1' WHERE id = 'v1'");
     const token = await login();
-    const created = (await (await createTopup(token, { videoId: "v1", txnId: "2008", provider: "kbz" })).json()) as {
-      topupId: number;
-    };
+    const created = { topupId: seedLegacyDirectPay("v1", 5000, "2008", "kbz") };
 
     expect((await adminCall(e, null, "GET", "/admin/topups")).status).toBe(401);
     const adminTok = await adminToken(e);

@@ -69,9 +69,9 @@ describe("ticket show", () => {
     const id = await published();
     const t = await user();
     const mmk = await call("POST", "/api/topups", t, { provider: "kbz", txnId: "123456", videoId: id });
-    expect(await mmk.json()).toMatchObject({ error: "ticket_tokens_only" });
+    expect(await mmk.json()).toMatchObject({ error: "tokens_only" });
     const stars = await call("POST", "/api/stars/orders", t, { videoId: id });
-    expect(await stars.json()).toMatchObject({ error: "ticket_tokens_only" });
+    expect(await stars.json()).toMatchObject({ error: "tokens_only" });
   });
 
   it("takes the tokens in one call when the balance covers the ticket", async () => {

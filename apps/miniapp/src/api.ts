@@ -465,7 +465,7 @@ export interface TopupStateInfo {
   expiresAt: number;
 }
 
-export const createStarOrder = (input: { stars: number } | { videoId: string }) =>
+export const createStarOrder = (input: { stars: number }) =>
   apiJson<{ orderId: number; stars: number; invoiceUrl: string }>("/api/stars/orders", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
   });
@@ -480,14 +480,13 @@ export interface WalletInfo {
 }
 
 /**
- * Wallet top-up ({ amountMmk }) or direct video payment ({ videoId }: the server
- * reads the price, the client never sends the amount for a video).
+ * D86: wallet top-up only. MMK buys tokens; a video is bought with tokens
+ * (submitBuy), never with a direct MMK payment.
  */
 export function createTopup(input: {
   provider: TopupProvider;
   txnId: string;
-  amountMmk?: number;
-  videoId?: string;
+  amountMmk: number;
 }): Promise<{ topupId: number; status: string; amountMmk: number; balanceMmk: number; expiresAt: number }> {
   return apiJson("/api/topups", {
     method: "POST",

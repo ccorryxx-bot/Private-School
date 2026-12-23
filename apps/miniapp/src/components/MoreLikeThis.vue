@@ -2,12 +2,13 @@
 import Icon from "./Icon.vue";
 import { absUrl, type CatalogVideo } from "../api";
 import { formatK, getVideoSocialStats } from "../socialSeed";
+import { priceTokens } from "../lib/tokens";
 
 const props = defineProps<{ videos: CatalogVideo[] }>();
 const emit = defineEmits<{ open: [video: CatalogVideo] }>();
 
 function metaLine(v: CatalogVideo): string {
-  return `${formatK(getVideoSocialStats(v).views)} views · ${v.ticketTokens ? `${v.ticketTokens} tk` : v.access === "free" ? "FREE" : `${v.price.toLocaleString("en-US")} MMK`}`;
+  return `${formatK(getVideoSocialStats(v).views)} views · ${v.ticketTokens ? `${v.ticketTokens} tk` : v.access === "free" ? "FREE" : `${priceTokens(v.price)}/tk`}`;
 }
 </script>
 
