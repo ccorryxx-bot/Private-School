@@ -105,6 +105,7 @@ interface ProfileRow {
   label: string | null;
   sort_order: number;
   created_at: number;
+  mark_key: string | null;
 }
 
 interface JobRow {
@@ -122,7 +123,7 @@ interface JobRow {
 
 const VIDEO_COLS =
   "id, title, price, currency, duration_sec, preview_sec, preview_bytes, full_key, blur_key, poster_key, profile_id, label, is_published, created_at, logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct, wm_opacity, wm_logo_pct, wm_url_pct, clip_start_sec, clip_len_sec, clip_key, fs_orientation, access, ai_declared_at, ticket_tokens";
-const PROFILE_COLS = "id, name, pic_key, label, sort_order, created_at";
+const PROFILE_COLS = "id, name, pic_key, mark_key, label, sort_order, created_at";
 
 /** Optional `label` body field (0009): absent/empty = NULL, anything else must be a known label. */
 function parseLabelInput(body: Record<string, unknown>): ContentLabel | null {
@@ -215,6 +216,8 @@ function toProfileDto(profile: ProfileRow): Record<string, unknown> {
     name: profile.name,
     picKey: profile.pic_key,
     picUrl: profilePicUrl(profile.id, profile.pic_key),
+    // D79: only a change marker. The image itself is served by the admin-only mark route.
+    markKey: profile.mark_key,
     label: isContentLabel(profile.label) ? profile.label : null,
     sortOrder: profile.sort_order,
     createdAt: profile.created_at,
@@ -1364,6 +1367,7 @@ async function handleUploadProfilePic(
   env: Env,
   now: number,
   rawId: string,
+  kind: "pic" | "mark" = "pic",
 ): Promise<Response> {
   await requireAdmin(req, env, now);
   const id = paramId(rawId);
@@ -1395,13 +1399,15 @@ async function handleUploadProfilePic(
   if (bytes.byteLength === 0) throw new HttpError(400, "bad_file");
   if (bytes.byteLength > MAX_PIC_BYTES) throw new HttpError(413, "payload_too_large");
 
-  const key = `profiles/${id}-${randomSuffix()}.${ext}`;
+  const key = `${kind === "mark" ? "marks" : "profiles"}/${id}-${randomSuffix()}.${ext}`;
   await env.MEDIA.put(key, bytes);
 
-  await env.DB.prepare("UPDATE profiles SET pic_key = ?1 WHERE id = ?2").bind(key, id).run();
-  if (profile.pic_key && profile.pic_key !== key) {
+  const column = kind === "mark" ? "mark_key" : "pic_key";
+  const oldKey = profile[column];
+  await env.DB.prepare(`UPDATE profiles SET ${column} = ?1 WHERE id = ?2`).bind(key, id).run();
+  if (oldKey && oldKey !== key) {
     try {
-      await env.MEDIA.delete(profile.pic_key);
+      await env.MEDIA.delete(oldKey);
     } catch {
       // Best effort: an orphaned old pic is harmless, the DB points at the new key.
     }
@@ -1409,6 +1415,26 @@ async function handleUploadProfilePic(
 
   const updated = await getProfile(env, id);
   return json({ profile: updated ? toProfileDto(updated) : null });
+}
+
+/** GET /admin/profiles/:id/mark — the private mark image (D79). Never public, never cached. */
+async function handleGetProfileMark(req: Request, env: Env, now: number, rawId: string): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const id = paramId(rawId);
+  if (!PROFILE_ID_RE.test(id)) throw new HttpError(404, "not_found");
+  if (!env.MEDIA) throw new HttpError(500, "storage_not_configured");
+  const key = (await getProfile(env, id))?.mark_key;
+  const obj = key ? await env.MEDIA.get(key) : null;
+  if (!key || !obj) throw new HttpError(404, "not_found");
+  const ext = key.slice(key.lastIndexOf(".") + 1);
+  const type = Object.entries(PIC_EXT_BY_TYPE).find(([, e]) => e === ext)?.[0];
+  return new Response(obj.body, {
+    headers: {
+      "Content-Type": type ?? "application/octet-stream",
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
 }
 
 /** One pending payment as the dashboard card needs it (D33). */
@@ -1572,6 +1598,10 @@ export async function handleAdmin(
     method === "PUT"
   ) {
     return handleUploadProfilePic(req, env, now, seg[2] ?? "");
+  }
+  if (seg[0] === "admin" && seg.length === 4 && seg[1] === "profiles" && seg[3] === "mark") {
+    if (method === "GET") return handleGetProfileMark(req, env, now, seg[2] ?? "");
+    if (method === "PUT") return handleUploadProfilePic(req, env, now, seg[2] ?? "", "mark");
   }
   // D58: read-only insight views for the dashboard Tracking and Users tabs.
   if (seg[0] === "admin" && seg.length === 2 && seg[1] === "tracking" && method === "GET") {
