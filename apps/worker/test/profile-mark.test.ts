@@ -52,6 +52,14 @@ describe("profile mark image (D79)", () => {
     expect(got.headers.get("Cache-Control")).toContain("no-store");
   });
 
+  it("flags only profiles created on the Pre Profile tab (D80)", async () => {
+    await create();
+    const res = await call("POST", "/admin/profiles", JSON.stringify({ name: "Pre", preProfile: true }), true, true);
+    expect(((await res.json()) as { profile: { isPre: boolean } }).profile.isPre).toBe(true);
+    const list = (await (await call("GET", "/admin/profiles")).json()) as { profiles: { isPre: boolean }[] };
+    expect(list.profiles.filter((p) => p.isPre)).toHaveLength(1);
+  });
+
   it("is admin only and rejects non-images", async () => {
     const { id } = await create();
     expect((await call("GET", `/admin/profiles/${id}/mark`, undefined, false)).status).toBe(401);

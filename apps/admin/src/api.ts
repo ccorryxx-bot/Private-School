@@ -71,6 +71,8 @@ export interface AdminProfile {
   picUrl: string | null;
   /** D79: changes whenever the private mark image is replaced; null = no mark. */
   markKey: string | null;
+  /** D80: created on the Pre Profile tab. */
+  isPre: boolean;
   label: ContentLabel | null;
   sortOrder: number;
   createdAt: number;
@@ -235,10 +237,11 @@ export function listProfiles(): Promise<{ profiles: AdminProfile[] }> {
 export function createProfile(
   name: string,
   label?: ContentLabel | null,
+  preProfile = false,
 ): Promise<{ profile: AdminProfile }> {
   return apiJson<{ profile: AdminProfile }>("/admin/profiles", {
     method: "POST",
-    body: JSON.stringify({ name, ...(label ? { label } : {}) }),
+    body: JSON.stringify({ name, ...(label ? { label } : {}), ...(preProfile ? { preProfile: true } : {}) }),
   });
 }
 

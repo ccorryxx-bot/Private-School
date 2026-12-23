@@ -106,6 +106,7 @@ interface ProfileRow {
   sort_order: number;
   created_at: number;
   mark_key: string | null;
+  is_pre: number;
 }
 
 interface JobRow {
@@ -123,7 +124,7 @@ interface JobRow {
 
 const VIDEO_COLS =
   "id, title, price, currency, duration_sec, preview_sec, preview_bytes, full_key, blur_key, poster_key, profile_id, label, is_published, created_at, logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct, wm_opacity, wm_logo_pct, wm_url_pct, clip_start_sec, clip_len_sec, clip_key, fs_orientation, access, ai_declared_at, ticket_tokens";
-const PROFILE_COLS = "id, name, pic_key, mark_key, label, sort_order, created_at";
+const PROFILE_COLS = "id, name, pic_key, mark_key, is_pre, label, sort_order, created_at";
 
 /** Optional `label` body field (0009): absent/empty = NULL, anything else must be a known label. */
 function parseLabelInput(body: Record<string, unknown>): ContentLabel | null {
@@ -218,6 +219,7 @@ function toProfileDto(profile: ProfileRow): Record<string, unknown> {
     picUrl: profilePicUrl(profile.id, profile.pic_key),
     // D79: only a change marker. The image itself is served by the admin-only mark route.
     markKey: profile.mark_key,
+    isPre: profile.is_pre === 1,
     label: isContentLabel(profile.label) ? profile.label : null,
     sortOrder: profile.sort_order,
     createdAt: profile.created_at,
@@ -1345,11 +1347,11 @@ async function handleCreateProfile(req: Request, env: Env, now: number): Promise
   const label = parseLabelInput(body);
 
   const profile = await env.DB.prepare(
-    `INSERT INTO profiles (id, name, pic_key, sort_order, created_at, label)
-     VALUES (?1, ?2, NULL, ?3, ?4, ?5)
+    `INSERT INTO profiles (id, name, pic_key, sort_order, created_at, label, is_pre)
+     VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6)
      RETURNING ${PROFILE_COLS}`,
   )
-    .bind(id, name, sortOrder, now, label)
+    .bind(id, name, sortOrder, now, label, body.preProfile === true ? 1 : 0)
     .first<ProfileRow>();
   if (!profile) throw new HttpError(500, "profile_create_failed");
   return json({ profile: toProfileDto(profile) }, 201);
