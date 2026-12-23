@@ -12,6 +12,42 @@ import { extendMembership, isMembershipPayment } from "./membership";
 
 /** Sane bounds for a manual top-up (change here + docs if the owner vetoes). */
 export const TOPUP_MIN_MMK = 1_000;
+
+/** D93 tip bounds: tokens, 1 token = 300 MMK (ledger stays MMK). */
+export const TOKEN_MMK = 300;
+export const TIP_MIN_TOKENS = 1;
+export const TIP_MAX_TOKENS = 5_000;
+
+export type TipResult =
+  | { ok: true; balanceMmk: number }
+  | { ok: false; reason: "insufficient_balance"; balanceMmk: number };
+
+/** D93: tip debit — same conditional-UPDATE gate as purchases, ledger kind 'tip'. */
+export async function debitForTip(
+  db: D1Database,
+  input: { tgId: number; tokens: number; now: number },
+): Promise<TipResult> {
+  const amountMmk = input.tokens * TOKEN_MMK;
+  const debited = await db
+    .prepare(
+      `UPDATE users SET balance_mmk = balance_mmk - ?2
+       WHERE tg_id = ?1 AND balance_mmk >= ?2
+       RETURNING balance_mmk`,
+    )
+    .bind(input.tgId, amountMmk)
+    .first<{ balance_mmk: number }>();
+  if (!debited) {
+    return { ok: false, reason: "insufficient_balance", balanceMmk: await getBalance(db, input.tgId) };
+  }
+  await db
+    .prepare(
+      `INSERT INTO wallet_entries (tg_id, kind, amount_mmk, balance_after_mmk, ref_type, ref_id, created_at)
+       VALUES (?1, 'tip', ?2, ?3, 'tip', 0, ?4)`,
+    )
+    .bind(input.tgId, -amountMmk, debited.balance_mmk, input.now)
+    .run();
+  return { ok: true, balanceMmk: debited.balance_mmk };
+}
 export const TOPUP_MAX_MMK = 1_000_000;
 
 const TOPUP_RATE_WINDOW_SEC = 60;

@@ -4,6 +4,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import LastShowCard from "./components/LastShowCard.vue";
 import { setContentGuardEnabled } from "./lib/contentGuard";
 import PlayerView from "./components/PlayerView.vue";
+import TipSheet from "./components/TipSheet.vue";
 import ProfilesHome from "./components/ProfilesHome.vue";
 import { SOCIAL_PROOF_CONFIG, resolveOnShowIds, setServerOnShowEnabled } from "./socialSeed";
 import AgeGate from "./components/AgeGate.vue";
@@ -115,6 +116,7 @@ const paymentInfo = ref<PaymentInfo>({
   instructions: "",
 });
 const balanceMmk = ref(0);
+const tipOpen = ref(false);
 const catalogError = ref<string | null>(null);
 const selected = ref<CatalogVideo | null>(null);
 const sheetOpen = ref(false);
@@ -878,7 +880,19 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       @later="onPlayerBack"
       @dismiss="sheetOpen = false"
       @topup="openTokenTopup"
+      @tip="tipOpen = true"
       @open-video="openVideo"
+    />
+
+    <TipSheet
+      v-if="tipOpen && selected"
+      :profile-name="wallProfileName"
+      :profile-pic-url="wallProfilePicUrl"
+      :balance-mmk="balanceMmk"
+      :payment-info="paymentInfo"
+      :manual-pay="manualPay"
+      @close="tipOpen = false"
+      @balance="balanceMmk = $event"
     />
 
     <!-- waiting for admin -->

@@ -731,3 +731,44 @@ describe("D86 tokens only (legacy D33 rows still confirm), auto-cancel and the a
     expect(balanceOf()).toBe(0);
   });
 });
+
+describe("POST /api/tip (D93)", () => {
+  async function tip(token: string, body: unknown): Promise<Response> {
+    return handle(
+      new Request("https://api.test/api/tip", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+      }),
+      env,
+      NOW,
+      makeDeps(api),
+    );
+  }
+
+  it("debits tokens through the ledger and refuses overdraw", async () => {
+    const token = await login();
+    setBalance(42, 30_000);
+    const ok = await tip(token, { tokens: 20 });
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as { balanceMmk: number }).balanceMmk).toBe(24_000);
+    expect(balanceOf()).toBe(24_000);
+    const entry = db.row<{ kind: string; amount_mmk: number; balance_after_mmk: number }>(
+      "SELECT kind, amount_mmk, balance_after_mmk FROM wallet_entries WHERE tg_id = 42 ORDER BY id DESC LIMIT 1",
+    );
+    expect(entry).toMatchObject({ kind: "tip", amount_mmk: -6_000, balance_after_mmk: 24_000 });
+
+    const broke = await tip(token, { tokens: 100 });
+    expect(broke.status).toBe(409);
+    expect(balanceOf()).toBe(24_000);
+  });
+
+  it("rejects bad token amounts", async () => {
+    const token = await login();
+    setBalance(42, 30_000);
+    for (const tokens of [0, -5, 1.5, 5001, "20"]) {
+      expect((await tip(token, { tokens })).status).toBe(400);
+    }
+    expect(balanceOf()).toBe(30_000);
+  });
+});

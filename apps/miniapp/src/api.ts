@@ -498,6 +498,11 @@ export function fetchTopupState(topupId: number): Promise<TopupStateInfo> {
   return apiJson(`/api/topups/${topupId}/state`);
 }
 
+/** D93: in-room tip; debits tokens server-side through the wallet ledger. */
+export function submitTip(tokens: number): Promise<{ tokens: number; balanceMmk: number }> {
+  return apiJson("/api/tip", { method: "POST", body: JSON.stringify({ tokens }) });
+}
+
 export function fetchWallet(): Promise<WalletInfo> {
   return apiJson("/api/wallet");
 }

@@ -10,7 +10,7 @@ import {
   handleListComments,
   handlePostComment,
 } from "./routes/comments";
-import { handleCreateTopup, handleTopupState, handleWallet, TOPUP_STATE_ROUTE_RE } from "./routes/wallet";
+import { handleCreateTopup, handleTip, handleTopupState, handleWallet, TOPUP_STATE_ROUTE_RE } from "./routes/wallet";
 import {
   CLIP_ROUTE_RE,
   handleCatalog,
@@ -53,6 +53,7 @@ const routes: Record<string, Handler> = {
   "POST /api/age-confirm": handleAgeConfirm,
   "POST /api/pay": handlePay,
   "POST /api/topups": handleCreateTopup,
+  "POST /api/tip": handleTip,
   "GET /api/wallet": handleWallet,
   "POST /api/stars/orders": handleCreateStarOrder,
   "POST /api/progress": handleProgress,

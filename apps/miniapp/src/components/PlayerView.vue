@@ -103,6 +103,7 @@ const emit = defineEmits<{
   "free-ended": [];
   /** D87: promo Wallet slide -> token packs. */
   topup: [];
+  tip: [];
   /** D87: MoreLikeThis pick -> switch the room video. */
   "open-video": [video: CatalogVideo];
 }>();
@@ -2060,7 +2061,7 @@ onBeforeUnmount(() => {
           <button type="button" class="surface stage-circle" aria-label="Back" @click.stop="emit('back')">
             <Icon name="back" :size="22" />
           </button>
-          <button type="button" class="surface stage-balance" @click.stop="emit('topup')">
+          <button type="button" class="surface stage-balance" @click.stop="emit('tip')">
             <TokenCoin :size="20" /> {{ balanceTokens(balanceMmk) }}
           </button>
         </div>
@@ -2086,9 +2087,12 @@ onBeforeUnmount(() => {
             :aria-label="fsMode === 'none' ? 'Fullscreen' : 'Exit fullscreen'"
             @click.stop="toggleFullscreen"
           ><Icon :name="fsMode === 'none' ? 'expand' : 'compress'" :size="18" /></button>
-          <button type="button" class="surface stage-circle" aria-label="Top up tokens" @click.stop="emit('topup')">
-            <TokenCoin :size="20" />
-          </button>
+          <span class="rail-tip">
+            <button type="button" class="surface stage-circle" aria-label="Tip" @click.stop="emit('tip')">
+              <TokenCoin :size="20" />
+            </button>
+            <span class="rail-tip-label">tip</span>
+          </span>
         </div>
         <div v-if="!anyFullscreen && !showWall" class="stage-ui-bottom">
           <p class="stage-name">{{ profileName }} <span class="stage-onshow">● On Show</span></p>
@@ -2365,6 +2369,9 @@ onBeforeUnmount(() => {
 }
 .stage-circle:active { transform: scale(0.94); }
 .stage-rail .stage-circle { width: 40px; height: 40px; font-size: 17px; }
+.rail-tip { display: flex; flex-direction: column; align-items: center; gap: 2px; pointer-events: none; }
+.rail-tip button { pointer-events: auto; }
+.rail-tip-label { font-size: 11px; font-weight: 900; color: #ff2d78; text-shadow: 0 1px 6px rgba(0,0,0,0.9); }
 .rail-heart { color: #ff2d78; animation: heart-pulse 1.8s ease-in-out infinite; }
 .rail-heart.liked { color: #ff5c99; animation: heart-pop 450ms ease; }
 @keyframes heart-pulse {

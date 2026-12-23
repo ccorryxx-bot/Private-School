@@ -1,0 +1,267 @@
+<script setup lang="ts">
+/**
+ * D93 in-room tip bottom sheet (option A). Amount first; if the balance
+ * cannot cover it, the payment step slides in inside the same sheet —
+ * KPay / Wave with transfer number + txn box, or Telegram Stars — so
+ * buying tokens never pulls the user out of the room to the token page.
+ */
+import { computed, onUnmounted, ref } from "vue";
+import StarsPay from "./StarsPay.vue";
+import TokenCoin from "./TokenCoin.vue";
+import {
+  ApiError,
+  createTopup,
+  fetchTopupState,
+  submitTip,
+  type PaidState,
+  type PaymentInfo,
+  type TopupProvider,
+} from "../api";
+import { balanceTokens, TOKEN_MMK } from "../lib/tokens";
+import { hapticError, hapticSuccess } from "../telegram";
+
+const props = defineProps<{
+  profileName: string;
+  profilePicUrl: string | null;
+  balanceMmk: number;
+  paymentInfo: PaymentInfo;
+  manualPay: boolean;
+}>();
+const emit = defineEmits<{
+  close: [];
+  balance: [balanceMmk: number];
+}>();
+
+const PRESETS = [20, 50, 100, 200, 300, 500];
+const amount = ref(20);
+const custom = ref("20");
+const step = ref<1 | 2>(1);
+const method = ref<TopupProvider | "stars">(props.manualPay ? "kbz" : "stars");
+const txnId = ref("");
+const busy = ref(false);
+const note = ref("");
+const sent = ref(false);
+let pollTimer: number | undefined;
+
+const balanceTk = computed(() => Math.floor(props.balanceMmk / TOKEN_MMK));
+const canTip = computed(() => balanceTk.value >= amount.value);
+const amountMmk = computed(() => amount.value * TOKEN_MMK);
+const payNumber = computed(() =>
+  method.value === "kbz" ? props.paymentInfo.kbzNumber : props.paymentInfo.waveNumber,
+);
+const payLabel = computed(() =>
+  method.value === "kbz" ? props.paymentInfo.kbzLabel : props.paymentInfo.waveLabel,
+);
+
+function pick(n: number): void {
+  amount.value = n;
+  custom.value = String(n);
+  note.value = "";
+}
+function onCustom(): void {
+  const v = Number.parseInt(custom.value, 10);
+  if (Number.isInteger(v) && v >= 1 && v <= 5000) amount.value = v;
+}
+
+async function sendTip(): Promise<void> {
+  if (busy.value || sent.value) return;
+  if (!canTip.value) {
+    step.value = 2;
+    return;
+  }
+  busy.value = true;
+  note.value = "";
+  try {
+    const res = await submitTip(amount.value);
+    emit("balance", res.balanceMmk);
+    sent.value = true;
+    hapticSuccess();
+    window.setTimeout(() => emit("close"), 900);
+  } catch (err) {
+    if (err instanceof ApiError && err.code === "insufficient_balance") {
+      if (typeof err.balanceMmk === "number") emit("balance", err.balanceMmk);
+      step.value = 2;
+    } else {
+      note.value = "Something went wrong. Try again";
+      hapticError();
+    }
+  } finally {
+    busy.value = false;
+  }
+}
+
+function onStarsPaid(state: PaidState): void {
+  emit("balance", state.balanceMmk);
+  step.value = 1;
+  note.value = "Tokens received 💗";
+}
+
+async function submitBuy(): Promise<void> {
+  if (busy.value || method.value === "stars") return;
+  const txn = txnId.value.trim();
+  if (!/^\d+$/.test(txn)) {
+    note.value = "Numbers only";
+    hapticError();
+    return;
+  }
+  busy.value = true;
+  note.value = "";
+  try {
+    const res = await createTopup({ provider: method.value, txnId: txn, amountMmk: amountMmk.value });
+    note.value = "Payment received. Checking…";
+    pollTimer = window.setInterval(async () => {
+      try {
+        const st = await fetchTopupState(res.topupId);
+        if (st.status === "confirmed") {
+          window.clearInterval(pollTimer);
+          emit("balance", st.balanceMmk);
+          step.value = 1;
+          note.value = "Tokens received 💗";
+          hapticSuccess();
+        } else if (st.status === "rejected" || st.status === "cancelled") {
+          window.clearInterval(pollTimer);
+          note.value = "Payment was not confirmed. Try again";
+          hapticError();
+        }
+      } catch {
+        // keep polling; the sheet closing clears the timer
+      }
+    }, 3000);
+  } catch (err) {
+    note.value =
+      err instanceof ApiError && err.code === "duplicate_txn"
+        ? "This Txn ID was already used"
+        : err instanceof ApiError && err.code === "already_pending"
+          ? "Your request is still being checked"
+          : "Something went wrong. Try again";
+    hapticError();
+  } finally {
+    busy.value = false;
+  }
+}
+
+onUnmounted(() => window.clearInterval(pollTimer));
+</script>
+
+<template>
+  <div class="tip-backdrop" @click.self="emit('close')">
+    <div class="tip-sheet" role="dialog" aria-label="Tip">
+      <div class="tip-head">
+        <img v-if="profilePicUrl" class="tip-ava" :src="profilePicUrl" alt="" />
+        <span v-else class="tip-ava tip-ava-fallback">🎁</span>
+        <div>
+          <p class="tip-small">{{ canTip ? "Private Tip to" : "Buy tokens to tip" }}</p>
+          <p class="tip-name">{{ profileName }}</p>
+        </div>
+        <span class="tip-balance"><TokenCoin :size="18" /> {{ balanceTokens(balanceMmk) }} tk</span>
+      </div>
+
+      <template v-if="step === 1">
+        <p class="tip-q">{{ canTip ? "How much to tip?" : "How much to buy & tip?" }}</p>
+        <div class="tip-chips">
+          <button
+            v-for="n in PRESETS"
+            :key="n"
+            type="button"
+            class="tip-chip"
+            :class="{ on: amount === n }"
+            @click="pick(n)"
+          >{{ n }}</button>
+        </div>
+        <label class="tip-custom">
+          Custom:
+          <input v-model="custom" type="number" min="1" max="5000" inputmode="numeric" @input="onCustom" />
+          tk
+        </label>
+        <p v-if="note" class="tip-note">{{ note }}</p>
+        <button type="button" class="tip-cta" :disabled="busy" @click="sendTip">
+          {{ sent ? `Sent ${amount} tk 💗` : canTip ? `Send ${amount} tk` : `Buy & Send ${amount} tk` }}
+        </button>
+      </template>
+
+      <template v-else>
+        <div class="tip-step2">
+          <p class="tip-q">Pay {{ amountMmk.toLocaleString("en-US") }} MMK · {{ amount }} tk</p>
+          <div v-if="manualPay" class="tip-methods">
+            <button type="button" class="tip-method" :class="{ on: method === 'kbz' }" @click="method = 'kbz'">💙 KPay</button>
+            <button type="button" class="tip-method" :class="{ on: method === 'wave' }" @click="method = 'wave'">💛 Wave Pay</button>
+            <button type="button" class="tip-method" :class="{ on: method === 'stars' }" @click="method = 'stars'">⭐ Stars</button>
+          </div>
+          <template v-if="method === 'stars'">
+            <StarsPay :price="amountMmk" @paid="onStarsPaid" />
+          </template>
+          <template v-else>
+            <p class="tip-number">{{ payLabel }} · {{ payNumber }}</p>
+            <input v-model="txnId" class="tip-txn" type="text" inputmode="numeric" placeholder="Transaction ID ထည့်ပါ" />
+            <p v-if="note" class="tip-note">{{ note }}</p>
+            <button type="button" class="tip-cta" :disabled="busy" @click="submitBuy">
+              Confirm · {{ amount }} tk
+            </button>
+          </template>
+          <button type="button" class="tip-back" @click="step = 1">‹ Back</button>
+        </div>
+      </template>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.tip-backdrop {
+  position: fixed; inset: 0; z-index: 70;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex; align-items: flex-end;
+}
+.tip-sheet {
+  width: 100%; padding: 18px 18px calc(18px + env(safe-area-inset-bottom, 0px));
+  background: #141016; color: #fff;
+  border: 2px solid rgba(255, 45, 120, 0.55); border-bottom: none;
+  border-radius: 26px 26px 0 0;
+  animation: tip-up 320ms ease;
+}
+@keyframes tip-up { from { transform: translateY(60px); opacity: 0; } to { transform: none; opacity: 1; } }
+.tip-step2 { animation: tip-slide 320ms ease; }
+@keyframes tip-slide { from { transform: translateX(48px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .tip-sheet, .tip-step2 { animation: none; } }
+.tip-head { display: flex; align-items: center; gap: 10px; }
+.tip-ava { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; }
+.tip-ava-fallback { display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #ff2d78, #7a1038); font-size: 19px; }
+.tip-small { margin: 0; color: #b9a8b2; font-size: 12px; font-weight: 700; }
+.tip-name { margin: 0; font-size: 16px; font-weight: 900; }
+.tip-balance { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-weight: 800; font-size: 14px; }
+.tip-q { margin: 18px 0 10px; font-size: 16px; font-weight: 900; }
+.tip-chips { display: flex; gap: 7px; flex-wrap: wrap; }
+.tip-chip {
+  padding: 10px 15px; border-radius: 12px; cursor: pointer;
+  border: 2px solid #3a2a33; background: #241a20; color: #fff;
+  font: inherit; font-weight: 900;
+}
+.tip-chip.on { border-color: #ff2d78; background: rgba(255, 45, 120, 0.22); color: #ff7aa8; }
+.tip-custom { margin-top: 14px; display: flex; align-items: center; gap: 10px; color: #b9a8b2; font-size: 13px; font-weight: 700; }
+.tip-custom input {
+  flex: 1; min-width: 0; padding: 11px 16px; text-align: center;
+  background: #000; border: 2px solid #3a2a33; border-radius: 99px;
+  color: #fff; font: inherit; font-size: 15px;
+}
+.tip-note { margin: 12px 0 0; text-align: center; font-weight: 700; font-size: 14px; }
+.tip-cta {
+  margin-top: 16px; width: 100%; min-height: 52px; border: none; border-radius: 99px;
+  background: #ff2d78; color: #fff; font: inherit; font-size: 16px; font-weight: 900; cursor: pointer;
+}
+.tip-cta:disabled { opacity: 0.6; }
+.tip-methods { display: flex; gap: 8px; }
+.tip-method {
+  flex: 1; padding: 12px 4px; border-radius: 14px; cursor: pointer;
+  border: 2px solid #3a2a33; background: #241a20; color: #fff; font: inherit; font-weight: 900;
+}
+.tip-method.on { border-color: #ff2d78; }
+.tip-number {
+  margin: 14px 0 0; padding: 12px; text-align: center; font-weight: 900; letter-spacing: 0.5px;
+  background: #000; border: 2px dashed rgba(255, 45, 120, 0.6); border-radius: 14px;
+}
+.tip-txn {
+  margin-top: 10px; width: 100%; padding: 12px 16px;
+  background: #000; border: 2px solid #3a2a33; border-radius: 99px;
+  color: #fff; font: inherit; font-size: 14px;
+}
+.tip-back { margin-top: 14px; padding: 0; background: none; border: none; color: #ff7aa8; font: inherit; font-weight: 900; cursor: pointer; }
+</style>

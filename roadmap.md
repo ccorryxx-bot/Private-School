@@ -511,6 +511,8 @@ Motion must stay readable while detail must not.
 
 **D77 (2026-12-22): Unlimited membership.** $25 = 115,000 MMK (4,600), 30 days, no auto-renew, stacks on renewal. Recognised by amount (no video). Members open every video, also Off Show rooms. `users.member_until` (migration 0023). Trust badges state only true claims.
 
+**D93 (2026-12-24): In-room tip bottom sheet, option A (owner picked from A/B/C mockups).** Rail token button gains a small pink `tip` label; tapping it (or the balance pill) opens a pink bottom sheet in the room — amount chips 20-500 + custom, `How much to tip?` when the balance covers it, `How much to buy & tip?` when it does not. Buying slides to a payment step inside the same sheet (KPay/Wave number + txn box, or Stars); confirmed tokens return to the amount step for the send. Tips debit through the wallet ledger (kind `tip`, migration 0029) via `POST /api/tip`; buying tokens in the room no longer pulls the user to the token page.
+
 **D92 (2026-12-24): Ticket hugs the corner, wall shows watchers (owner).** Compact Paid Show ticket moves to the left corner and lifts clear of the black strip below the stage. The wall's `Balance · x Token` line becomes `{x} people already watching`, starting random 15-25 and climbing slowly to a 32-40 cap over ~30-60s (balance stays on the stage pill).
 
 **D91 (2026-12-24): Landscape videos land on the room page first (owner).** `fsOrientation: landscape` no longer goes immersive on profile click; the intermediate room page shows thumbnail + hover, caption, Watch For and Public messages, and immersive landscape starts only when play is tapped. Portrait/auto videos unchanged.

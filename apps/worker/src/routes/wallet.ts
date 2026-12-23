@@ -13,6 +13,9 @@ import { HttpError, json, readJson } from "../lib/http";
 import { getPaymentInfo } from "../lib/settings";
 import {
   createTopup,
+  debitForTip,
+  TIP_MAX_TOKENS,
+  TIP_MIN_TOKENS,
   expireStaleTopups,
   findPendingTopupRow,
   findTopupState,
@@ -169,4 +172,26 @@ export async function handleWallet(req: Request, env: Env, now: number): Promise
       ? { id: latest.id, status: latest.status, amountMmk: latest.amountMmk, createdAt: latest.createdAt }
       : null,
   });
+}
+
+/**
+ * POST /api/tip { tokens }
+ * D93: in-room tip. Debits tokens*300 MMK through the wallet ledger;
+ * insufficient balance is a 409 the sheet turns into the buy step.
+ */
+export async function handleTip(req: Request, env: Env, now: number): Promise<Response> {
+  const { user } = await requireUser(req, env, now);
+  const body = await readJson(req);
+  const tokens = body.tokens;
+  if (
+    typeof tokens !== "number" ||
+    !Number.isSafeInteger(tokens) ||
+    tokens < TIP_MIN_TOKENS ||
+    tokens > TIP_MAX_TOKENS
+  ) {
+    throw new HttpError(400, "bad_amount");
+  }
+  const result = await debitForTip(env.DB, { tgId: user.tg_id, tokens, now });
+  if (!result.ok) return json({ error: result.reason, balanceMmk: result.balanceMmk }, 409);
+  return json({ tokens, balanceMmk: result.balanceMmk });
 }
