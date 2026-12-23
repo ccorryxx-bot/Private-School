@@ -5,6 +5,7 @@ import LastShowCard from "./components/LastShowCard.vue";
 import { setContentGuardEnabled } from "./lib/contentGuard";
 import PlayerView from "./components/PlayerView.vue";
 import TipSheet from "./components/TipSheet.vue";
+import TopupSheet from "./components/TopupSheet.vue";
 import ProfilesHome from "./components/ProfilesHome.vue";
 import { SOCIAL_PROOF_CONFIG, resolveOnShowIds, setServerOnShowEnabled } from "./socialSeed";
 import AgeGate from "./components/AgeGate.vue";
@@ -117,6 +118,7 @@ const paymentInfo = ref<PaymentInfo>({
 });
 const balanceMmk = ref(0);
 const tipOpen = ref(false);
+const topupSheetOpen = ref(false);
 const catalogError = ref<string | null>(null);
 const selected = ref<CatalogVideo | null>(null);
 const sheetOpen = ref(false);
@@ -188,10 +190,8 @@ async function onTicketBuy(): Promise<void> {
     await onSubmitBuy();
     return;
   }
-  topupReturn = "player";
-  topupError.value = null;
   hideToast();
-  screen.value = "topup";
+  topupSheetOpen.value = true;
   await refreshWalletQuiet();
 }
 
@@ -590,12 +590,17 @@ function exitTopup(): void {
 /** D86: not enough tokens -> token packs; confirming returns to this video's wall. */
 async function openTokenTopup(): Promise<void> {
   if (!selected.value) return;
-  topupReturn = "player";
-  topupError.value = null;
   hideToast();
   sheetOpen.value = false;
-  screen.value = "topup";
+  topupSheetOpen.value = true;
   await refreshWalletQuiet();
+}
+
+/** D96: tokens landed in the sheet — back to the wall for the one-tap unlock. */
+function onTopupSheetPaid(balance: number): void {
+  balanceMmk.value = balance;
+  topupSheetOpen.value = false;
+  if (selected.value && selected.value.state !== "active") sheetOpen.value = true;
 }
 
 /** Top Up layer (balance button): editable amount, credits the wallet when confirmed. */
@@ -884,6 +889,15 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       @open-video="openVideo"
     />
 
+    <TopupSheet
+      v-if="topupSheetOpen && selected"
+      :balance-mmk="balanceMmk"
+      :payment-info="paymentInfo"
+      :manual-pay="manualPay"
+      @close="topupSheetOpen = false"
+      @balance="balanceMmk = $event"
+      @paid="onTopupSheetPaid"
+    />
     <TipSheet
       v-if="tipOpen && selected"
       :profile-name="wallProfileName"
