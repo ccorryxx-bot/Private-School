@@ -19,6 +19,9 @@ import AnimatedLock from "./AnimatedLock.vue";
 import ShowTicket from "./ShowTicket.vue";
 import TokenCoin from "./TokenCoin.vue";
 import ActivityTicker from "./ActivityTicker.vue";
+import ThumbClip from "./ThumbClip.vue";
+import PromoSpotlight from "./PromoSpotlight.vue";
+import MoreLikeThis from "./MoreLikeThis.vue";
 import { hapticImpact } from "../telegram";
 import { playChime, primeChime } from "../lib/chime";
 import {
@@ -82,6 +85,8 @@ const props = defineProps<{
   canSeek?: boolean;
   /** Verified Telegram username for the comment input ("Comment as <masked>…"). */
   userName?: string | null;
+  /** D87: other videos of this room, shown under the promo card. */
+  moreVideos?: CatalogVideo[];
 }>();
 const emit = defineEmits<{
   back: [];
@@ -100,6 +105,10 @@ const emit = defineEmits<{
   /** D72: a free video was watched to the end (90%) / reached its last frame. */
   "free-done": [videoId: string];
   "free-ended": [];
+  /** D87: promo Wallet slide -> token packs. */
+  topup: [];
+  /** D87: MoreLikeThis pick -> switch the room video. */
+  "open-video": [video: CatalogVideo];
 }>();
 
 const fullEl = ref<HTMLVideoElement | null>(null);
@@ -134,6 +143,13 @@ function applyTrim(el: HTMLVideoElement): boolean {
 }
 const playing = ref(false);
 const needsTap = ref(false);
+/** D87: the room opens on thumbnail + hover clip; click opens the video. */
+const started = ref(false);
+function startVideo(): void {
+  if (started.value) return;
+  started.value = true;
+  void loadInitial();
+}
 /** Preview-gate hold (D28): from the gate (previewSec) until the blur layer can
  * present a frame, the full layer stays frozen AND blurred, so a clear frame is
  * never shown past the gate. Usually zero frames long (blur is warmed on the gate). */
@@ -1329,6 +1345,7 @@ async function loadInitial(): Promise<void> {
 
 /** Parent calls this when /state polling confirms the payment (unlock moment). */
 async function unlock(): Promise<void> {
+  started.value = true;
   const t = visibleTime();
   let info: PlayInfo;
   try {
@@ -1807,7 +1824,7 @@ function onFullError(): void {
 }
 
 onMounted(() => {
-  void loadInitial();
+  // D87: no autoplay on room entry; thumbnail + hover until the click.
   void loadComments();
   const enteredAt = Date.now();
   enterTimer = window.setInterval(() => {
@@ -1892,6 +1909,20 @@ onBeforeUnmount(() => {
       :class="{ unlocking, 'fit-cover': fitCover, 'wall-tight': wallTight }"
       :style="{ '--blur-extra': `${blurExtraPx}px` }"
     >
+      <!-- D87: thumbnail + hover clip live in the room stage now (was the
+           catalog card). Click opens the video; nothing plays before that. -->
+      <button
+        v-if="!started"
+        type="button"
+        class="room-thumb"
+        data-clip-host
+        aria-label="Play"
+        @click.stop="startVideo"
+      >
+        <img v-if="posterSrc" class="room-thumb-img" :src="posterSrc" alt="" />
+        <ThumbClip v-if="video.clipUrl && posterSrc" :src="absUrl(video.clipUrl)" />
+        <span class="surface room-thumb-toggle" aria-hidden="true"><Icon name="play" :size="24" /></span>
+      </button>
       <!-- Poster skeleton (D20): catalog poster, blurred with a shimmer
            sweep, sits behind the videos until the first frame presents —
            the stage is never a black void at 0:00. -->
@@ -2206,6 +2237,21 @@ onBeforeUnmount(() => {
       :video-id="video.id"
     />
 
+    <!-- D87: Go Premium promo moved into the room, under Public/Private. -->
+    <PromoSpotlight
+      v-if="SOCIAL_PROOF_CONFIG.enabled && SOCIAL_PROOF_CONFIG.showPromo && !entitled && video.access !== 'free' && !video.ticketTokens && !anyFullscreen"
+      class="room-promo"
+      :video="video"
+      :interval-ms="SOCIAL_PROOF_CONFIG.promoIntervalMs"
+      @open="emit('price-chip')"
+      @topup="emit('topup')"
+    />
+    <MoreLikeThis
+      v-if="SOCIAL_PROOF_CONFIG.enabled && SOCIAL_PROOF_CONFIG.showMoreLikeThis && (moreVideos?.length ?? 0) >= 2 && !anyFullscreen"
+      :videos="moreVideos ?? []"
+      @open="emit('open-video', $event)"
+    />
+
     <div v-if="showEnded" class="show-ended" role="dialog" aria-label="Show ended">
       <LastShowCard :name="profileName" :pic-url="profilePicUrl" :bg-url="profileBgUrl">
         <AppButton variant="primary" block @click="watchAgain">Watch again</AppButton>
@@ -2281,6 +2327,44 @@ onBeforeUnmount(() => {
 .player-back:active {
   transform: scale(0.94);
 }
+
+.room-thumb {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  padding: 0;
+  border: none;
+  background: #0a0b0e;
+  cursor: pointer;
+}
+.room-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.room-thumb-toggle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 52px;
+  height: 52px;
+  margin: -26px 0 0 -26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text);
+  pointer-events: none;
+  animation: room-thumb-warm 2.6s ease-in-out infinite;
+}
+@keyframes room-thumb-warm {
+  0%, 100% { background: var(--surface); }
+  50% { background: rgba(225, 29, 72, 0.88); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .room-thumb-toggle { animation: none; background: rgba(225, 29, 72, 0.7); }
+}
+.room-promo { margin-top: 14px; }
 
 .player-stage {
   position: relative;

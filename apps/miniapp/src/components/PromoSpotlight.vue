@@ -50,13 +50,13 @@ const slides = computed<PromoSlide[]>(() => [
     icon: "play",
     accent: "lime",
     heading: "More Videos",
-    sub: "Private School Catalog",
+    sub: "In this room",
     benefits: [
       "Catalog တွင် ရွေးချယ်စရာများ",
       "Token price ရှင်းလင်း",
       "Progress Bar ဖြင့် မှတ်သား",
     ],
-    ctaLabel: "Browse Catalog",
+    ctaLabel: "More Videos",
   },
 ]);
 
@@ -87,7 +87,7 @@ function onCta(slideIdx: number): void {
   } else if (slideIdx === 1) {
     emit("topup");
   } else {
-    window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+    window.scrollTo({ top: document.body.scrollHeight, behavior: prefersReducedMotion() ? "auto" : "smooth" });
   }
 }
 </script>

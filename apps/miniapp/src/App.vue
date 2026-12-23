@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import TicketRoom from "./components/TicketRoom.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
-import CatalogView from "./components/CatalogView.vue";
+import LastShowCard from "./components/LastShowCard.vue";
 import { setContentGuardEnabled } from "./lib/contentGuard";
 import PlayerView from "./components/PlayerView.vue";
 import ProfilesHome from "./components/ProfilesHome.vue";
@@ -58,7 +58,7 @@ type Screen =
   | "reopen"
   | "age"
   | "profiles"
-  | "catalog"
+  | "room-closed"
   | "player"
   | "topup"
   | "topup-waiting"
@@ -138,7 +138,7 @@ const topupTxn = ref("");
 const topupLoading = ref(false);
 const topupError = ref<string | null>(null);
 const pendingTopupId = ref<number | null>(null);
-let topupReturn: "player" | "catalog" | "profiles" = "catalog";
+let topupReturn: "player" | "profiles" = "profiles";
 
 /** Transient "declined" alert: auto-hides after 5 s (admin reject or 10-minute auto-cancel). */
 const TOAST_MS = 5000;
@@ -245,9 +245,9 @@ const profileVideos = computed<CatalogVideo[]>(() => {
   return videos.value.filter((v) => v.profileId === sel.id);
 });
 
-/** Where "back to videos" lands: the open profile's list, else profiles home. */
+/** D87: no catalog page. Back always lands on profiles home. */
 function videosScreen(): Screen {
-  return selectedProfile.value ? "catalog" : "profiles";
+  return "profiles";
 }
 
 async function refreshCatalogQuiet(): Promise<void> {
@@ -389,16 +389,31 @@ function onFreeEnded(): void {
   if (!isAdminUser.value) onPlayerBack();
 }
 
+/** D87: profile click goes straight into the room (player). The room video is
+ * the first openable one; a room with nothing openable shows the Last Show card. */
 function openProfile(profile: ProfileGroup): void {
   selectedProfile.value = profile;
-  screen.value = "catalog";
+  const list = profileVideos.value;
+  const nowSec = Date.now() / 1000;
+  const openable = list.find((v) => !isRoomClosed(v) && (v.freeLockedUntil ?? 0) <= nowSec);
+  if (openable) {
+    openVideo(openable);
+  } else {
+    selected.value = null;
+    sheetOpen.value = false;
+    screen.value = "room-closed";
+  }
 }
 
-function backToProfiles(): void {
-  selectedProfile.value = null;
-  screen.value = "profiles";
-  void refreshCatalogQuiet();
+/** Closed-room rule (was CatalogView isClosed): Off Show unbought videos are closed. */
+function isRoomClosed(v: CatalogVideo): boolean {
+  if (v.ticketTokens) return false;
+  if (v.access === "free" && v.state !== "active" && v.state !== "pending") {
+    return (v.freeLockedUntil ?? 0) > Date.now() / 1000;
+  }
+  return selectedOffShow.value && !isAdminUser.value && v.state !== "active" && v.state !== "pending";
 }
+
 
 function onNeedPayment(): void {
   if (screen.value !== "player") return;
@@ -582,7 +597,7 @@ async function openTokenTopup(): Promise<void> {
 }
 
 /** Top Up layer (balance button): editable amount, credits the wallet when confirmed. */
-async function openTopup(from: "catalog" | "profiles"): Promise<void> {
+async function openTopup(from: "profiles"): Promise<void> {
   topupReturn = from;
   topupError.value = null;
   hideToast();
@@ -719,11 +734,12 @@ function startTopupPolling(): void {
   }, 4000);
 }
 
-function backToCatalog(): void {
+function backToProfiles(): void {
   stopPolling();
   stopTopupPolling();
   sheetOpen.value = false;
-  screen.value = videosScreen();
+  selectedProfile.value = null;
+  screen.value = "profiles";
   void refreshCatalogQuiet();
 }
 
@@ -801,24 +817,17 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     @topup="openTopup('profiles')"
   />
 
-  <!-- catalog (videos of the open profile) -->
-  <CatalogView
-    v-else-if="screen === 'catalog'"
-    :videos="profileVideos"
-    :balance-mmk="balanceMmk"
-    :profile-label="selectedProfile?.label ?? null"
-    :on-show="selectedOnShow"
-    :off-show="selectedOffShow"
-    :pic-url="selectedProfile?.picUrl ?? null"
-    :bg-url="selectedProfile?.bgUrl ?? null"
-    :admin-bypass="isAdminUser"
-    :title="selectedProfile?.name ?? 'ဗီဒီယိုအားလုံး'"
-    show-back
-    @open="openVideo"
-    @topup="openTopup('catalog')"
-    @back="backToProfiles"
-  />
-  <div v-if="screen === 'catalog' && catalogError" class="catalog-error">
+  <!-- D87: closed room (Off Show, nothing openable): Last Show card, no catalog. -->
+  <div v-else-if="screen === 'room-closed'" class="screen">
+    <LastShowCard
+      :name="selectedProfile?.name ?? ''"
+      :pic-url="selectedProfile?.picUrl ?? null"
+      :bg-url="selectedProfile?.bgUrl ?? null"
+    >
+      <AppButton variant="secondary" block @click="backToProfiles">Back</AppButton>
+    </LastShowCard>
+  </div>
+  <div v-if="screen === 'profiles' && catalogError" class="catalog-error">
     <p class="error-text">{{ catalogError }}</p>
     <AppButton variant="secondary" @click="onCatalogRetry">
       <Icon name="refresh" :size="18" /> ပြန်ကြိုးစားပါ
@@ -856,6 +865,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       :show-wall="sheetOpen && screen === 'player'"
       :can-seek="canSeek"
       :user-name="user?.username ?? null"
+      :more-videos="profileVideos.filter((v) => v.id !== selected.id)"
       @back="onPlayerBack"
       @free-done="onFreeDone"
       @free-ended="onFreeEnded"
@@ -867,6 +877,8 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       @check-status="goWaiting"
       @later="onPlayerBack"
       @dismiss="sheetOpen = false"
+      @topup="openTokenTopup"
+      @open-video="openVideo"
     />
 
     <!-- waiting for admin -->
@@ -926,7 +938,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
 ထပ်ကြိုးစားနိုင်သည်</p>
       <div class="stack">
         <AppButton variant="primary" block @click="openBuySheet">ထပ်ကြိုးစားပါ · {{ fmtPrice(selected) }}</AppButton>
-        <AppButton variant="ghost" block @click="backToCatalog">Back</AppButton>
+        <AppButton variant="ghost" block @click="backToProfiles">Back</AppButton>
       </div>
     </div>
   </div>
@@ -939,7 +951,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       <p class="state-text">ထပ်ကြည့်ရန် ပြန်ဝယ်ပါ</p>
       <div class="stack">
         <AppButton variant="primary" block @click="openBuySheet">ထပ်ဝယ်ရန် · {{ fmtPrice(selected) }}</AppButton>
-        <AppButton variant="ghost" block @click="backToCatalog">Back</AppButton>
+        <AppButton variant="ghost" block @click="backToProfiles">Back</AppButton>
       </div>
     </div>
   </div>

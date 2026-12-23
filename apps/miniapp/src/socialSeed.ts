@@ -12,12 +12,9 @@ import type { CatalogVideo, ProfileGroup, VideoReactions } from "./api";
 
 export const SOCIAL_PROOF_CONFIG = {
   enabled: true,
-  showReactions: true,
-  showStats: true,
   showTicker: true,
   showPromo: true,
   showMoreLikeThis: true,
-  showStickyCta: true,
   showActiveViewers: true,
   showProfileRatings: true,
   /** UI-only: rotates "On Show" across profiles per visit. Set false (or send onShow from the server) before production. */
