@@ -511,6 +511,8 @@ Motion must stay readable while detail must not.
 
 **D77 (2026-12-22): Unlimited membership.** $25 = 115,000 MMK (4,600), 30 days, no auto-renew, stacks on renewal. Recognised by amount (no video). Members open every video, also Off Show rooms. `users.member_until` (migration 0023). Trust badges state only true claims.
 
+**D90 (2026-12-24): Play opens fullscreen (owner).** Tapping play on the room thumbnail starts the video and enters fullscreen in the same tap; caption + Watch For belong to the thumbnail/hover page only. Fixes the paywall overlapping the caption when play was tapped without fullscreen first.
+
 **D89 (2026-12-24): Fullscreen hides stage caption (owner).** In any fullscreen the name/title/Watch For bottom overlay hides (back, balance and rail stay); rail fabs shrink slightly and the heart is pink with a gentle pulse, popping on like.
 
 **D88 (2026-12-24): Live Stage room layout, option B (owner picked from A/B/C mockups).** Portrait stage on room entry (thumbnail + hover cover), opening to 16/9 for the real video on click. Back and balance are glass overlays on the stage, a right rail carries like (local only) / fullscreen / token top-up, and name + title + `Watch For {x}/tk` sit at the stage bottom. The control/chip rows under the stage, the Go Premium promo card, the fake active-viewers chip and the sticky dock Unlock are gone; the dock is comment only, goal bar + Public/Private + MoreLikeThis stay below.

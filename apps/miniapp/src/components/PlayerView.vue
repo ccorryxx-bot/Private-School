@@ -147,6 +147,10 @@ function startVideo(): void {
   if (started.value) return;
   started.value = true;
   void loadInitial();
+  // D90: play opens fullscreen in the same tap. The room page (thumbnail +
+  // hover, caption, Watch For) and the playing page (fullscreen, caption
+  // hidden) never share a layout, so the wall can't overlap the caption.
+  if (fsMode.value === "none" && !immersive.value) void toggleFullscreen();
 }
 /** Preview-gate hold (D28): from the gate (previewSec) until the blur layer can
  * present a frame, the full layer stays frozen AND blurred, so a clear frame is
@@ -2074,7 +2078,7 @@ onBeforeUnmount(() => {
             <TokenCoin :size="20" />
           </button>
         </div>
-        <div v-if="!anyFullscreen" class="stage-ui-bottom">
+        <div v-if="!anyFullscreen && !showWall" class="stage-ui-bottom">
           <p class="stage-name">{{ profileName }} <span class="stage-onshow">● On Show</span></p>
           <p class="stage-title">{{ video.title }}</p>
           <button
