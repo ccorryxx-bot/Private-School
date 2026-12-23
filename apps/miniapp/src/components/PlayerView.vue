@@ -2095,7 +2095,7 @@ onBeforeUnmount(() => {
             <span class="rail-tip-label">tip</span>
           </span>
         </div>
-        <div v-if="!anyFullscreen && !showWall" class="stage-ui-bottom">
+        <div v-if="!started && !showWall" class="stage-ui-bottom">
           <p class="stage-name">{{ profileName }} <span class="stage-onshow">● On Show</span></p>
           <p class="stage-title">{{ video.title }}</p>
           <button
@@ -2356,8 +2356,9 @@ onBeforeUnmount(() => {
 }
 
 /** D88 Live Stage overlay UI. */
-.stage-ui { position: absolute; inset: 0; z-index: 6; pointer-events: none; transition: opacity 200ms ease; }
+.stage-ui { position: absolute; inset: 0; z-index: 35; pointer-events: none; transition: opacity 200ms ease; }
 .stage-ui.ui-hidden { opacity: 0; }
+.stage-ui.ui-hidden button { pointer-events: none; }
 .stage-ui button { pointer-events: auto; }
 .stage-ui-top {
   position: absolute; top: 12px; left: 12px; right: 12px;

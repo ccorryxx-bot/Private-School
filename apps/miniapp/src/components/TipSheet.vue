@@ -19,6 +19,11 @@ import {
 } from "../api";
 import { balanceTokens, TOKEN_MMK } from "../lib/tokens";
 import { hapticError, hapticSuccess } from "../telegram";
+import kbzLogo from "../assets/pay/kbz.webp";
+import waveLogo from "../assets/pay/wave.webp";
+import starsLogo from "../assets/pay/stars.webp";
+
+const logoErr = ref<Record<string, boolean>>({});
 
 const props = defineProps<{
   profileName: string;
@@ -183,9 +188,15 @@ onUnmounted(() => window.clearInterval(pollTimer));
         <div class="tip-step2">
           <p class="tip-q">Pay {{ amountMmk.toLocaleString("en-US") }} MMK · {{ amount }} tk</p>
           <div v-if="manualPay" class="tip-methods">
-            <button type="button" class="tip-method" :class="{ on: method === 'kbz' }" @click="method = 'kbz'">💙 KPay</button>
-            <button type="button" class="tip-method" :class="{ on: method === 'wave' }" @click="method = 'wave'">💛 Wave Pay</button>
-            <button type="button" class="tip-method" :class="{ on: method === 'stars' }" @click="method = 'stars'">⭐ Stars</button>
+            <button type="button" class="tip-method" :class="{ on: method === 'kbz' }" @click="method = 'kbz'">
+              <img v-if="!logoErr.kbz" :src="kbzLogo" alt="" @error="logoErr.kbz = true" /><span v-else>💙</span> KPay
+            </button>
+            <button type="button" class="tip-method" :class="{ on: method === 'wave' }" @click="method = 'wave'">
+              <img v-if="!logoErr.wave" :src="waveLogo" alt="" @error="logoErr.wave = true" /><span v-else>💛</span> Wave
+            </button>
+            <button type="button" class="tip-method" :class="{ on: method === 'stars' }" @click="method = 'stars'">
+              <img v-if="!logoErr.stars" :src="starsLogo" alt="" @error="logoErr.stars = true" /><span v-else>⭐</span> Stars
+            </button>
           </div>
           <template v-if="method === 'stars'">
             <StarsPay :price="amountMmk" @paid="onStarsPaid" />
@@ -254,6 +265,7 @@ onUnmounted(() => window.clearInterval(pollTimer));
   border: 2px solid #3a2a33; background: #241a20; color: #fff; font: inherit; font-weight: 900;
 }
 .tip-method.on { border-color: #ff2d78; }
+.tip-method img { width: 26px; height: 26px; border-radius: 7px; vertical-align: -7px; margin-right: 5px; }
 .tip-number {
   margin: 14px 0 0; padding: 12px; text-align: center; font-weight: 900; letter-spacing: 0.5px;
   background: #000; border: 2px dashed rgba(255, 45, 120, 0.6); border-radius: 14px;
