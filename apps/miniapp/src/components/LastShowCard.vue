@@ -17,12 +17,15 @@ function onLoad(event: Event): void {
 
 const LINES = [
   "Some nights are worth waiting for…",
-  "Thank you for watching. Stay close 💋",
-  "The lights are off, the story is not over ✨",
-  "Next time, don't blink 🔥",
+  "Thank you for watching. Stay close.",
+  "The lights are off, the story is not over.",
+  "Next time, don't blink.",
 ];
 /** Picked once per card, so it does not change while the user is reading it. */
 const line = LINES[Math.floor(Math.random() * LINES.length)];
+
+/** D83: UI only. Nothing is charged or saved until the server side exists. */
+const soon = ref(false);
 </script>
 
 <template>
@@ -36,6 +39,14 @@ const line = LINES[Math.floor(Math.random() * LINES.length)];
       <h2 class="name">{{ name }}</h2>
       <p class="line">{{ line }}</p>
       <slot />
+      <button type="button" class="first" @click="soon = true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z" />
+          <path d="M10 21h4" />
+        </svg>
+        <span>First Access · 10 Token</span>
+      </button>
+      <p class="hint" aria-live="polite">{{ soon ? "Coming soon. No tokens charged." : "Get a notice when a new video arrives." }}</p>
     </div>
   </section>
 </template>
@@ -49,4 +60,7 @@ const line = LINES[Math.floor(Math.random() * LINES.length)];
 .tag { padding: 6px 14px; border-radius: 999px; background: rgba(24, 26, 31, 0.8); color: #fff; font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
 .name { max-width: 100%; margin: 0; overflow-wrap: anywhere; color: #fff; font-size: 30px; font-weight: 800; line-height: 1.2; }
 .line { margin: 0; color: #fff; font-size: 15px; font-style: italic; line-height: 1.5; }
+.first { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 52px; border: 2px solid #ffc21a; border-radius: 999px; background: rgba(24, 26, 31, 0.8); color: #fff; font: inherit; font-size: 16px; font-weight: 700; cursor: pointer; }
+.first:active { transform: scale(0.97); }
+.hint { align-self: center; margin: 0; color: #fff; font-size: 13px; text-align: center; }
 </style>
