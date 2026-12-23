@@ -114,16 +114,12 @@ let freeDoneSent = false;
 const previewSec = ref(props.video.previewSec);
 const durationSec = ref(props.video.durationSec);
 const currentTime = ref(0);
-const durationShown = ref(props.video.durationSec);
 const trim = trimFor(props.video.id);
 /** A locked video whose preview ends inside the intro keeps its opening: the gate wins. */
 function headSec(): number {
   return !entitled.value && previewSec.value > 0 && previewSec.value <= trim.head ? 0 : trim.head;
 }
 const shownTime = computed(() => Math.max(0, currentTime.value - headSec()));
-const shownTotal = computed(() =>
-  shownLength({ head: headSec(), tail: trim.tail }, durationShown.value || durationSec.value),
-);
 
 /** Skips the intro and ends playback where the outro begins. True = the video just ended. */
 function applyTrim(el: HTMLVideoElement): boolean {
@@ -724,11 +720,6 @@ watch(showTicket, (on) => {
   hapticImpact();
 });
 
-function fmt(sec: number): string {
-  const s = Math.max(0, Math.floor(sec));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
-
 const profileInitial = computed(() => [...props.profileName][0] ?? "?");
 
 function pickTeaser(prev?: string): string {
@@ -931,7 +922,6 @@ async function loadPlay(): Promise<PlayInfo> {
   entitled.value = info.window.expiresAt !== null;
   previewSec.value = effectivePreviewSec(info);
   durationSec.value = info.durationSec;
-  durationShown.value = info.durationSec;
   if (info.fsOrientation === "landscape" || info.fsOrientation === "auto") {
     fsOrientation.value = info.fsOrientation;
   }
@@ -2128,15 +2118,9 @@ onBeforeUnmount(() => {
           <Icon name="back" :size="20" />
           <span>နောက်</span>
         </button>
-        <button
-          type="button"
-          class="surface player-ctl"
-          :aria-label="showPauseIcon ? 'Pause' : 'Play'"
-          @click="togglePlay"
-        >
-          <Icon :name="showPauseIcon ? 'pause' : 'play'" :size="24" />
-        </button>
-        <span class="player-time">{{ fmt(shownTime) }} / {{ fmt(shownTotal) }}</span>
+        <!-- D85: no pause toggle, no time readout. Playback is not pausable
+             from the controls; the big play button remains only for the
+             autoplay-blocked (needsTap) recovery. -->
         <span class="player-spacer" />
         <button
           v-if="pseudoActive"
@@ -2169,9 +2153,7 @@ onBeforeUnmount(() => {
           {{ video.price.toLocaleString("en-US") }} MMK
         </button>
         <template v-if="!entitled && mode === 'full'">
-          <span v-if="!showTicket" class="chip chip-amber">
-            Preview {{ remainingPreview }} စက္ကန့်
-          </span>
+          <!-- D85: no preview-seconds chip, in fullscreen either. -->
           <ActiveViewers
             :video-id="video.id"
             v-if="SOCIAL_PROOF_CONFIG.enabled && SOCIAL_PROOF_CONFIG.showActiveViewers"
@@ -2186,7 +2168,6 @@ onBeforeUnmount(() => {
         class="ticket"
         :class="{ 'ticket-float': compactTicket }"
         :name="profileName"
-        :clock="fmt(remainingPreview)"
         :pct="ticketPct"
         :price="`${video.price.toLocaleString('en-US')} MMK`"
         :compact="compactTicket"
@@ -2686,12 +2667,6 @@ onBeforeUnmount(() => {
 
 .player-ctl:active {
   transform: scale(0.94);
-}
-
-.player-time {
-  font-size: 15px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
 }
 
 /* ---------- paid-show wall: compact, centred on the video stage ---------- */

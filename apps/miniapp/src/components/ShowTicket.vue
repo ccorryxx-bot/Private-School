@@ -2,7 +2,6 @@
 /** Paid Show reminder (D68, "Live Island"). Full card under the player, one-line pill in full screen. */
 defineProps<{
   name: string;
-  clock: string;
   /** Share of the reminder window still left, 0-100. */
   pct: number;
   price: string;
@@ -16,8 +15,9 @@ defineEmits<{ buy: [] }>();
   <div class="island" :class="{ compact }" role="status">
     <p class="line">
       <span class="dot" aria-hidden="true" />
-      <span v-if="compact">Paid Show in <b>{{ clock }}</b></span>
-      <span v-else><b>{{ name }}</b>'s Paid Show starts in <b>{{ clock }}</b></span>
+      <!-- D85: no countdown numbers; the bar still shows the window closing. -->
+      <span v-if="compact">Paid Show starts soon</span>
+      <span v-else><b>{{ name }}</b>'s Paid Show starts soon</span>
     </p>
     <div v-if="!compact" class="track" aria-hidden="true">
       <div class="fill" :style="{ transform: `scaleX(${Math.min(100, Math.max(0, pct)) / 100})` }" />

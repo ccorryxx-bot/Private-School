@@ -511,6 +511,8 @@ Motion must stay readable while detail must not.
 
 **D77 (2026-12-22): Unlimited membership.** $25 = 115,000 MMK (4,600), 30 days, no auto-renew, stacks on renewal. Recognised by amount (no video). Members open every video, also Off Show rooms. `users.member_until` (migration 0023). Trust badges state only true claims.
 
+**D85 (2026-12-24): No clock numbers, no pause toggle (owner).** The mini app no longer shows preview seconds (catalog card, player chip, ticket countdown) or video length / time readout (catalog card, player controls), in fullscreen either, and the player controls have no pause/play toggle. Display only: the preview gate, duration and progress logic stay server- and player-internal. The big play button remains for autoplay-blocked recovery; the catalog On Show play toggle and the wall show clock stay.
+
 **D84 (2026-12-24): Intro/outro skip, mini app only.** The 23 videos uploaded with a baked-in brand intro (7s) and outro (5s) are trimmed by the player (`apps/miniapp/src/lib/trim.ts`, closed id list). New uploads are untouched. Files and server data keep file time; the outro bytes are still delivered.
 
 **D83 (2026-12-24): First Access button, UI only.** 10 tokens will buy a notice when the profile gets a new video. No charge and no record yet; the button says "Coming soon". Logic is still to be written. Video cards in the dashboard also get background buttons.

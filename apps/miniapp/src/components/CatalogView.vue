@@ -43,13 +43,6 @@ const props = withDefaults(
 );
 const emit = defineEmits<{ open: [video: CatalogVideo]; topup: []; back: [] }>();
 
-function fmtDuration(sec: number): string {
-  const s = Math.max(0, Math.round(sec));
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  return `${m}:${String(r).padStart(2, "0")}`;
-}
-
 function fmtPrice(v: CatalogVideo): string {
   if (v.ticketTokens) return `${v.ticketTokens} tk`;
   if (v.access === "free") return "FREE";
@@ -249,9 +242,8 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${fmtPrice(firstVideo.v
 
         <div class="card-body">
           <div class="card-title">{{ v.title }}</div>
+          <!-- D85: no duration, no preview seconds on the card. Price only. -->
           <div class="card-meta">
-            <span v-if="!v.ticketTokens">{{ fmtDuration(shownLength(trimFor(v.id), v.durationSec)) }}</span>
-            <span v-if="!v.ticketTokens && v.previewSec > 0">· Preview {{ v.previewSec }} စက္ကန့်</span>
             <span class="card-price">{{ fmtPrice(v) }}</span>
           </div>
           <ReactionBar
