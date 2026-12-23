@@ -69,6 +69,8 @@ export interface AdminProfile {
   picKey: string | null;
   /** Relative path served by the worker (`/profile-pic/:id`), or null. */
   picUrl: string | null;
+  /** D79: changes whenever the private mark image is replaced; null = no mark. */
+  markKey: string | null;
   label: ContentLabel | null;
   sortOrder: number;
   createdAt: number;
@@ -240,18 +242,30 @@ export function createProfile(
   });
 }
 
+/** Admin-only mark image (D79) as a blob URL; the caller revokes it. */
+export async function fetchProfileMarkObjectUrl(profileId: string): Promise<string | null> {
+  const token = getToken();
+  const res = await fetch(`${API_BASE}/admin/profiles/${encodeURIComponent(profileId)}/mark`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) throw await toApiError(res);
+  return URL.createObjectURL(await res.blob());
+}
+
 /** Multipart pic upload through the worker (small files only, ~5 MB cap).
  *  No explicit Content-Type: the browser sets the multipart boundary. */
 export async function uploadProfilePic(
   profileId: string,
   file: File,
+  kind: "pic" | "mark" = "pic",
 ): Promise<{ profile: AdminProfile }> {
   const form = new FormData();
   form.append("file", file);
   const headers: Record<string, string> = { Accept: "application/json" };
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(`${API_BASE}/admin/profiles/${encodeURIComponent(profileId)}/pic`, {
+  const res = await fetch(`${API_BASE}/admin/profiles/${encodeURIComponent(profileId)}/${kind}`, {
     method: "PUT",
     headers,
     body: form,

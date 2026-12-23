@@ -31,6 +31,8 @@ import {
   type AdminVideo,
   type PaymentInfo,
 } from "./api";
+import MarkImage from "./components/MarkImage.vue";
+import PreProfilePanel from "./components/PreProfilePanel.vue";
 import PaymentsQueue from "./components/PaymentsQueue.vue";
 import TrackingPanel from "./components/TrackingPanel.vue";
 import UsersPanel from "./components/UsersPanel.vue";
@@ -53,10 +55,10 @@ const meState = ref<MeState>("loading");
 
 // D58: dashboard tabs. The Tracking and Users panels mount the first time they are opened and then stay
 // mounted (v-show), so switching tabs never interrupts an upload that is running on the Content tab.
-type Tab = "content" | "ticket" | "payment" | "users" | "tracking";
+type Tab = "content" | "pre" | "ticket" | "payment" | "users" | "tracking";
 function tabFromHash(): Tab {
   const h = window.location.hash.replace("#", "");
-  return h === "ticket" || h === "payment" || h === "users" || h === "tracking" ? h : "content";
+  return h === "pre" || h === "ticket" || h === "payment" || h === "users" || h === "tracking" ? h : "content";
 }
 const tab = ref<Tab>(tabFromHash());
 // Ticket Show tab reuses the upload form and video list, filtered to ticket videos.
@@ -463,6 +465,17 @@ function mergeProfile(profile: AdminProfile) {
 function profileNameOf(video: AdminVideo): string {
   if (!video.profileId) return "Unassigned";
   return profiles.value.find((p) => p.id === video.profileId)?.name ?? "Unassigned";
+}
+
+/** D79: "Video တင်" on a pre profile card -> the upload form with that profile already selected. */
+async function uploadIntoProfile(profileId: string) {
+  if (uploading.value) return;
+  // A draft or a picked file belongs to the previous profile: never carry it across.
+  if (profileId !== selectedProfileId.value || pendingDraftId.value) newForm();
+  selectedProfileId.value = profileId;
+  selectTab("content");
+  await nextTick();
+  document.getElementById("upload-form")?.scrollIntoView({ behavior: "smooth" });
 }
 
 /**
@@ -1246,6 +1259,16 @@ onUnmounted(() => {
           type="button"
           role="tab"
           class="preset"
+          :class="{ 'preset-on': tab === 'pre' }"
+          :aria-selected="tab === 'pre'"
+          @click="selectTab('pre')"
+        >
+          Pre Profile
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="preset"
           :class="{ 'preset-on': tab === 'ticket' }"
           :aria-selected="tab === 'ticket'"
           @click="selectTab('ticket')"
@@ -1284,6 +1307,16 @@ onUnmounted(() => {
         </button>
       </div>
 
+      <PreProfilePanel
+        v-show="tab === 'pre'"
+        :active="tab === 'pre'"
+        :profiles="profiles"
+        :videos="videos"
+        :uploading="uploading"
+        @saved="mergeProfile"
+        @upload="uploadIntoProfile"
+        @unauthorized="handle401(new ApiError(401, 'unauthorized', ''))"
+      />
       <UsersPanel
         v-if="seenTabs.users"
         v-show="tab === 'users'"
@@ -1511,7 +1544,17 @@ onUnmounted(() => {
 
       <!-- STEP 2: video -->
       <h2 class="section-title">၂ · Video အသစ် Upload</h2>
-      <form class="card" @submit.prevent="submit">
+      <form id="upload-form" class="card" @submit.prevent="submit">
+        <!-- D79: last visual check that the video goes into the right profile -->
+        <div v-if="selectedProfile?.markKey" class="field">
+          <label>Upload ဝင်မယ့် profile: {{ selectedProfile.name }}</label>
+          <MarkImage
+            style="max-width: 160px"
+            :profile-id="selectedProfile.id"
+            :mark-key="selectedProfile.markKey"
+            :alt="selectedProfile.name"
+          />
+        </div>
         <div class="field">
           <label for="title">Title</label>
           <input

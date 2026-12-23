@@ -1,0 +1,62 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { handle } from "../src";
+import { FakeR2, makeEnv, SqliteD1 } from "./helpers";
+
+const NOW = 1_800_000_000;
+const PASSWORD = "test-dashboard-password-at-least-long";
+let db: SqliteD1;
+let r2: FakeR2;
+let token: string;
+
+function call(method: string, path: string, body?: BodyInit, auth = true, json = false): Promise<Response> {
+  const headers: Record<string, string> = { Origin: "https://app.example.test" };
+  if (auth && token) headers.Authorization = `Bearer ${token}`;
+  if (json) headers["Content-Type"] = "application/json";
+  const env = makeEnv(db, { MEDIA: r2 as unknown as R2Bucket, ADMIN_DASHBOARD_PASSWORD: PASSWORD });
+  return handle(new Request(`https://api.test${path}`, { method, headers, body }), env, NOW);
+}
+
+function image(type = "image/webp"): FormData {
+  const form = new FormData();
+  form.append("file", new File([new Uint8Array([1, 2, 3])], "m", { type }));
+  return form;
+}
+
+type Dto = { id: string; markKey: string | null; picUrl: string | null };
+
+async function create(): Promise<Dto> {
+  const res = await call("POST", "/admin/profiles", JSON.stringify({ name: "Kate" }), true, true);
+  return ((await res.json()) as { profile: Dto }).profile;
+}
+
+beforeEach(async () => {
+  db = new SqliteD1();
+  r2 = new FakeR2();
+  token = "";
+  const res = await call("POST", "/admin/login", JSON.stringify({ password: PASSWORD }), false, true);
+  token = ((await res.json()) as { token: string }).token;
+});
+
+describe("profile mark image (D79)", () => {
+  it("stores a mark without touching the public picture", async () => {
+    const { id } = await create();
+    const res = await call("PUT", `/admin/profiles/${id}/mark`, image());
+    expect(res.status).toBe(200);
+    const { profile } = (await res.json()) as { profile: Dto };
+    expect(profile.markKey).toMatch(/^marks\//);
+    expect(profile.picUrl).toBeNull();
+    expect((await call("GET", `/profile-pic/${id}`)).status).toBe(404);
+    const got = await call("GET", `/admin/profiles/${id}/mark`);
+    expect(got.status).toBe(200);
+    expect(got.headers.get("Content-Type")).toBe("image/webp");
+    expect(got.headers.get("Cache-Control")).toContain("no-store");
+  });
+
+  it("is admin only and rejects non-images", async () => {
+    const { id } = await create();
+    expect((await call("GET", `/admin/profiles/${id}/mark`, undefined, false)).status).toBe(401);
+    expect((await call("PUT", `/admin/profiles/${id}/mark`, image(), false)).status).toBe(401);
+    expect((await call("PUT", `/admin/profiles/${id}/mark`, image("text/html"))).status).toBe(400);
+    expect((await call("GET", `/admin/profiles/${id}/mark`)).status).toBe(404);
+  });
+});
