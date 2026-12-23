@@ -73,6 +73,8 @@ export interface AdminProfile {
   markKey: string | null;
   /** D80: created on the Pre Profile tab. */
   isPre: boolean;
+  /** D82: relative URL of the Last Show background, or null. */
+  bgUrl: string | null;
   label: ContentLabel | null;
   sortOrder: number;
   createdAt: number;
@@ -261,7 +263,7 @@ export async function fetchProfileMarkObjectUrl(profileId: string): Promise<stri
 export async function uploadProfilePic(
   profileId: string,
   file: File,
-  kind: "pic" | "mark" = "pic",
+  kind: "pic" | "mark" | "bg" = "pic",
 ): Promise<{ profile: AdminProfile }> {
   const form = new FormData();
   form.append("file", file);

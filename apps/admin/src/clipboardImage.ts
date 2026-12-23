@@ -112,15 +112,15 @@ function named(file: File): File {
  *   downscaled JPEG, which is what this function produced before.
  * The worker still validates type and size itself; this only makes the files lighter.
  */
-export async function fitProfilePic(file: File): Promise<File> {
+export async function fitProfilePic(file: File, maxSide = MAX_SIDE, keepBytes = KEEP_WEBP_BYTES): Promise<File> {
   let bitmap: ImageBitmap;
   try {
     bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
   } catch {
     throw new ClipboardImageError("bad_image");
   }
-  const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
-  if (file.type === "image/webp" && file.size <= KEEP_WEBP_BYTES && scale === 1) {
+  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+  if (file.type === "image/webp" && file.size <= keepBytes && scale === 1) {
     bitmap.close();
     return named(file);
   }
@@ -156,4 +156,17 @@ export async function fitProfilePic(file: File): Promise<File> {
     }
   }
   throw new ClipboardImageError("bad_image");
+}
+
+/** D82: Last Show background: same conversion, long side up to 1350 px, never cropped. */
+export function fitBackground(file: File): Promise<File> {
+  return fitProfilePic(file, 1350, 400 * 1024);
+}
+
+/** True when the image is too narrow to stay sharp as a full-width background. */
+export async function isLowResBackground(file: File): Promise<boolean> {
+  const bitmap = await createImageBitmap(file);
+  const low = bitmap.width < 720;
+  bitmap.close();
+  return low;
 }

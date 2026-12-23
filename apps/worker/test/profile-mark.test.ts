@@ -60,6 +60,17 @@ describe("profile mark image (D79)", () => {
     expect(list.profiles.filter((p) => p.isPre)).toHaveLength(1);
   });
 
+  it("serves a background publicly and keeps it apart from the picture (D82)", async () => {
+    const { id } = await create();
+    const res = await call("PUT", `/admin/profiles/${id}/bg`, image());
+    const { profile } = (await res.json()) as { profile: Dto & { bgUrl: string } };
+    expect(profile.bgUrl).toContain(`/profile-bg/${id}?v=`);
+    expect(profile.picUrl).toBeNull();
+    expect((await call("GET", `/profile-bg/${id}`, undefined, false)).status).toBe(200);
+    expect((await call("GET", `/profile-pic/${id}`, undefined, false)).status).toBe(404);
+    expect((await call("PUT", `/admin/profiles/${id}/bg`, image(), false)).status).toBe(401);
+  });
+
   it("is admin only and rejects non-images", async () => {
     const { id } = await create();
     expect((await call("GET", `/admin/profiles/${id}/mark`, undefined, false)).status).toBe(401);

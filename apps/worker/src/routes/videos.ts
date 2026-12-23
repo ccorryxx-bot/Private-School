@@ -28,6 +28,7 @@ import { VIDEO_ID_RE } from "./stream";
 export const POSTER_ROUTE_RE = /^\/poster\/([^/]+)$/;
 export const CLIP_ROUTE_RE = /^\/clip\/([^/]+)$/;
 export const PROFILE_PIC_ROUTE_RE = /^\/profile-pic\/([^/]+)$/;
+export const PROFILE_BG_ROUTE_RE = /^\/profile-bg\/([^/]+)$/;
 export const PROFILE_ID_RE = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 /** Synthetic catalog group id for published videos without a profile (D15). */
 export const ALL_VIDEOS_PROFILE_ID = "__all__";
@@ -130,7 +131,7 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
         ORDER BY v.created_at DESC`,
     ).bind(tgId),
     env.DB.prepare(
-      "SELECT id, name, pic_key, label FROM profiles ORDER BY sort_order ASC, created_at ASC, id ASC",
+      "SELECT id, name, pic_key, bg_key, label FROM profiles ORDER BY sort_order ASC, created_at ASC, id ASC",
     ),
     ...entitlementStateStatements(env.DB, tgId),
     paymentInfoStatement(env.DB),
@@ -147,6 +148,7 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
     name: string;
     pic_key: string | null;
     label: string | null;
+    bg_key: string | null;
   }[];
   const states = await buildEntitlementStates(
     env.DB,
@@ -208,13 +210,14 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
   // profile — published videos must never be silently hidden.
   const groups = new Map<
     string,
-    { id: string; name: string; picUrl: string | null; label: ContentLabel | null; videos: CatalogVideo[] }
+    { id: string; name: string; picUrl: string | null; bgUrl: string | null; label: ContentLabel | null; videos: CatalogVideo[] }
   >();
   for (const p of profileRows) {
     groups.set(p.id, {
       id: p.id,
       name: p.name,
       picUrl: profilePicUrl(p.id, p.pic_key),
+      bgUrl: profilePicUrl(p.id, p.bg_key, "profile-bg"),
       label: isContentLabel(p.label) ? p.label : null,
       videos: [],
     });
@@ -231,6 +234,7 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
       id: g.id,
       name: g.name,
       picUrl: g.picUrl,
+      bgUrl: g.bgUrl,
       label: g.label,
       // Only sent while the feature is on; the mini app treats a missing flag as "not decided".
       ...(onShow.enabled
@@ -401,11 +405,16 @@ const PIC_CONTENT_TYPE_BY_EXT: Record<string, string> = {
  * content type comes from the stored key's extension (chosen server-side at
  * upload from the validated upload type), never from the client.
  */
-export async function handleProfilePic(req: Request, env: Env, profileId: string): Promise<Response> {
+export async function handleProfilePic(
+  req: Request,
+  env: Env,
+  profileId: string,
+  column: "pic_key" | "bg_key" = "pic_key",
+): Promise<Response> {
   if (!PROFILE_ID_RE.test(profileId)) throw new HttpError(404, "not_found");
   if (!env.MEDIA) throw new HttpError(500, "storage_not_configured");
 
-  const profile = await env.DB.prepare("SELECT pic_key FROM profiles WHERE id = ?1")
+  const profile = await env.DB.prepare(`SELECT ${column} AS pic_key FROM profiles WHERE id = ?1`)
     .bind(profileId)
     .first<{ pic_key: string | null }>();
   if (!profile?.pic_key) throw new HttpError(404, "not_found");

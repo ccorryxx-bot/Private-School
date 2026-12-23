@@ -837,6 +837,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     :on-show="selectedOnShow"
     :off-show="selectedOffShow"
     :pic-url="selectedProfile?.picUrl ?? null"
+    :bg-url="selectedProfile?.bgUrl ?? null"
     :admin-bypass="isAdminUser"
     :title="selectedProfile?.name ?? 'ဗီဒီယိုအားလုံး'"
     show-back
@@ -873,6 +874,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       :video="selected"
       :profile-name="wallProfileName"
       :profile-pic-url="wallProfilePicUrl"
+      :profile-bg-url="selectedProfile?.bgUrl ?? profiles.find((p) => p.id === selected?.profileId)?.bgUrl ?? null"
       :balance-mmk="balanceMmk"
       :can-afford="canAffordSelected"
       :pay-loading="payLoading"

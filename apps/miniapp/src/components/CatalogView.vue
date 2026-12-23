@@ -36,8 +36,9 @@ const props = withDefaults(
     adminBypass?: boolean;
     /** Profile picture, background of the Last Show card. */
     picUrl?: string | null;
+    bgUrl?: string | null;
   }>(),
-  { title: "ဗီဒီယိုများ", showBack: false, profileLabel: null, onShow: false, offShow: false, adminBypass: false, picUrl: null },
+  { title: "ဗီဒီယိုများ", showBack: false, profileLabel: null, onShow: false, offShow: false, adminBypass: false, picUrl: null, bgUrl: null },
 );
 const emit = defineEmits<{ open: [video: CatalogVideo]; topup: []; back: [] }>();
 
@@ -184,7 +185,7 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${fmtPrice(firstVideo.v
     <p v-if="props.videos.length === 0" class="state-text">ဗီဒီယို မရှိသေးဘူး</p>
 
     <div v-else class="catalog-list">
-      <LastShowCard v-if="props.offShow && !props.adminBypass" :name="props.title" :pic-url="props.picUrl" />
+      <LastShowCard v-if="props.offShow && !props.adminBypass" :name="props.title" :pic-url="props.picUrl" :bg-url="props.bgUrl" />
       <template v-for="(v, idx) in props.videos" :key="v.id">
       <article
         v-if="!isHidden(v)"

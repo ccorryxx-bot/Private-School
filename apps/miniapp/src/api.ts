@@ -112,6 +112,8 @@ export interface ProfileGroup {
   id: string;
   name: string;
   picUrl: string | null;
+  /** D82: Last Show background; absent on older workers. */
+  bgUrl?: string | null;
   /** Content label (0009); absent on older workers. Effective label falls back to videos. */
   label?: ContentLabel | null;
   /** Optional real social fields; when absent, socialSeed.ts supplies UI-only baselines. */

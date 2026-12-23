@@ -106,6 +106,7 @@ interface ProfileRow {
   sort_order: number;
   created_at: number;
   mark_key: string | null;
+  bg_key: string | null;
   is_pre: number;
 }
 
@@ -124,7 +125,7 @@ interface JobRow {
 
 const VIDEO_COLS =
   "id, title, price, currency, duration_sec, preview_sec, preview_bytes, full_key, blur_key, poster_key, profile_id, label, is_published, created_at, logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct, wm_opacity, wm_logo_pct, wm_url_pct, clip_start_sec, clip_len_sec, clip_key, fs_orientation, access, ai_declared_at, ticket_tokens";
-const PROFILE_COLS = "id, name, pic_key, mark_key, is_pre, label, sort_order, created_at";
+const PROFILE_COLS = "id, name, pic_key, mark_key, bg_key, is_pre, label, sort_order, created_at";
 
 /** Optional `label` body field (0009): absent/empty = NULL, anything else must be a known label. */
 function parseLabelInput(body: Record<string, unknown>): ContentLabel | null {
@@ -219,6 +220,7 @@ function toProfileDto(profile: ProfileRow): Record<string, unknown> {
     picUrl: profilePicUrl(profile.id, profile.pic_key),
     // D79: only a change marker. The image itself is served by the admin-only mark route.
     markKey: profile.mark_key,
+    bgUrl: profilePicUrl(profile.id, profile.bg_key, "profile-bg"),
     isPre: profile.is_pre === 1,
     label: isContentLabel(profile.label) ? profile.label : null,
     sortOrder: profile.sort_order,
@@ -1369,7 +1371,7 @@ async function handleUploadProfilePic(
   env: Env,
   now: number,
   rawId: string,
-  kind: "pic" | "mark" = "pic",
+  kind: "pic" | "mark" | "bg" = "pic",
 ): Promise<Response> {
   await requireAdmin(req, env, now);
   const id = paramId(rawId);
@@ -1401,10 +1403,10 @@ async function handleUploadProfilePic(
   if (bytes.byteLength === 0) throw new HttpError(400, "bad_file");
   if (bytes.byteLength > MAX_PIC_BYTES) throw new HttpError(413, "payload_too_large");
 
-  const key = `${kind === "mark" ? "marks" : "profiles"}/${id}-${randomSuffix()}.${ext}`;
+  const key = `${{ pic: "profiles", mark: "marks", bg: "backgrounds" }[kind]}/${id}-${randomSuffix()}.${ext}`;
   await env.MEDIA.put(key, bytes);
 
-  const column = kind === "mark" ? "mark_key" : "pic_key";
+  const column = ({ pic: "pic_key", mark: "mark_key", bg: "bg_key" } as const)[kind];
   const oldKey = profile[column];
   await env.DB.prepare(`UPDATE profiles SET ${column} = ?1 WHERE id = ?2`).bind(key, id).run();
   if (oldKey && oldKey !== key) {
@@ -1604,6 +1606,9 @@ export async function handleAdmin(
   if (seg[0] === "admin" && seg.length === 4 && seg[1] === "profiles" && seg[3] === "mark") {
     if (method === "GET") return handleGetProfileMark(req, env, now, seg[2] ?? "");
     if (method === "PUT") return handleUploadProfilePic(req, env, now, seg[2] ?? "", "mark");
+  }
+  if (seg[0] === "admin" && seg.length === 4 && seg[1] === "profiles" && seg[3] === "bg" && method === "PUT") {
+    return handleUploadProfilePic(req, env, now, seg[2] ?? "", "bg");
   }
   // D58: read-only insight views for the dashboard Tracking and Users tabs.
   if (seg[0] === "admin" && seg.length === 2 && seg[1] === "tracking" && method === "GET") {

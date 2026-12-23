@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, reactive, ref, watch } from "vue";
 import { ApiError, createProfile, uploadProfilePic, type AdminProfile, type AdminVideo, type ContentLabel } from "../api";
-import { ClipboardImageError, fitProfilePic, imageFromPasteEvent, readClipboardImage } from "../clipboardImage";
+import { ClipboardImageError, fitBackground, fitProfilePic, imageFromPasteEvent, isLowResBackground, readClipboardImage } from "../clipboardImage";
 import MarkImage from "./MarkImage.vue";
 
 const props = defineProps<{ active: boolean; profiles: AdminProfile[]; videos: AdminVideo[]; uploading: boolean }>();
@@ -9,13 +9,14 @@ const emit = defineEmits<{ saved: [profile: AdminProfile]; upload: [profileId: s
 
 const name = ref("");
 const label = ref<ContentLabel | "">("");
-type Kind = "pic" | "mark";
+type Kind = "pic" | "mark" | "bg";
 const SLOTS: { kind: Kind; title: string }[] = [
   { kind: "pic", title: "Official Profile ပုံ (user မြင်ရမယ်)" },
   { kind: "mark", title: "Mark ပုံ (admin ပဲ မြင်ရမယ်)" },
+  { kind: "bg", title: "Background ပုံ (Last Show card)" },
 ];
-const files = reactive<Record<Kind, File | null>>({ pic: null, mark: null });
-const previews = reactive<Record<Kind, string | null>>({ pic: null, mark: null });
+const files = reactive<Record<Kind, File | null>>({ pic: null, mark: null, bg: null });
+const previews = reactive<Record<Kind, string | null>>({ pic: null, mark: null, bg: null });
 /** Where the next Ctrl+V goes. Shown with an outline, changed by tapping a slot. */
 const activeSlot = ref<Kind>("pic");
 const search = ref("");
@@ -86,9 +87,11 @@ async function run(task: () => Promise<void>) {
 async function fillSlot(kind: Kind, getFile: () => Promise<File>) {
   activeSlot.value = kind;
   await run(async () => {
-    files[kind] = await fitProfilePic(await getFile());
-    const other: Kind = kind === "pic" ? "mark" : "pic";
-    if (!files[other]) activeSlot.value = other;
+    const file = await (kind === "bg" ? fitBackground : fitProfilePic)(await getFile());
+    files[kind] = file;
+    if (kind === "bg" && (await isLowResBackground(file))) message.value = "ပုံက အကျယ် 720px အောက်မို့ နည်းနည်း ဝါးနိုင်တယ်";
+    const next = SLOTS.find((s) => !files[s.kind]);
+    if (next) activeSlot.value = next.kind;
   });
 }
 
@@ -128,7 +131,7 @@ async function create() {
     emit("saved", profile);
     const chosen = { ...files };
     name.value = "";
-    files.pic = files.mark = null;
+    files.pic = files.mark = files.bg = null;
     activeSlot.value = "pic";
     const failed: string[] = [];
     for (const { kind } of SLOTS) {
@@ -138,7 +141,7 @@ async function create() {
         emit("saved", (await uploadProfilePic(profile.id, file, kind)).profile);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) return emit("unauthorized");
-        failed.push(kind === "pic" ? "Official ပုံ" : "Mark ပုံ");
+        failed.push({ pic: "Official ပုံ", mark: "Mark ပုံ", bg: "Background ပုံ" }[kind]);
       }
     }
     // The card exists already: name what is missing so the owner does not create a duplicate.

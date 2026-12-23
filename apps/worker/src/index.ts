@@ -20,6 +20,7 @@ import {
   handleProgress,
   POSTER_ROUTE_RE,
   PROFILE_PIC_ROUTE_RE,
+  PROFILE_BG_ROUTE_RE,
 } from "./routes/videos";
 import {
   handlePlay,
@@ -141,6 +142,8 @@ export async function handle(
       res = await handleClip(req, env, CLIP_ROUTE_RE.exec(pathname)?.[1] ?? "");
     } else if (req.method === "GET" && PROFILE_PIC_ROUTE_RE.test(pathname)) {
       res = await handleProfilePic(req, env, PROFILE_PIC_ROUTE_RE.exec(pathname)?.[1] ?? "");
+    } else if (req.method === "GET" && PROFILE_BG_ROUTE_RE.test(pathname)) {
+      res = await handleProfilePic(req, env, PROFILE_BG_ROUTE_RE.exec(pathname)?.[1] ?? "", "bg_key");
     } else {
       const handler = routes[`${req.method} ${pathname}`];
       if (!handler) throw new HttpError(404, "not_found");

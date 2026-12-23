@@ -511,6 +511,8 @@ Motion must stay readable while detail must not.
 
 **D77 (2026-12-22): Unlimited membership.** $25 = 115,000 MMK (4,600), 30 days, no auto-renew, stacks on renewal. Recognised by amount (no video). Members open every video, also Off Show rooms. `users.member_until` (migration 0023). Trust badges state only true claims.
 
+**D82 (2026-12-24): Last Show background.** `profiles.bg_key` (migration `0028`), `PUT /admin/profiles/:id/bg`, public `GET /profile-bg/:id`. The dashboard resizes to a long side of 1350 px WebP without cropping; the card fills with near-4:5 images and shows other shapes whole over a blurred copy. Falls back to the profile picture. Token buttons come with the token features.
+
 **D81 (2026-12-24): Last Show card.** Off Show rooms show one card (profile picture, name, a random line) instead of the sentence on every poster; a paid video that plays to the end shows the same card with Watch again / Back. No fake "last seen" time or counts.
 
 **D80 (2026-12-24): Pre Profile list and two image slots.** The tab lists only cards created there (`profiles.is_pre`, migration `0027`). The form takes an official profile picture (public) and a mark image (admin only), each with Paste and file pick; Ctrl+V fills the outlined slot. The mark image is required to create a card.
