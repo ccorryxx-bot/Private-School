@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { endAt, shownLength, startAt, trimFor } from "../lib/trim";
 import LastShowCard from "./LastShowCard.vue";
 import { balanceTokens, priceTokens } from "../lib/tokens";
 import {
@@ -114,6 +115,29 @@ const previewSec = ref(props.video.previewSec);
 const durationSec = ref(props.video.durationSec);
 const currentTime = ref(0);
 const durationShown = ref(props.video.durationSec);
+const trim = trimFor(props.video.id);
+/** A locked video whose preview ends inside the intro keeps its opening: the gate wins. */
+function headSec(): number {
+  return !entitled.value && previewSec.value > 0 && previewSec.value <= trim.head ? 0 : trim.head;
+}
+const shownTime = computed(() => Math.max(0, currentTime.value - headSec()));
+const shownTotal = computed(() =>
+  shownLength({ head: headSec(), tail: trim.tail }, durationShown.value || durationSec.value),
+);
+
+/** Skips the intro and ends playback where the outro begins. True = the video just ended. */
+function applyTrim(el: HTMLVideoElement): boolean {
+  if (!trim.head || el.seeking) return false;
+  if (el.currentTime < headSec() - 0.5) {
+    el.currentTime = headSec();
+    return false;
+  }
+  const total = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : durationSec.value;
+  if (el.paused || el.currentTime < endAt(trim, total)) return false;
+  userPaused.value = true; // otherwise onPauseEvent auto-resumes into the outro
+  el.pause();
+  return true;
+}
 const playing = ref(false);
 const needsTap = ref(false);
 /** Preview-gate hold (D28): from the gate (previewSec) until the blur layer can
@@ -564,9 +588,9 @@ function bufferedAheadSec(el: HTMLVideoElement | null): number | null {
 }
 
 const progressPct = computed(() => {
-  const d = durationSec.value;
+  const d = shownLength({ head: headSec(), tail: trim.tail }, durationSec.value);
   if (!d) return 0;
-  return Math.min(100, Math.max(0, (currentTime.value / d) * 100));
+  return Math.min(100, Math.max(0, (shownTime.value / d) * 100));
 });
 
 const remainingPreview = computed(() =>
@@ -720,7 +744,7 @@ watch(
 );
 /** "The show is on" = the real play position of the video behind the blur. */
 const showClock = computed(() => {
-  const s = Math.max(0, Math.floor(currentTime.value));
+  const s = Math.max(0, Math.floor(shownTime.value));
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 });
 
@@ -1250,7 +1274,9 @@ async function loadInitial(): Promise<void> {
       gate > 0 &&
       (info.resumePositionSec >= gate - GATE_NEAR_SEC || wasPreviewUsed(props.video.id));
     // A used preview never replays: re-entry lands on the blur at or after the gate.
-    const resume = previewUsed ? Math.max(info.resumePositionSec, gate) : info.resumePositionSec;
+    let resume = previewUsed ? Math.max(info.resumePositionSec, gate) : info.resumePositionSec;
+    // Preview-used viewers stay at the gate or later; everyone else starts past the intro.
+    if (!previewUsed && headSec() > 0) resume = startAt(trim, resume, durationSec.value);
     currentTime.value = resume;
     lastSaved = resume;
     // A locked viewer past the preview never needs the paid layer's stream, so it stays on the MP4.
@@ -1378,9 +1404,11 @@ async function togglePlay(): Promise<void> {
     return;
   }
   userPaused.value = false;
-  if (el.ended) {
+  const total = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : durationSec.value;
+  if (el.ended || el.currentTime >= endAt(trim, total)) {
+    showEnded.value = false;
     try {
-      el.currentTime = 0;
+      el.currentTime = headSec();
     } catch {
       // ignore
     }
@@ -1403,9 +1431,10 @@ async function togglePlay(): Promise<void> {
  */
 function seekTo(target: number): void {
   if (!props.canSeek) return;
+  const last = Math.min(durationSec.value, endAt(trim, durationSec.value) - 1);
   const t = Math.min(
-    Math.max(0, target),
-    durationSec.value > 0 ? durationSec.value : Math.max(0, target),
+    Math.max(headSec(), target),
+    durationSec.value > 0 ? last : Math.max(0, target),
   );
   const wasPlaying = isPlayingNow();
   holding.value = false;
@@ -1454,6 +1483,11 @@ function seekTo(target: number): void {
 
 let seekDragging = false;
 
+/** Seek-bar fraction -> file position, over the trimmed length only. */
+function barTarget(ratio: number): number {
+  return headSec() + ratio * shownLength({ head: headSec(), tail: trim.tail }, durationSec.value);
+}
+
 function seekRatio(event: PointerEvent): number | null {
   const target = event.currentTarget as HTMLElement | null;
   if (!target) return null;
@@ -1478,13 +1512,13 @@ function onSeekPointerDown(event: PointerEvent): void {
     // Capture is best-effort; a plain tap still seeks on pointerdown.
   }
   const ratio = seekRatio(event);
-  if (ratio !== null) seekTo(ratio * durationSec.value);
+  if (ratio !== null) seekTo(barTarget(ratio));
 }
 
 function onSeekPointerMove(event: PointerEvent): void {
   if (!seekDragging || !props.canSeek) return;
   const ratio = seekRatio(event);
-  if (ratio !== null) seekTo(ratio * durationSec.value);
+  if (ratio !== null) seekTo(barTarget(ratio));
 }
 
 function onSeekPointerUp(): void {
@@ -1555,6 +1589,10 @@ function onFullTimeUpdate(): void {
   if (!f) return;
   if (mode.value === "full" && !holding.value) currentTime.value = f.currentTime;
   if (Number.isFinite(f.duration) && f.duration > 0) durationShown.value = f.duration;
+  if (mode.value === "full" && !holding.value && applyTrim(f)) {
+    onFullEnded();
+    return;
+  }
   if (
     buffering.value &&
     mode.value === "full" &&
@@ -1588,6 +1626,7 @@ function onBlurTimeUpdate(): void {
   if (!b || mode.value !== "blur") return;
   currentTime.value = b.currentTime;
   if (Number.isFinite(b.duration) && b.duration > 0) durationShown.value = b.duration;
+  applyTrim(b);
   if (buffering.value && Math.abs(b.currentTime - stallStartPos) > 0.25) {
     endStall("blur");
   }
@@ -1654,7 +1693,7 @@ function watchAgain(): void {
   const el = fullEl.value;
   showEnded.value = false;
   if (!el) return;
-  el.currentTime = 0;
+  el.currentTime = headSec();
   void el.play().catch(() => (needsTap.value = true));
 }
 
@@ -2097,7 +2136,7 @@ onBeforeUnmount(() => {
         >
           <Icon :name="showPauseIcon ? 'pause' : 'play'" :size="24" />
         </button>
-        <span class="player-time">{{ fmt(currentTime) }} / {{ fmt(durationShown || durationSec) }}</span>
+        <span class="player-time">{{ fmt(shownTime) }} / {{ fmt(shownTotal) }}</span>
         <span class="player-spacer" />
         <button
           v-if="pseudoActive"

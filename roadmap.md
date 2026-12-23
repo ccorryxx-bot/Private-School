@@ -511,6 +511,8 @@ Motion must stay readable while detail must not.
 
 **D77 (2026-12-22): Unlimited membership.** $25 = 115,000 MMK (4,600), 30 days, no auto-renew, stacks on renewal. Recognised by amount (no video). Members open every video, also Off Show rooms. `users.member_until` (migration 0023). Trust badges state only true claims.
 
+**D84 (2026-12-24): Intro/outro skip, mini app only.** The 23 videos uploaded with a baked-in brand intro (7s) and outro (5s) are trimmed by the player (`apps/miniapp/src/lib/trim.ts`, closed id list). New uploads are untouched. Files and server data keep file time; the outro bytes are still delivered.
+
 **D83 (2026-12-24): First Access button, UI only.** 10 tokens will buy a notice when the profile gets a new video. No charge and no record yet; the button says "Coming soon". Logic is still to be written. Video cards in the dashboard also get background buttons.
 
 **D82 (2026-12-24): Last Show background.** `profiles.bg_key` (migration `0028`), `PUT /admin/profiles/:id/bg`, public `GET /profile-bg/:id`. The dashboard resizes to a long side of 1350 px WebP without cropping; the card fills with near-4:5 images and shows other shapes whole over a blurred copy. Falls back to the profile picture. Token buttons come with the token features.

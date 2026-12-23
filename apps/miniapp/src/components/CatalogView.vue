@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { shownLength, trimFor } from "../lib/trim";
 import TokenCoin from "./TokenCoin.vue";
 import { balanceTokens } from "../lib/tokens";
 import { computed, ref, onBeforeUnmount } from "vue";
@@ -89,7 +90,9 @@ function stateChip(v: CatalogVideo): { icon: "lock" | "clock" | "check" | "alert
 
 function progressPct(v: CatalogVideo): number {
   if (!v.durationSec || v.positionSec <= 2) return 0;
-  return Math.min(100, (v.positionSec / v.durationSec) * 100);
+  const trim = trimFor(v.id);
+  const length = shownLength(trim, v.durationSec);
+  return length ? Math.min(100, Math.max(0, ((v.positionSec - trim.head) / length) * 100)) : 0;
 }
 
 /** Paid / awaiting-approval videos stay watchable even when the room is closed. */
@@ -247,7 +250,7 @@ const ctaPrice = computed(() => (firstVideo.value ? `— ${fmtPrice(firstVideo.v
         <div class="card-body">
           <div class="card-title">{{ v.title }}</div>
           <div class="card-meta">
-            <span v-if="!v.ticketTokens">{{ fmtDuration(v.durationSec) }}</span>
+            <span v-if="!v.ticketTokens">{{ fmtDuration(shownLength(trimFor(v.id), v.durationSec)) }}</span>
             <span v-if="!v.ticketTokens && v.previewSec > 0">· Preview {{ v.previewSec }} စက္ကန့်</span>
             <span class="card-price">{{ fmtPrice(v) }}</span>
           </div>
