@@ -658,6 +658,46 @@ async function setBackground(getFile: () => Promise<File>) {
   }
 }
 
+// Per video card: the background lives on the profile, so it applies to all of that profile's videos.
+const videoBgInput = ref<HTMLInputElement | null>(null);
+const videoBgProfileId = ref<string | null>(null);
+
+function hasBg(video: AdminVideo): boolean {
+  return !!profiles.value.find((p) => p.id === video.profileId)?.bgUrl;
+}
+
+async function replaceBgForProfile(profileId: string, getFile: () => Promise<File>) {
+  const key = `bg:${profileId}`;
+  if (isBusy(key)) return;
+  setBusy(key, true);
+  actionError.value = "";
+  actionOk.value = "";
+  try {
+    const file = await fitBackground(await getFile());
+    const low = await isLowResBackground(file);
+    const { profile } = await uploadProfilePic(profileId, file, "bg");
+    mergeProfile(profile);
+    actionOk.value = `"${profile.name}" ရဲ့ Background ပုံ သိမ်းပြီးပြီ` + (low ? " — ပုံသေးလို့ နည်းနည်း ဝါးနိုင်တယ်" : "");
+  } catch (err) {
+    if (!handle401(err)) actionError.value = picErrorText(err);
+  } finally {
+    setBusy(key, false);
+  }
+}
+
+function pickBgFor(video: AdminVideo) {
+  videoBgProfileId.value = video.profileId;
+  videoBgInput.value?.click();
+}
+
+function onVideoBgPicked(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  const id = videoBgProfileId.value;
+  if (file && id) void replaceBgForProfile(id, async () => file);
+}
+
 function onBgPicked(event: Event) {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
@@ -1802,6 +1842,7 @@ onUnmounted(() => {
       <p v-if="actionError" class="error-text" style="margin-bottom: 12px">{{ actionError }}</p>
       <p v-if="actionOk" class="success-text" style="margin-bottom: 12px">{{ actionOk }}</p>
       <input ref="videoPicInput" type="file" accept="image/*" hidden @change="onVideoPicChange" />
+      <input ref="videoBgInput" type="file" accept="image/*" hidden @change="onVideoBgPicked" />
 
       <div v-if="listError" class="card" style="margin-bottom: 12px">
         <p class="error-text">{{ listError }}</p>
@@ -1994,7 +2035,25 @@ onUnmounted(() => {
             @click="pasteProfilePicFor(video)"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="16" rx="3" /><path d="M9 5V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1" /></svg>
-            Clipboard
+            Profile Paste
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary btn-small"
+            :class="{ 'btn-on': hasBg(video) }"
+            :disabled="!video.profileId || isBusy(`bg:${video.profileId}`)"
+            @click="pickBgFor(video)"
+          >
+            <span v-if="isBusy(`bg:${video.profileId}`)" class="spinner" aria-hidden="true"></span>
+            Background ပုံ{{ hasBg(video) ? " ✓" : "" }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary btn-small"
+            :disabled="!video.profileId || isBusy(`bg:${video.profileId}`)"
+            @click="video.profileId && replaceBgForProfile(video.profileId, readClipboardImage)"
+          >
+            Background Paste
           </button>
         </div>
 
