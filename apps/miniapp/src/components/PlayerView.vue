@@ -2051,7 +2051,7 @@ onBeforeUnmount(() => {
         <div class="stage-rail">
           <button
             type="button"
-            class="surface stage-circle"
+            class="surface stage-circle rail-heart"
             :class="{ liked }"
             aria-label="Like"
             @click.stop="liked = !liked; hapticSelection()"
@@ -2062,19 +2062,19 @@ onBeforeUnmount(() => {
             class="surface stage-circle"
             aria-label="Flip rotation"
             @click.stop="flipRotation"
-          ><Icon name="refresh" :size="20" /></button>
+          ><Icon name="refresh" :size="18" /></button>
           <button
             v-if="!immersive"
             type="button"
             class="surface stage-circle"
             :aria-label="fsMode === 'none' ? 'Fullscreen' : 'Exit fullscreen'"
             @click.stop="toggleFullscreen"
-          ><Icon :name="fsMode === 'none' ? 'expand' : 'compress'" :size="20" /></button>
+          ><Icon :name="fsMode === 'none' ? 'expand' : 'compress'" :size="18" /></button>
           <button type="button" class="surface stage-circle" aria-label="Top up tokens" @click.stop="emit('topup')">
-            <TokenCoin :size="24" />
+            <TokenCoin :size="20" />
           </button>
         </div>
-        <div class="stage-ui-bottom">
+        <div v-if="!anyFullscreen" class="stage-ui-bottom">
           <p class="stage-name">{{ profileName }} <span class="stage-onshow">● On Show</span></p>
           <p class="stage-title">{{ video.title }}</p>
           <button
@@ -2348,7 +2348,21 @@ onBeforeUnmount(() => {
   color: var(--text); font-size: 20px; cursor: pointer; font-family: inherit;
 }
 .stage-circle:active { transform: scale(0.94); }
-.stage-circle.liked { color: #ff2d78; }
+.stage-rail .stage-circle { width: 40px; height: 40px; font-size: 17px; }
+.rail-heart { color: #ff2d78; animation: heart-pulse 1.8s ease-in-out infinite; }
+.rail-heart.liked { color: #ff5c99; animation: heart-pop 450ms ease; }
+@keyframes heart-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.12); }
+}
+@keyframes heart-pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.35); }
+  100% { transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rail-heart { animation: none; }
+}
 .stage-balance {
   display: inline-flex; align-items: center; gap: 7px;
   min-height: 42px; padding: 0 15px; border: none; border-radius: var(--radius-pill);
