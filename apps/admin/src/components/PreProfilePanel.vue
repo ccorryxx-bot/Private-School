@@ -117,7 +117,12 @@ function onPicked(event: Event) {
 
 async function create() {
   const clean = name.value.trim();
-  if (!clean) return;
+  if (!clean || busy.value) return;
+  if (!files.mark) {
+    activeSlot.value = "mark";
+    window.alert("mark image ထည့်ပါ bro");
+    return;
+  }
   await run(async () => {
     const { profile } = await createProfile(clean, label.value || null, true);
     emit("saved", profile);
