@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LastShowCard from "./LastShowCard.vue";
 import { balanceTokens, priceTokens } from "../lib/tokens";
 import {
   computed,
@@ -1645,8 +1646,20 @@ function onPauseEvent(event: Event): void {
   if (!userPaused.value && !el.ended) scheduleAutoResume();
 }
 
+/** A paid viewer reached the real end of the video (never set for the preview byte cap). */
+const showEnded = ref(false);
+
+function watchAgain(): void {
+  const el = fullEl.value;
+  showEnded.value = false;
+  if (!el) return;
+  el.currentTime = 0;
+  void el.play().catch(() => (needsTap.value = true));
+}
+
 function onFullEnded(): void {
   playing.value = false;
+  if (entitled.value && props.video.access !== "free") showEnded.value = true;
   resetStall();
   saveNow(true);
   if (props.video.access === "free") emit("free-ended");
@@ -1665,6 +1678,7 @@ function onBlurWaiting(): void {
   beginStall(blurEl.value, "blur");
 }
 function onFullPlaying(): void {
+  showEnded.value = false;
   endStall("full");
   playing.value = true;
   needsTap.value = false;
@@ -2178,6 +2192,13 @@ onBeforeUnmount(() => {
       :comments="comments"
       :video-id="video.id"
     />
+
+    <div v-if="showEnded" class="show-ended" role="dialog" aria-label="Show ended">
+      <LastShowCard :name="profileName" :pic-url="profilePicUrl">
+        <AppButton variant="primary" block @click="watchAgain">Watch again</AppButton>
+        <AppButton variant="secondary" block @click="emit('later')">Back</AppButton>
+      </LastShowCard>
+    </div>
 
     <div class="player-dock">
       <button
@@ -3198,4 +3219,8 @@ onBeforeUnmount(() => {
     transition: none;
   }
 }
+</style>
+
+<style scoped>
+.show-ended { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; justify-content: center; padding: calc(16px + env(safe-area-inset-top, 0px)) 16px calc(16px + env(safe-area-inset-bottom, 0px)); overflow-y: auto; background: #000; }
 </style>
