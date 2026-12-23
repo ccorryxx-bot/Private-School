@@ -13,9 +13,7 @@ import type { CatalogVideo, ProfileGroup, VideoReactions } from "./api";
 export const SOCIAL_PROOF_CONFIG = {
   enabled: true,
   showTicker: true,
-  showPromo: true,
   showMoreLikeThis: true,
-  showActiveViewers: true,
   showProfileRatings: true,
   /** UI-only: rotates "On Show" across profiles per visit. Set false (or send onShow from the server) before production. */
   seedOnShow: true,
@@ -30,11 +28,7 @@ export const SOCIAL_PROOF_CONFIG = {
   lockOffShowRooms: true,
   activeViewersMin: 150,
   activeViewersMax: 3000,
-  activeViewersStepMin: 20,
-  activeViewersStepMax: 80,
-  activeViewersIntervalMs: 10000,
   tickerIntervalMs: 3000,
-  promoIntervalMs: 3000,
   /** Broadcast HUD: creator line cadence and Public feed row cap. */
   broadcastIntervalMs: 5000,
   publicFeedCap: 9,

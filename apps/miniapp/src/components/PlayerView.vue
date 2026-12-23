@@ -8,19 +8,15 @@ import {
   onMounted,
   ref,
   watch,
-  onUpdated,
 } from "vue";
 import Icon from "./Icon.vue";
 import AppButton from "./AppButton.vue";
 import GlassLogo from "./GlassLogo.vue";
 import WatermarkOverlay from "./WatermarkOverlay.vue";
-import ActiveViewers from "./ActiveViewers.vue";
-import AnimatedLock from "./AnimatedLock.vue";
 import ShowTicket from "./ShowTicket.vue";
 import TokenCoin from "./TokenCoin.vue";
 import ActivityTicker from "./ActivityTicker.vue";
 import ThumbClip from "./ThumbClip.vue";
-import PromoSpotlight from "./PromoSpotlight.vue";
 import MoreLikeThis from "./MoreLikeThis.vue";
 import { hapticImpact } from "../telegram";
 import { playChime, primeChime } from "../lib/chime";
@@ -145,6 +141,8 @@ const playing = ref(false);
 const needsTap = ref(false);
 /** D87: the room opens on thumbnail + hover clip; click opens the video. */
 const started = ref(false);
+/** D88 rail heart: local only, no server count. */
+const liked = ref(false);
 function startVideo(): void {
   if (started.value) return;
   started.value = true;
@@ -304,18 +302,6 @@ const overlayMode = computed(() => immersive.value);
 const anyFullscreen = computed(() => fsMode.value !== "none" || immersive.value);
 /** Where the last control chip ends, so the landscape feed can start right after it.
     offset* values are layout pixels, so the rotated (pseudo) player does not skew them. */
-const chipsEnd = ref<number | null>(null);
-function measureChips(): void {
-  const row = rootEl.value?.querySelector<HTMLElement>(".player-chips-row");
-  const ends = Array.from(row?.children ?? [], (c) => {
-    const el = c as HTMLElement;
-    return el.offsetLeft + el.offsetWidth;
-  });
-  const end = overlayMode.value && ends.length ? Math.max(...ends) : null;
-  if (end !== chipsEnd.value) chipsEnd.value = end;
-}
-onMounted(measureChips);
-onUpdated(measureChips);
 
 /** Which way the viewer tilts the phone: 90 = picture top on the right edge. Remembered. */
 const ROT_KEY = "ps_rot_dir";
@@ -653,7 +639,6 @@ onBeforeUnmount(() => {
   window.clearTimeout(goalHitTimer);
 });
 const showGoalHud = computed(() => !entitled.value && previewSec.value > 0);
-const captionText = computed(() => props.video.title.trim());
 
 const enterSeconds = ref(0);
 let enterTimer: number | null = null;
@@ -1906,7 +1891,7 @@ onBeforeUnmount(() => {
       class="player-stage"
       @contextmenu.prevent
       @click="onStageTap"
-      :class="{ unlocking, 'fit-cover': fitCover, 'wall-tight': wallTight }"
+      :class="{ unlocking, 'fit-cover': fitCover, 'wall-tight': wallTight, 'room-entry': !started }"
       :style="{ '--blur-extra': `${blurExtraPx}px` }"
     >
       <!-- D87: thumbnail + hover clip live in the room stage now (was the
@@ -2052,6 +2037,58 @@ onBeforeUnmount(() => {
         :url-pct="wmSettings.urlPct"
         :url-text="wmSettings.url"
       />
+      <!-- D88 Live Stage overlay: back + balance on top, right rail,
+           name/title/Watch For at the bottom. No control rows under the stage. -->
+      <div class="stage-ui" :class="{ 'ui-hidden': overlayMode && !controlsVisible }">
+        <div class="stage-ui-top">
+          <button type="button" class="surface stage-circle" aria-label="Back" @click.stop="emit('back')">
+            <Icon name="back" :size="22" />
+          </button>
+          <button type="button" class="surface stage-balance" @click.stop="emit('topup')">
+            <TokenCoin :size="20" /> {{ balanceTokens(balanceMmk) }}
+          </button>
+        </div>
+        <div class="stage-rail">
+          <button
+            type="button"
+            class="surface stage-circle"
+            :class="{ liked }"
+            aria-label="Like"
+            @click.stop="liked = !liked; hapticSelection()"
+          >♥</button>
+          <button
+            v-if="pseudoActive"
+            type="button"
+            class="surface stage-circle"
+            aria-label="Flip rotation"
+            @click.stop="flipRotation"
+          ><Icon name="refresh" :size="20" /></button>
+          <button
+            v-if="!immersive"
+            type="button"
+            class="surface stage-circle"
+            :aria-label="fsMode === 'none' ? 'Fullscreen' : 'Exit fullscreen'"
+            @click.stop="toggleFullscreen"
+          ><Icon :name="fsMode === 'none' ? 'expand' : 'compress'" :size="20" /></button>
+          <button type="button" class="surface stage-circle" aria-label="Top up tokens" @click.stop="emit('topup')">
+            <TokenCoin :size="24" />
+          </button>
+        </div>
+        <div class="stage-ui-bottom">
+          <p class="stage-name">{{ profileName }} <span class="stage-onshow">● On Show</span></p>
+          <p class="stage-title">{{ video.title }}</p>
+          <button
+            v-if="!entitled && video.access !== 'free' && !video.ticketTokens"
+            type="button"
+            class="stage-watch"
+            :disabled="payLoading"
+            @click.stop="emit('price-chip')"
+          >
+            <TokenCoin :size="22" /> Watch For {{ priceTokens(video.price) }}/tk
+          </button>
+          <p v-else-if="mode === 'blur'" class="stage-audio">🔇 Audio in Private Room</p>
+        </div>
+      </div>
       <!-- Paid-show wall: compact, centred on the video stage (inside it), over the blurred layer;
            buy state and handlers stay in App.vue (props/emits only here). -->
       <Transition name="wall">
@@ -2110,6 +2147,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div
+      v-if="canSeek || showTicket"
       class="player-bar"
       :class="{ 'bar-hidden': overlayMode && !controlsVisible, 'has-ticket': showTicket }"
       :aria-hidden="overlayMode && !controlsVisible && !showTicket ? 'true' : undefined"
@@ -2136,56 +2174,7 @@ onBeforeUnmount(() => {
           />
         </div>
       </div>
-      <div class="player-controls-row">
-        <button type="button" class="surface player-back" @click="emit('back')">
-          <Icon name="back" :size="20" />
-          <span>နောက်</span>
-        </button>
-        <!-- D85: no pause toggle, no time readout. Playback is not pausable
-             from the controls; the big play button remains only for the
-             autoplay-blocked (needsTap) recovery. -->
-        <span class="player-spacer" />
-        <button
-          v-if="pseudoActive"
-          type="button"
-          class="surface player-ctl"
-          aria-label="Flip rotation"
-          @click="flipRotation"
-        >
-          <Icon name="refresh" :size="22" />
-        </button>
-        <button
-          v-if="mode !== 'loading' && mode !== 'error' && !immersive"
-          type="button"
-          class="surface player-ctl"
-          :aria-label="fsMode === 'none' ? 'Fullscreen' : 'Exit fullscreen'"
-          @click="toggleFullscreen"
-        >
-          <Icon :name="fsMode === 'none' ? 'expand' : 'compress'" :size="22" />
-        </button>
-      </div>
-      <div v-if="!entitled || mode === 'blur'" class="player-chips-row">
-        <button
-          v-if="!entitled"
-          type="button"
-          class="chip price-btn"
-          :disabled="payLoading"
-          @click="emit('price-chip')"
-        >
-          <AnimatedLock :size="14" />
-          <TokenCoin :size="16" /> {{ priceTokens(video.price) }}/tk
-        </button>
-        <template v-if="!entitled && mode === 'full'">
-          <!-- D85: no preview-seconds chip, in fullscreen either. -->
-          <ActiveViewers
-            :video-id="video.id"
-            v-if="SOCIAL_PROOF_CONFIG.enabled && SOCIAL_PROOF_CONFIG.showActiveViewers"
-          />
-        </template>
-        <span v-else-if="mode === 'blur'" class="chip">
-          <Icon name="muted" :size="14" /> Audio in Private Room
-        </span>
-      </div>
+      <!-- D88: controls live on the stage; this bar is tester seek + ticket only. -->
       <ShowTicket
         v-if="showTicket"
         class="ticket"
@@ -2202,7 +2191,6 @@ onBeforeUnmount(() => {
     <!-- Broadcast HUD (Option B): pink goal bar + caption under the video.
          Fill reaches 100% exactly when the preview ends and the paid show starts. -->
     <div v-if="showGoalHud && !anyFullscreen" class="stage-hud">
-      <p v-if="captionText" class="stage-caption">{{ captionText }}</p>
       <div
         class="goal-bar"
         role="progressbar"
@@ -2230,22 +2218,13 @@ onBeforeUnmount(() => {
       v-if="SOCIAL_PROOF_CONFIG.enabled && SOCIAL_PROOF_CONFIG.showTicker"
       :class="anyFullscreen ? ['fs-feed', { 'fs-feed-hidden': overlayMode && !controlsVisible }] : 'player-public'"
       :compact="anyFullscreen"
-      :style="chipsEnd !== null ? { '--chips-end': `${chipsEnd}px` } : undefined"
       :creator-name="profileName"
       :stage="broadcastStage"
       :comments="comments"
       :video-id="video.id"
     />
 
-    <!-- D87: Go Premium promo moved into the room, under Public/Private. -->
-    <PromoSpotlight
-      v-if="SOCIAL_PROOF_CONFIG.enabled && SOCIAL_PROOF_CONFIG.showPromo && !entitled && video.access !== 'free' && !video.ticketTokens && !anyFullscreen"
-      class="room-promo"
-      :video="video"
-      :interval-ms="SOCIAL_PROOF_CONFIG.promoIntervalMs"
-      @open="emit('price-chip')"
-      @topup="emit('topup')"
-    />
+    <!-- D88: no promo card in Live Stage; balance pill + Watch For carry top-up. -->
     <MoreLikeThis
       v-if="SOCIAL_PROOF_CONFIG.enabled && SOCIAL_PROOF_CONFIG.showMoreLikeThis && (moreVideos?.length ?? 0) >= 2 && !anyFullscreen"
       :videos="moreVideos ?? []"
@@ -2260,16 +2239,6 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="player-dock">
-      <button
-        v-if="!entitled"
-        type="button"
-        class="unlock-btn"
-        :disabled="payLoading"
-        @click="emit('price-chip')"
-      >
-        <span aria-hidden="true">🔒</span>
-        <span><span class="u-word">Unlock</span> — {{ priceTokens(video.price) }}/tk</span> <TokenCoin :size="20" />
-      </button>
       <form class="comment-bar" @submit.prevent="submitComment">
         <input
           v-model="draft"
@@ -2364,7 +2333,50 @@ onBeforeUnmount(() => {
 @media (prefers-reduced-motion: reduce) {
   .room-thumb-toggle { animation: none; background: rgba(225, 29, 72, 0.7); }
 }
-.room-promo { margin-top: 14px; }
+
+/** D88 Live Stage overlay UI. */
+.stage-ui { position: absolute; inset: 0; z-index: 6; pointer-events: none; transition: opacity 200ms ease; }
+.stage-ui.ui-hidden { opacity: 0; }
+.stage-ui button { pointer-events: auto; }
+.stage-ui-top {
+  position: absolute; top: 12px; left: 12px; right: 12px;
+  display: flex; justify-content: space-between; align-items: center;
+}
+.stage-circle {
+  width: 46px; height: 46px; border-radius: 50%; border: none;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--text); font-size: 20px; cursor: pointer; font-family: inherit;
+}
+.stage-circle:active { transform: scale(0.94); }
+.stage-circle.liked { color: #ff2d78; }
+.stage-balance {
+  display: inline-flex; align-items: center; gap: 7px;
+  min-height: 42px; padding: 0 15px; border: none; border-radius: var(--radius-pill);
+  color: var(--text); font-family: inherit; font-size: 15px; font-weight: 800; cursor: pointer;
+}
+.stage-rail {
+  position: absolute; right: 12px; bottom: 128px;
+  display: flex; flex-direction: column; gap: 14px; align-items: center;
+}
+.stage-ui-bottom {
+  position: absolute; left: 14px; right: 76px; bottom: 14px;
+  text-shadow: 0 2px 14px rgba(0,0,0,0.9);
+}
+.stage-name { margin: 0; font-size: 16px; font-weight: 900; color: #fff; }
+.stage-onshow { color: var(--lime); font-size: 13px; }
+.stage-title { margin: 4px 0 0; font-size: 15px; font-weight: 700; line-height: 1.4; color: #fff; }
+.stage-watch {
+  margin-top: 12px; width: 100%; min-height: 52px;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  border-radius: var(--radius-pill); border: 2px solid var(--amber);
+  background: rgba(10,10,12,0.72); backdrop-filter: blur(10px);
+  color: #fff; font-family: inherit; font-size: 16px; font-weight: 900; cursor: pointer;
+}
+.stage-watch:active:not(:disabled) { transform: scale(0.98); }
+.stage-audio { margin: 10px 0 0; font-size: 14px; font-weight: 700; color: #fff; }
+/** D88: portrait Live Stage on entry; the real video opens at 16/9. */
+.player-stage.room-entry { aspect-ratio: 4 / 4.6; }
+.player-stage { transition: aspect-ratio 350ms ease; }
 
 .player-stage {
   position: relative;
@@ -2687,63 +2699,6 @@ onBeforeUnmount(() => {
   transform-origin: left center;
 }
 
-.player-controls-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.player-spacer {
-  flex: 1;
-}
-
-.player-chips-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-}
-
-/* D67: same size as the other chips, pink and tappable. */
-.price-btn {
-  position: relative;
-  border: 0;
-  background: #ff5c99;
-  color: #000;
-  font-family: inherit;
-  cursor: pointer;
-  transition: transform 150ms var(--ease-out);
-}
-/* Invisible touch area: the chip is small, the target is about 44px. */
-.price-btn::after {
-  content: "";
-  position: absolute;
-  inset: -9px -4px;
-}
-.price-btn:active {
-  transform: scale(0.97);
-}
-.price-btn:disabled {
-  opacity: 0.6;
-}
-
-.player-ctl {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 52px;
-  height: 52px;
-  border: none;
-  border-radius: var(--radius-pill);
-  color: var(--text);
-  cursor: pointer;
-  transition: transform 150ms var(--ease-out);
-}
-
-.player-ctl:active {
-  transform: scale(0.94);
-}
 
 /* ---------- paid-show wall: compact, centred on the video stage ---------- */
 .wall-backdrop {
@@ -3123,19 +3078,6 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
 }
 
-.stage-caption {
-  margin: 0 2px 8px;
-  font-size: 12.5px;
-  line-height: 1.45;
-  font-weight: 600;
-  color: var(--text);
-  text-shadow: 0 1px 5px rgba(0, 0, 0, 0.85);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
 .player-public {
   margin: 12px 16px 0;
 }
@@ -3147,39 +3089,6 @@ onBeforeUnmount(() => {
   margin: 0 0 calc(-16px - env(safe-area-inset-bottom, 0px));
   padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px));
   background: linear-gradient(180deg, rgba(0, 0, 0, 0), #000 22%);
-}
-
-.unlock-btn {
-  width: 100%;
-  min-height: 50px;
-  border-radius: var(--radius-pill);
-  border: 2px solid rgba(255, 255, 255, 0.16);
-  background: rgba(24, 26, 31, 0.92);
-  color: var(--text);
-  font: inherit;
-  font-size: 15px;
-  font-weight: 800;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  cursor: pointer;
-  transition:
-    transform 150ms var(--ease-out),
-    background 150ms;
-}
-
-.unlock-btn:active {
-  transform: scale(0.97);
-  background: var(--pink-soft);
-}
-
-.unlock-btn:disabled {
-  opacity: 0.6;
-}
-
-.u-word {
-  color: var(--pink);
 }
 
 .comment-bar {
@@ -3288,7 +3197,6 @@ onBeforeUnmount(() => {
 @media (prefers-reduced-motion: reduce) {
   .goal-fill,
   .goal-icon,
-  .unlock-btn,
   .send-btn {
     transition: none;
   }
