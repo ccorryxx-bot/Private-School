@@ -233,6 +233,11 @@ export function seededWatchingCount(videoId: string): number {
 
 /* ---------- "On Show" rotation (UI-only seed) ---------- */
 
+export interface ActivityItem {
+  maskedName: string;
+  text: string;
+}
+
 export interface OnShowState {
   /** Ids already shown in the current cycle (every profile gets a turn before any repeats). */
   seen: string[];

@@ -6,6 +6,7 @@ import {
   computed,
   onBeforeUnmount,
   onMounted,
+  onUnmounted,
   ref,
   watch,
 } from "vue";
@@ -1595,7 +1596,7 @@ function onFullTimeUpdate(): void {
   const f = fullEl.value;
   if (!f) return;
   if (mode.value === "full" && !holding.value) currentTime.value = f.currentTime;
-  if (Number.isFinite(f.duration) && f.duration > 0) durationShown.value = f.duration;
+  if (Number.isFinite(f.duration) && f.duration > 0) durationSec.value = f.duration;
   if (mode.value === "full" && !holding.value && applyTrim(f)) {
     onFullEnded();
     return;
@@ -1632,7 +1633,7 @@ function onBlurTimeUpdate(): void {
   const b = blurEl.value;
   if (!b || mode.value !== "blur") return;
   currentTime.value = b.currentTime;
-  if (Number.isFinite(b.duration) && b.duration > 0) durationShown.value = b.duration;
+  if (Number.isFinite(b.duration) && b.duration > 0) durationSec.value = b.duration;
   applyTrim(b);
   if (buffering.value && Math.abs(b.currentTime - stallStartPos) > 0.25) {
     endStall("blur");

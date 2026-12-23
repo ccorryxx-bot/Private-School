@@ -867,7 +867,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       :show-wall="sheetOpen && screen === 'player'"
       :can-seek="canSeek"
       :user-name="user?.username ?? null"
-      :more-videos="profileVideos.filter((v) => v.id !== selected.id)"
+      :more-videos="profileVideos.filter((v) => v.id !== selected?.id)"
       @back="onPlayerBack"
       @free-done="onFreeDone"
       @free-ended="onFreeEnded"
