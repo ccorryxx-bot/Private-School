@@ -254,6 +254,7 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
       id: ALL_VIDEOS_PROFILE_ID,
       name: ALL_VIDEOS_PROFILE_NAME,
       picUrl: null,
+      bgUrl: null,
       label: null,
       ...(onShow.enabled ? { onShow: false } : {}),
       videoCount: unassigned.length,
