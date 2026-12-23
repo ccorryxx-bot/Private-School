@@ -291,14 +291,16 @@ const fsMode = ref<"none" | "full" | "theatre">("none");
  * phone to match. When the phone really is landscape (auto-rotate on, or the viewer
  * tilted it) the rotation switches itself off and the player simply fills the screen.
  * View-only: the video, blur proxy, HLS, watermark and processor are never touched.
- * Flagged videos open this way straight away, no fullscreen tap.
+ * D91: flagged videos land on the room page first; immersive starts on play.
  */
 const fsOrientation = ref<"auto" | "landscape">(
   props.video.fsOrientation === "landscape" ? "landscape" : "auto",
 );
 const viewportSize = ref({ w: window.innerWidth, h: window.innerHeight });
 const viewportLandscape = computed(() => viewportSize.value.w > viewportSize.value.h);
-const immersive = computed(() => fsOrientation.value === "landscape");
+// D91: landscape-on videos still land on the room page first (thumbnail +
+// hover, caption, Watch For, Public messages); immersive starts on play.
+const immersive = computed(() => started.value && fsOrientation.value === "landscape");
 const pseudoActive = computed(() => immersive.value && !viewportLandscape.value);
 /** Controls float over the picture in immersive mode (no bar under it). */
 const overlayMode = computed(() => immersive.value);
