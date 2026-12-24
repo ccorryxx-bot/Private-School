@@ -264,7 +264,7 @@ onBeforeUnmount(() => {
   pointer-events: none;
   /* D108: the blur loop alone read too clear — blur + darken it under a
      smooth black layer so the wall card carries the stage. */
-  filter: blur(10px) brightness(0.55) saturate(0.9);
+  filter: blur(10px) brightness(0.68) saturate(0.95);
   transform: scale(1.12);
 }
 .shade {
@@ -272,7 +272,7 @@ onBeforeUnmount(() => {
   inset: 0;
   background:
     radial-gradient(90% 55% at 50% 38%, rgba(255, 46, 126, 0.13), transparent 70%),
-    linear-gradient(to bottom, rgba(0, 0, 0, 0.62), rgba(0, 0, 0, 0.42) 38%, rgba(0, 0, 0, 0.58) 68%, rgba(0, 0, 0, 0.86));
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0.28) 38%, rgba(0, 0, 0, 0.42) 68%, rgba(0, 0, 0, 0.7));
   pointer-events: none;
 }
 .back {
