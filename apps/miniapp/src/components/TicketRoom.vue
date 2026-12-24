@@ -154,12 +154,17 @@ onBeforeUnmount(() => {
       <div class="shade" aria-hidden="true" />
       <button type="button" class="back" @click="$emit('back')">‹ Back</button>
       <div class="wall">
-        <div class="ring">
-          <img v-if="picUrl" class="avatar" :src="absUrl(picUrl)" :alt="name" />
-          <span v-else class="avatar avatar-fallback" aria-hidden="true">{{ name.slice(0, 1) }}</span>
-        </div>
         <p class="invite"><b>{{ name }}</b> invites you to Ticket Show</p>
-        <p v-if="video.title" class="caption">“{{ video.title }}”</p>
+        <div class="card">
+          <div class="avatar-wrap">
+            <div class="ring">
+              <img v-if="picUrl" class="avatar" :src="absUrl(picUrl)" :alt="name" />
+              <span v-else class="avatar avatar-fallback" aria-hidden="true">{{ name.slice(0, 1) }}</span>
+            </div>
+            <span class="show-badge">SHOW</span>
+          </div>
+          <p v-if="video.title" class="caption">“{{ video.title }}”</p>
+        </div>
         <div class="watching">
           <span class="faces" aria-hidden="true">
             <span class="face f1" /><span class="face f2" /><span class="face f3" /><span class="face f4" />
@@ -246,7 +251,7 @@ onBeforeUnmount(() => {
 .stage {
   position: relative;
   height: min(64dvh, 580px);
-  min-height: 452px;
+  min-height: 486px;
   overflow: hidden;
   background: #000;
 }
@@ -257,14 +262,17 @@ onBeforeUnmount(() => {
   height: 100%;
   object-fit: cover;
   pointer-events: none;
-  filter: brightness(0.72) saturate(1.05);
+  /* D108: the blur loop alone read too clear — blur + darken it under a
+     smooth black layer so the wall card carries the stage. */
+  filter: blur(10px) brightness(0.55) saturate(0.9);
+  transform: scale(1.12);
 }
 .shade {
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(90% 55% at 50% 38%, rgba(255, 46, 126, 0.16), transparent 70%),
-    linear-gradient(to bottom, rgba(0, 0, 0, 0.35), transparent 30%, transparent 62%, rgba(0, 0, 0, 0.55));
+    radial-gradient(90% 55% at 50% 38%, rgba(255, 46, 126, 0.13), transparent 70%),
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.62), rgba(0, 0, 0, 0.42) 38%, rgba(0, 0, 0, 0.58) 68%, rgba(0, 0, 0, 0.86));
   pointer-events: none;
 }
 .back {
@@ -298,6 +306,39 @@ onBeforeUnmount(() => {
 }
 .wall > * {
   pointer-events: auto;
+}
+.card {
+  position: relative;
+  width: min(100%, 360px);
+  margin-top: 46px;
+  padding: 54px 18px 18px;
+  border: 1.5px solid rgba(255, 92, 147, 0.65);
+  border-radius: 20px;
+  background: rgba(16, 9, 13, 0.58);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.5);
+}
+.avatar-wrap {
+  position: absolute;
+  top: -46px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.show-badge {
+  margin-top: -11px;
+  z-index: 2;
+  padding: 3px 11px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #ff2e7e, #c2183a);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 1.6px;
+  box-shadow: 0 4px 14px rgba(255, 46, 126, 0.5);
 }
 .ring {
   padding: 4px;
@@ -340,7 +381,7 @@ onBeforeUnmount(() => {
   line-height: 1.4;
   overflow-wrap: anywhere;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
   text-shadow: 0 2px 16px rgba(0, 0, 0, 0.75);
