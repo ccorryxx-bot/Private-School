@@ -29,6 +29,9 @@ const props = defineProps<{
   profileName: string;
   /** D100: set on the Off Show profile so the tip is attributed to her. */
   profileId?: string | null;
+  /** D101: the in-sheet buy step is live-room only. Outside it, insufficient
+   * balance emits `topup` and the app pulls the user to the Top Up page. */
+  allowBuyStep?: boolean;
   profilePicUrl: string | null;
   balanceMmk: number;
   paymentInfo: PaymentInfo;
@@ -37,6 +40,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: [];
   balance: [balanceMmk: number];
+  topup: [];
 }>();
 
 const PRESETS = [20, 50, 100, 200, 300, 500];
@@ -73,7 +77,8 @@ function onCustom(): void {
 async function sendTip(): Promise<void> {
   if (busy.value || sent.value) return;
   if (!canTip.value) {
-    step.value = 2;
+    if (props.allowBuyStep === false) emit("topup");
+    else step.value = 2;
     return;
   }
   busy.value = true;
@@ -87,7 +92,8 @@ async function sendTip(): Promise<void> {
   } catch (err) {
     if (err instanceof ApiError && err.code === "insufficient_balance") {
       if (typeof err.balanceMmk === "number") emit("balance", err.balanceMmk);
-      step.value = 2;
+      if (props.allowBuyStep === false) emit("topup");
+      else step.value = 2;
     } else {
       note.value = "Something went wrong. Try again";
       hapticError();
@@ -157,14 +163,14 @@ onUnmounted(() => window.clearInterval(pollTimer));
         <img v-if="profilePicUrl" class="tip-ava" :src="profilePicUrl" alt="" />
         <span v-else class="tip-ava tip-ava-fallback">🎁</span>
         <div>
-          <p class="tip-small">{{ canTip ? "Private Tip to" : "Buy tokens to tip" }}</p>
+          <p class="tip-small">{{ canTip ? "Private Tip to" : allowBuyStep === false ? "Not enough tokens" : "Buy tokens to tip" }}</p>
           <p class="tip-name">{{ profileName }}</p>
         </div>
         <span class="tip-balance"><TokenCoin :size="18" /> {{ balanceTokens(balanceMmk) }} tk</span>
       </div>
 
       <template v-if="step === 1">
-        <p class="tip-q">{{ canTip ? "How much to tip?" : "How much to buy & tip?" }}</p>
+        <p class="tip-q">{{ canTip ? "How much to tip?" : allowBuyStep === false ? "Top up first, then tip" : "How much to buy & tip?" }}</p>
         <div class="tip-chips">
           <button
             v-for="n in PRESETS"
@@ -182,7 +188,7 @@ onUnmounted(() => window.clearInterval(pollTimer));
         </label>
         <p v-if="note" class="tip-note">{{ note }}</p>
         <button type="button" class="tip-cta" :disabled="busy" @click="sendTip">
-          {{ sent ? `Sent ${amount} tk 💗` : canTip ? `Send ${amount} tk` : `Buy & Send ${amount} tk` }}
+          {{ sent ? `Sent ${amount} tk 💗` : canTip ? `Send ${amount} tk` : allowBuyStep === false ? "Go to Top Up" : `Buy & Send ${amount} tk` }}
         </button>
       </template>
 

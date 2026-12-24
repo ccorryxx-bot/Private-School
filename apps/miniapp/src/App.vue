@@ -154,7 +154,7 @@ const topupTxn = ref("");
 const topupLoading = ref(false);
 const topupError = ref<string | null>(null);
 const pendingTopupId = ref<number | null>(null);
-let topupReturn: "player" | "profiles" = "profiles";
+let topupReturn: "player" | "profiles" | "offshow" = "profiles";
 
 /** Transient "declined" alert: auto-hides after 5 s (admin reject or 10-minute auto-cancel). */
 const TOAST_MS = 5000;
@@ -591,7 +591,9 @@ function stopTopupPolling(): void {
 
 function exitTopup(): void {
   stopTopupPolling();
-  if (topupReturn === "player" && selected.value) {
+  if (topupReturn === "offshow" && selectedProfile.value) {
+    screen.value = "room-closed";
+  } else if (topupReturn === "player" && selected.value) {
     screen.value = "player";
   } else {
     screen.value = videosScreen();
@@ -640,7 +642,7 @@ function onTopupSheetPaid(balance: number): void {
 }
 
 /** Top Up layer (balance button): editable amount, credits the wallet when confirmed. */
-async function openTopup(from: "profiles"): Promise<void> {
+async function openTopup(from: "profiles" | "offshow"): Promise<void> {
   topupReturn = from;
   topupError.value = null;
   hideToast();
@@ -738,7 +740,9 @@ async function onPaid(st: PaidState): Promise<void> {
   balanceMmk.value = st.balanceMmk;
   await refreshCatalogQuiet();
   // D86: tokens landed. Back to the video wall for the one-tap unlock, else the list.
-  if (topupReturn === "player" && selected.value) {
+  if (topupReturn === "offshow" && selectedProfile.value) {
+    screen.value = "room-closed";
+  } else if (topupReturn === "player" && selected.value) {
     screen.value = "player";
     sheetOpen.value = selected.value.state !== "active";
   } else {
@@ -872,15 +876,6 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       @topup="openOffshowTopup"
       @balance="balanceMmk = $event"
     />
-    <TopupSheet
-      v-if="topupSheetOpen"
-      :balance-mmk="balanceMmk"
-      :payment-info="paymentInfo"
-      :manual-pay="manualPay"
-      @close="onTopupSheetClose"
-      @balance="balanceMmk = $event"
-      @paid="onTopupSheetPaid"
-    />
     <TipSheet
       v-if="tipOpen"
       :profile-name="selectedProfile.name"
@@ -889,8 +884,10 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       :balance-mmk="balanceMmk"
       :payment-info="paymentInfo"
       :manual-pay="manualPay"
+      :allow-buy-step="false"
       @close="tipOpen = false"
       @balance="balanceMmk = $event"
+      @topup="tipOpen = false; openOffshowTopup()"
     />
   </div>
   <div v-if="screen === 'profiles' && catalogError" class="catalog-error">
