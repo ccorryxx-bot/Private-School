@@ -15,7 +15,7 @@ import {
 } from "../api";
 import { attractionLine, getProfileSocialStats } from "../socialSeed";
 import { TOKEN_MMK } from "../lib/tokens";
-import { hapticError, hapticSuccess } from "../telegram";
+import { hapticError, hapticSelection, hapticSuccess } from "../telegram";
 
 const props = defineProps<{
   profile: ProfileGroup;
@@ -61,8 +61,14 @@ function showToast(text: string): void {
 }
 
 async function buyFirstAccess(): Promise<void> {
-  if (busy.value || firstAccessOn.value) return;
+  hapticSelection();
+  if (busy.value) return;
+  if (firstAccessOn.value) {
+    showToast("First Access is already on for her.");
+    return;
+  }
   if (props.balanceMmk < FIRST_ACCESS_TK * TOKEN_MMK) {
+    showToast("Not enough tokens. Opening Top Up…");
     emit("topup");
     return;
   }
@@ -93,6 +99,7 @@ async function sendNote(): Promise<void> {
   if (busy.value || !text) return;
   if (props.balanceMmk < LOVE_NOTE_TK * TOKEN_MMK) {
     noteOpen.value = false;
+    showToast("Not enough tokens. Opening Top Up…");
     emit("topup");
     return;
   }
@@ -151,7 +158,7 @@ async function sendNote(): Promise<void> {
       <p v-if="toast" class="toast" role="status">{{ toast }}</p>
 
       <div class="actions">
-        <button type="button" class="act yellow" @click="emit('tip')">
+        <button type="button" class="act yellow" @click="hapticSelection(); emit('tip')">
           <svg class="bob" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <rect x="3.5" y="8" width="17" height="4" rx="1" />
             <path d="M5.5 12v8.5h13V12M12 8v12.5M12 8s-4.5.2-4.5-2.4C7.5 3.4 12 3.8 12 8zm0 0s4.5.2 4.5-2.4C16.5 3.4 12 3.8 12 8z" />
@@ -176,7 +183,7 @@ async function sendNote(): Promise<void> {
           type="button"
           class="act glass icononly"
           aria-label="Love Note, 5 tokens"
-          @click="noteOpen = true"
+          @click="hapticSelection(); noteOpen = true"
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v8a1.5 1.5 0 0 1-1.5 1.5H12l-4.5 4v-4H5.5A1.5 1.5 0 0 1 4 13.5z" />
@@ -353,8 +360,12 @@ async function sendNote(): Promise<void> {
   gap: 8px;
   align-items: stretch;
   margin-top: 16px;
+  position: relative;
+  z-index: 2;
 }
 .act {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   font: inherit;
   border: none;
   cursor: pointer;

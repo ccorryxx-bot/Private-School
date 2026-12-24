@@ -984,7 +984,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
 
   <!-- top up -->
   <TopupView
-    v-else-if="screen === 'topup'"
+    v-if="screen === 'topup'"
     v-model:amount="topupAmount"
     v-model:txn="topupTxn"
     :balance-text="`${balanceTokens(balanceMmk)} Token`"
