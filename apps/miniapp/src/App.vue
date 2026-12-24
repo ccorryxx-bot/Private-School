@@ -611,12 +611,11 @@ async function openTokenTopup(buyIntent = false): Promise<void> {
   await refreshWalletQuiet();
 }
 
-/** D100: Off Show actions with insufficient tokens open the same top-up
- * sheet over the profile; closing/paid returns to the profile (no wall). */
+/** D101: the top-up popup/sheet is live-room only (it protects the show's
+ * movement). Off Show actions with insufficient tokens pull the user to
+ * the Top Up page instead, and return to the profile afterwards. */
 async function openOffshowTopup(): Promise<void> {
-  hideToast();
-  openTopupSheet(false);
-  await refreshWalletQuiet();
+  await openTopup("offshow");
 }
 
 /** D99: closing unpaid returns to exactly where the sheet was opened from.

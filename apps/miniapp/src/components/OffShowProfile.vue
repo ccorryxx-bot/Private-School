@@ -68,7 +68,6 @@ async function buyFirstAccess(): Promise<void> {
     return;
   }
   if (props.balanceMmk < FIRST_ACCESS_TK * TOKEN_MMK) {
-    showToast("Not enough tokens. Opening Top Up…");
     emit("topup");
     return;
   }
@@ -99,7 +98,6 @@ async function sendNote(): Promise<void> {
   if (busy.value || !text) return;
   if (props.balanceMmk < LOVE_NOTE_TK * TOKEN_MMK) {
     noteOpen.value = false;
-    showToast("Not enough tokens. Opening Top Up…");
     emit("topup");
     return;
   }
