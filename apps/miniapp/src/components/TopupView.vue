@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import AppButton from "./AppButton.vue";
 import Icon from "./Icon.vue";
 import { copyText, hapticError, hapticSelection, hapticSuccess, showAlert } from "../telegram";
@@ -42,6 +42,17 @@ const method = ref<Method | null>(props.manualPay ? null : "stars");
 const copied = ref(false);
 /** D76: top up is two pages, packs first. */
 const step = ref<"packs" | "pay">("packs");
+
+/** D104 Vault Reveal: 1s of anticipation (coin pulse), then packs stagger in. */
+const entered = ref(false);
+/** Entrance plays once per arrival; returning from the pay step is instant. */
+const played = ref(false);
+let enterTimer: number | null = null;
+onMounted(() => {
+  enterTimer = window.setTimeout(() => {
+    entered.value = true;
+  }, 1000);
+});
 
 function onBack(): void {
   if (step.value === "pay") step.value = "packs";
@@ -112,6 +123,7 @@ async function onCopy(): Promise<void> {
 }
 
 onBeforeUnmount(() => {
+  if (enterTimer !== null) window.clearTimeout(enterTimer);
   if (copiedTimer !== null) window.clearTimeout(copiedTimer);
 });
 </script>
@@ -127,10 +139,16 @@ onBeforeUnmount(() => {
     </header>
 
     <template v-if="step === 'packs'">
-      <TokenPacks v-model="amount" />
-      <TrustBadges />
-      <div class="packs-foot">
-        <AppButton variant="primary" block @click="step = 'pay'">
+      <div v-if="!entered" class="vault" aria-hidden="true">
+        <span class="vault-coin"><TokenCoin :size="74" beat /></span>
+        <p>Opening your vault…</p>
+      </div>
+      <div class="packs-wrap" :class="{ entered, settled: played }">
+        <TokenPacks v-model="amount" />
+        <TrustBadges />
+      </div>
+      <div class="packs-foot" :class="{ entered: entered && !played, settled: played }">
+        <AppButton variant="primary" block @click="played = true; step = 'pay'">
           Continue · {{ amount === String(MEMBERSHIP.mmk) ? `$${MEMBERSHIP.usd}` : `${Number(amount).toLocaleString("en-US")} MMK` }}
         </AppButton>
       </div>
@@ -258,6 +276,88 @@ onBeforeUnmount(() => {
 .packs-foot {
   margin-top: auto;
   padding-bottom: 8px;
+  opacity: 0;
+}
+.packs-foot.entered {
+  animation: vault-rise 0.55s cubic-bezier(0.2, 0.9, 0.25, 1.15) 1.05s forwards;
+}
+.packs-foot.settled {
+  opacity: 1;
+}
+.packs-wrap.settled :deep(.pack),
+.packs-wrap.settled :deep(.vip),
+.packs-wrap.settled :deep(.trust),
+.packs-wrap.settled :deep(.pays) {
+  opacity: 1;
+  animation: none;
+}
+
+/* D104 Vault Reveal entrance */
+.vault {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 14px;
+  padding: 72px 0 40px;
+}
+.vault-coin {
+  display: grid;
+  place-items: center;
+  animation: vault-pulse 1s ease;
+  filter: drop-shadow(0 0 34px rgba(255, 45, 120, 0.55));
+}
+.vault p {
+  margin: 0;
+  color: #b9a8b2;
+  font-weight: 700;
+  font-size: 13px;
+  animation: vault-fade 0.5s ease 0.25s backwards;
+}
+.packs-wrap :deep(.pack),
+.packs-wrap :deep(.vip),
+.packs-wrap :deep(.trust),
+.packs-wrap :deep(.pays) {
+  opacity: 0;
+}
+.packs-wrap.entered :deep(.pack) {
+  animation: vault-rise 0.55s cubic-bezier(0.2, 0.9, 0.25, 1.15) forwards;
+}
+.packs-wrap.entered :deep(.pack:nth-child(1)) { animation-delay: 0.02s; }
+.packs-wrap.entered :deep(.pack:nth-child(2)) { animation-delay: 0.14s; }
+.packs-wrap.entered :deep(.pack:nth-child(3)) { animation-delay: 0.26s; }
+.packs-wrap.entered :deep(.pack:nth-child(4)) { animation-delay: 0.38s; }
+.packs-wrap.entered :deep(.pack:nth-child(5)) { animation-delay: 0.5s; }
+.packs-wrap.entered :deep(.vip) {
+  animation: vault-rise 0.6s cubic-bezier(0.2, 0.9, 0.25, 1.15) 0.72s forwards;
+}
+.packs-wrap.entered :deep(.trust),
+.packs-wrap.entered :deep(.pays) {
+  animation: vault-fade 0.5s ease 0.95s forwards;
+}
+@keyframes vault-pulse {
+  0% { transform: scale(0.4); opacity: 0; }
+  35% { transform: scale(1.12); opacity: 1; }
+  60% { transform: scale(0.96); }
+  100% { transform: scale(1.05); }
+}
+@keyframes vault-rise {
+  from { opacity: 0; transform: translateY(34px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes vault-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vault-coin, .vault p,
+  .packs-wrap.entered :deep(.pack),
+  .packs-wrap.entered :deep(.vip),
+  .packs-wrap.entered :deep(.trust),
+  .packs-wrap.entered :deep(.pays),
+  .packs-foot.entered {
+    animation-duration: 0.01ms;
+    animation-delay: 0ms;
+  }
 }
 
 .topup {
