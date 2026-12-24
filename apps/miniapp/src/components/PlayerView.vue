@@ -679,7 +679,27 @@ const commentError = ref("");
 let nextTempCommentId = 0;
 
 const ownName = computed(() => props.userName?.trim() || "Guest");
-const commentPlaceholder = computed(() => `Comment as ${maskName(ownName.value)}…`);
+const ownInitial = computed(() => ([...ownName.value][0] ?? "G").toUpperCase());
+/* D98 Live Lounge composer: invite by name; identity stays on the avatar +
+   aria-label (Worker still enforces who the comment posts as). */
+const commentPlaceholder = computed(
+  () => `Say something nice to ${props.profileName}…`,
+);
+const commentIdentityLabel = computed(
+  () => `Comment as ${maskName(ownName.value)}`,
+);
+const quickChips = computed(() => [
+  `Hi ${props.profileName}`,
+  "Can't wait for the show",
+  "You look amazing tonight",
+]);
+const commentInput = ref<HTMLInputElement | null>(null);
+
+function pickChip(text: string): void {
+  draft.value = text;
+  commentInput.value?.focus();
+}
+
 const canSendComment = computed(() => draft.value.trim().length > 0 && !posting.value);
 
 async function loadComments(): Promise<void> {
@@ -2260,24 +2280,46 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="player-dock">
+      <!-- D98: quick chips lower the cost of the first comment to one tap;
+           they step aside once typing starts so the dock stays slim. -->
+      <div v-if="!draft" class="quick-chips">
+        <button
+          v-for="chip in quickChips"
+          :key="chip"
+          type="button"
+          class="quick-chip"
+          @click="pickChip(chip)"
+        >
+          {{ chip }}
+        </button>
+      </div>
       <form class="comment-bar" @submit.prevent="submitComment">
-        <input
-          v-model="draft"
-          class="comment-input"
-          type="text"
-          :placeholder="commentPlaceholder"
-          :maxlength="COMMENT_MAX_LEN"
-          autocomplete="off"
-          enterkeyhint="send"
-          aria-label="Comment"
-        />
+        <span class="own-avatar" aria-hidden="true">{{ ownInitial }}</span>
+        <span class="comment-field">
+          <svg class="field-heart" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+          </svg>
+          <input
+            ref="commentInput"
+            v-model="draft"
+            class="comment-input"
+            type="text"
+            :placeholder="commentPlaceholder"
+            :maxlength="COMMENT_MAX_LEN"
+            autocomplete="off"
+            enterkeyhint="send"
+            :aria-label="commentIdentityLabel"
+          />
+        </span>
         <button
           type="submit"
           class="send-btn"
           :disabled="!canSendComment"
           aria-label="Send comment"
         >
-          ➤
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M3.4 20.4l17.8-7.5c.8-.35.8-1.45 0-1.8L3.4 3.6c-.66-.29-1.39.2-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .72.73 1.2 1.39.91z" />
+          </svg>
         </button>
       </form>
       <p v-if="commentError" class="comment-error" role="status">{{ commentError }}</p>
@@ -3136,26 +3178,100 @@ onBeforeUnmount(() => {
   background: linear-gradient(180deg, rgba(0, 0, 0, 0), #000 22%);
 }
 
+.quick-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  animation: chips-in 300ms var(--ease-out);
+}
+
+@keyframes chips-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+.quick-chip {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffb3cb;
+  background: rgba(255, 46, 126, 0.12);
+  border: 1px solid rgba(255, 92, 147, 0.4);
+  border-radius: var(--radius-pill);
+  padding: 6px 12px;
+  cursor: pointer;
+  transition:
+    background 150ms var(--ease-out),
+    transform 150ms var(--ease-out);
+}
+
+.quick-chip:active {
+  background: rgba(255, 46, 126, 0.32);
+  transform: scale(0.96);
+}
+
 .comment-bar {
   display: flex;
   align-items: center;
+  gap: 9px;
+}
+
+.own-avatar {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+  font-weight: 900;
+  color: #ff8fb4;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1.5px solid rgba(255, 92, 147, 0.55);
+}
+
+.comment-field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
   gap: 8px;
-  margin-top: 8px;
+  min-height: 46px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid rgba(255, 92, 147, 0.38);
+  background: rgba(255, 255, 255, 0.06);
+  padding: 0 16px;
+  transition:
+    border-color 200ms var(--ease-out),
+    box-shadow 200ms var(--ease-out);
+}
+
+.comment-field:focus-within {
+  border-color: var(--pink);
+  box-shadow: 0 0 0 4px rgba(255, 46, 126, 0.18);
+}
+
+.field-heart {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: #ff5c93;
 }
 
 .comment-input {
   flex: 1;
   min-width: 0;
-  min-height: 40px;
-  border-radius: var(--radius-pill);
-  border: 2px solid rgba(255, 255, 255, 0.18);
-  background: rgba(13, 14, 17, 0.92);
+  border: none;
+  background: none;
   color: var(--text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 600;
-  padding: 0 14px;
   outline: none;
+  padding: 0;
 }
 
 .comment-input::placeholder {
@@ -3163,26 +3279,26 @@ onBeforeUnmount(() => {
   font-weight: 500;
 }
 
-.comment-input:focus,
-.comment-input:focus-visible {
-  outline: none;
-  border-color: var(--pink);
-}
-
 .send-btn {
   flex: none;
-  width: 40px;
-  height: 40px;
+  width: 46px;
+  height: 46px;
   border-radius: 50%;
   border: none;
-  background: var(--pink);
-  color: #000;
-  font-size: 16px;
-  font-weight: 900;
+  background: linear-gradient(135deg, var(--pink), #c2183a);
+  color: #fff;
   cursor: pointer;
   display: grid;
   place-items: center;
-  transition: transform 150ms var(--ease-out);
+  box-shadow: 0 6px 18px rgba(255, 46, 126, 0.38);
+  transition:
+    transform 150ms var(--ease-out),
+    opacity 150ms var(--ease-out);
+}
+
+.send-btn svg {
+  width: 19px;
+  height: 19px;
 }
 
 .send-btn:active {
@@ -3191,6 +3307,13 @@ onBeforeUnmount(() => {
 
 .send-btn:disabled {
   opacity: 0.45;
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .quick-chips {
+    animation: none;
+  }
 }
 
 .comment-error {
