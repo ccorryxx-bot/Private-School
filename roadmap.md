@@ -511,6 +511,8 @@ Motion must stay readable while detail must not.
 
 **D77 (2026-12-22): Unlimited membership.** $25 = 115,000 MMK (4,600), 30 days, no auto-renew, stacks on renewal. Recognised by amount (no video). Members open every video, also Off Show rooms. `users.member_until` (migration 0023). Trust badges state only true claims.
 
+**D109 (2026-12-25): Ticket Show stage size B (owner picked from mockups).** The whole wall scales down ~22%: stage 64dvh→50dvh, avatar 80→62, card 360→318, caption 18→15, Get Ticket 56→50 (thumb target kept ≥48), so more of the comment feed shows without scrolling.
+
 **D108 (2026-12-25): Ticket Show layer card + smooth black stage (owner call).** The caption and profile now sit on a glass layer card with a pink border (reference style): invite line above, avatar overlapping the card's top edge with a small SHOW badge under it, caption inside the card. The blurred loop behind read too clear, so it is blurred and darkened further under a smooth black gradient layer.
 
 **D107 (2026-12-25): Ticket Show room page + realistic watching count (owner call).** Clicking a Ticket Show profile no longer opens a fullscreen wall: like the paid-show room, the Pink Spotlight stage sits on top and the Live Lounge comment box (Public/Private feed, creator lines, quick chips, composer) sits under it, with real Worker comments on the ticket video. The "x people already watching" count (Ticket Show wall and paid-show wall) now random-walks around an anchor in `lib/watching.ts` — irregular 5–11s ticks, mostly stays or moves by one, sometimes down, rarely two, mean-reverting so it settles instead of climbing to a cap.

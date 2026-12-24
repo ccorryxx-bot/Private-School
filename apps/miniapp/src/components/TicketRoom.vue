@@ -250,8 +250,8 @@ onBeforeUnmount(() => {
 }
 .stage {
   position: relative;
-  height: min(64dvh, 580px);
-  min-height: 486px;
+  height: min(50dvh, 460px);
+  min-height: 398px;
   overflow: hidden;
   background: #000;
 }
@@ -299,8 +299,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 11px;
-  padding: 20px 24px;
+  gap: 9px;
+  padding: 14px 20px;
   text-align: center;
   pointer-events: none;
 }
@@ -309,9 +309,9 @@ onBeforeUnmount(() => {
 }
 .card {
   position: relative;
-  width: min(100%, 360px);
-  margin-top: 46px;
-  padding: 54px 18px 18px;
+  width: min(100%, 318px);
+  margin-top: 35px;
+  padding: 42px 14px 14px;
   border: 1.5px solid rgba(255, 92, 147, 0.65);
   border-radius: 20px;
   background: rgba(16, 9, 13, 0.58);
@@ -321,7 +321,7 @@ onBeforeUnmount(() => {
 }
 .avatar-wrap {
   position: absolute;
-  top: -46px;
+  top: -35px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -329,15 +329,15 @@ onBeforeUnmount(() => {
   align-items: center;
 }
 .show-badge {
-  margin-top: -11px;
+  margin-top: -9px;
   z-index: 2;
   padding: 3px 11px;
   border-radius: 6px;
   background: linear-gradient(135deg, #ff2e7e, #c2183a);
   color: #fff;
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 900;
-  letter-spacing: 1.6px;
+  letter-spacing: 1.4px;
   box-shadow: 0 4px 14px rgba(255, 46, 126, 0.5);
 }
 .ring {
@@ -349,8 +349,8 @@ onBeforeUnmount(() => {
 }
 .avatar {
   display: block;
-  width: 80px;
-  height: 80px;
+  width: 62px;
+  height: 62px;
   border-radius: 50%;
   object-fit: cover;
   border: 3px solid #1c0f16;
@@ -361,12 +361,12 @@ onBeforeUnmount(() => {
   display: grid;
   place-items: center;
   background: linear-gradient(140deg, #ffb3cd, #ff2e7e 60%, #8f1446);
-  font-size: 34px;
+  font-size: 27px;
   font-weight: 900;
 }
 .invite {
   margin: 2px 0 0;
-  font-size: 16.5px;
+  font-size: 14.5px;
   font-weight: 700;
   text-shadow: 0 2px 14px rgba(0, 0, 0, 0.7);
 }
@@ -375,8 +375,8 @@ onBeforeUnmount(() => {
 }
 .caption {
   margin: 0;
-  max-width: 330px;
-  font-size: 18px;
+  max-width: 290px;
+  font-size: 15px;
   font-weight: 900;
   line-height: 1.4;
   overflow-wrap: anywhere;
@@ -390,7 +390,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 9px;
-  font-size: 13.5px;
+  font-size: 12.5px;
   font-weight: 700;
   color: #f3dbe4;
   text-shadow: 0 1px 10px rgba(0, 0, 0, 0.7);
@@ -399,8 +399,8 @@ onBeforeUnmount(() => {
   display: flex;
 }
 .face {
-  width: 26px;
-  height: 26px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
   border: 2px solid rgba(20, 10, 16, 0.9);
   margin-left: -8px;
@@ -417,7 +417,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 13.5px;
+  font-size: 12.5px;
   font-weight: 700;
   color: #e8ccd6;
   text-shadow: 0 1px 10px rgba(0, 0, 0, 0.7);
@@ -436,15 +436,15 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  width: min(100%, 330px);
-  min-height: 56px;
+  width: min(100%, 300px);
+  min-height: 50px;
   margin-top: 2px;
   border: 0;
   border-radius: 99px;
   background: linear-gradient(135deg, #ff2e7e, #c2183a);
   color: #fff;
   font: inherit;
-  font-size: 17px;
+  font-size: 15.5px;
   font-weight: 900;
   box-shadow: 0 10px 28px rgba(255, 46, 126, 0.48);
   cursor: pointer;
@@ -452,8 +452,8 @@ onBeforeUnmount(() => {
   -webkit-tap-highlight-color: transparent;
 }
 .get svg {
-  width: 24px;
-  height: 24px;
+  width: 21px;
+  height: 21px;
 }
 .get:active {
   transform: scale(0.97);
