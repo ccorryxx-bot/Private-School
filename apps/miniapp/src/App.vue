@@ -929,6 +929,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       :video="selected"
       :name="wallProfileName"
       :pic-url="wallProfilePicUrl"
+      :user-name="user?.username ?? null"
       :loading="payLoading"
       :error="payError"
       @back="onPlayerBack"

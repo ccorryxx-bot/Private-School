@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { endAt, shownLength, startAt, trimFor } from "../lib/trim";
+import { useWatchingCount } from "../lib/watching";
 import LastShowCard from "./LastShowCard.vue";
 import { balanceTokens, priceTokens } from "../lib/tokens";
 import {
   computed,
   onBeforeUnmount,
   onMounted,
-  onUnmounted,
   ref,
   watch,
 } from "vue";
@@ -145,16 +145,8 @@ const needsTap = ref(false);
 const started = ref(false);
 /** D88 rail heart: local only, no server count. */
 const liked = ref(false);
-/** D92 wall social proof: starts random-low, climbs slowly toward a cap. */
-const watchingNow = ref(15 + Math.floor(Math.random() * 11));
-const watchingCap = 32 + Math.floor(Math.random() * 9);
-let watchingTimer: number | undefined;
-onMounted(() => {
-  watchingTimer = window.setInterval(() => {
-    if (watchingNow.value < watchingCap && Math.random() < 0.7) watchingNow.value += 1;
-  }, 2600);
-});
-onUnmounted(() => window.clearInterval(watchingTimer));
+/** D107: watching count random-walks around an anchor (real-room feel). */
+const watchingNow = useWatchingCount();
 function startVideo(): void {
   if (started.value) return;
   started.value = true;
