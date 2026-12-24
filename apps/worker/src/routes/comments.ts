@@ -49,7 +49,7 @@ function toDto(row: CommentRow, viewerId: number): CommentDto {
 export async function handleListComments(req: Request, env: Env, now: number): Promise<Response> {
   const videoId = COMMENTS_ROUTE_RE.exec(new URL(req.url).pathname)?.[1] ?? "";
   const { user, results } = await requireUserBatch(req, env, now, () => [
-    env.DB.prepare("SELECT id FROM videos WHERE id = ?1 AND is_published = 1").bind(videoId),
+    env.DB.prepare("SELECT id FROM videos WHERE id = ?1 AND is_published = 1 AND kind = 'room'").bind(videoId),
     env.DB.prepare(
       `SELECT c.id, c.body, c.created_at, c.tg_id, u.username
          FROM comments c
@@ -74,7 +74,7 @@ export async function handlePostComment(req: Request, env: Env, now: number): Pr
   const videoId = COMMENTS_ROUTE_RE.exec(new URL(req.url).pathname)?.[1] ?? "";
   const body = await readJson(req, 2048);
   const { user, results } = await requireUserBatch(req, env, now, (tgId) => [
-    env.DB.prepare("SELECT id FROM videos WHERE id = ?1 AND is_published = 1").bind(videoId),
+    env.DB.prepare("SELECT id FROM videos WHERE id = ?1 AND is_published = 1 AND kind = 'room'").bind(videoId),
     env.DB.prepare("SELECT COUNT(*) AS n FROM comments WHERE tg_id = ?1 AND created_at > ?2").bind(
       tgId,
       now - COMMENT_RATE_WINDOW_SEC,

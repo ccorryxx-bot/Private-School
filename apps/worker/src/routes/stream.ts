@@ -10,6 +10,7 @@ import {
 } from "../lib/entitlements";
 import { requireUser, requireUserBatch } from "../lib/guard";
 import {
+  isRoomClosed,
   isRoomClosedForUser,
   ON_SHOW_STATEMENT_COUNT,
   onShowStatements,
@@ -41,7 +42,7 @@ function publishedPlayableVideoStatement(env: Env, videoId: string): D1PreparedS
   return env.DB.prepare(
     `SELECT id, profile_id, duration_sec, preview_sec, preview_bytes,
             logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct,
-            fs_orientation, access, ticket_tokens,
+            fs_orientation, access, ticket_tokens, kind,
             hls_prefix, hls_seg_sec, hls_preview_segs, hls_renditions, hls_rollout
        FROM videos
       WHERE id = ?1 AND is_published = 1`,
@@ -49,6 +50,7 @@ function publishedPlayableVideoStatement(env: Env, videoId: string): D1PreparedS
 }
 
 interface PlayableVideoRow {
+  kind: string;
   ticket_tokens: number | null;
   id: string;
   profile_id: string | null;
@@ -124,7 +126,9 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
       entitled = true;
       windowStartedAt = entitlement.started_at;
       windowExpiresAt = entitlement.expires_at;
-      if (entitlement.started_at === null) {
+      // D105: extra unlock is permanent — the 24h window never starts, so
+      // started_at/expires_at stay NULL and the one-open index blocks re-buy.
+      if (entitlement.started_at === null && video.kind !== "extra") {
         // First full-stream token request after confirm: start the 24h window.
         // The guarded UPDATE sets it exactly once even under concurrent plays.
         const started = await startEntitlementWindow(env.DB, entitlement.id, now);
@@ -141,8 +145,16 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
   }
 
   // Member (D77): every video, also in a closed room. The token never outlives the membership.
+  // D105: membership also opens extra videos (Fan Club style); a Ticket Show
+  // room stays member-excluded. Admins may preview an extra without buying.
   const isTicket = video.ticket_tokens !== null;
-  if (!entitled && !isTicket && user.member_until > now) {
+  const isExtra = video.kind === "extra";
+  if (!entitled && isExtra && isAdmin(user.tg_id)) {
+    entitled = true;
+    windowStartedAt = now;
+    windowExpiresAt = null;
+  }
+  if (!entitled && (!isTicket || isExtra) && user.member_until > now) {
     entitled = true;
     windowStartedAt = now;
     windowExpiresAt = Math.min(user.member_until, now + WINDOW_SEC);
@@ -162,6 +174,11 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
   // preview, unless they already bought the video or their payment is waiting for approval.
   const onShow = onShowViewFromResults(results, results.length - ON_SHOW_STATEMENT_COUNT);
   await persistOnShowView(env.DB, user.tg_id, onShow, now);
+  // D105: a locked extra serves nothing while the room is On Show for this
+  // viewer (bought/member/admin playback above stays allowed anytime).
+  if (isExtra && !entitled && !isAdmin(user.tg_id) && !isRoomClosed(onShow, video.profile_id)) {
+    throw new HttpError(403, "extra_offline_only");
+  }
   if (!entitled && !isTicket && isRoomClosedForUser(onShow, video.profile_id, user.tg_id)) {
     const open = await deriveUserVideoState(env.DB, user.tg_id, video.id, now);
     if (open.state !== "pending") throw new HttpError(403, "show_over");
@@ -201,7 +218,7 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
   const rolloutOpen =
     video.hls_rollout === "on" ||
     (video.hls_rollout === "testers" && canUserSeek(env, user.tg_id));
-  if (video.hls_prefix && rungs && video.hls_seg_sec && video.hls_preview_segs !== null && rolloutOpen && (entitled || !isTicket)) {
+  if (!isExtra && video.hls_prefix && rungs && video.hls_seg_sec && video.hls_preview_segs !== null && rolloutOpen && (entitled || !isTicket)) {
     const hlsToken = await issueStreamToken(
       {
         u: user.tg_id,

@@ -40,6 +40,8 @@ export interface AdminVideo {
   /** D72: 'free' = no price, locks per viewer after a full watch. */
   access: "paid" | "free";
   ticketTokens: number | null;
+  /** D105: 'extra' = Off Show extra video (ticketTokens is its token price); absent on older workers. */
+  kind?: "room" | "extra";
   /** Per-video AV-LIVE glass logo size (% of player stage, worker 0010/0011). */
   logoWidthPct: number;
   logoHeightPct: number;
@@ -767,4 +769,97 @@ export function patchWatermark(
     method: "PATCH",
     body: JSON.stringify(input),
   });
+}
+
+
+/** D105 extra photo as the dashboard list needs it. Thumb is admin-fetched (drafts included). */
+export interface AdminExtraPhoto {
+  id: string;
+  profileId: string;
+  caption: string;
+  tokens: number;
+  thumbUrl: string;
+  width: number | null;
+  height: number | null;
+  isPublished: boolean;
+  createdAt: number;
+}
+
+/** Creates an extra-video draft for a profile; upload then reuses uploadFileMultipart. */
+export function createExtraVideo(
+  profileId: string,
+  input: { caption: string; tokenPrice: number; clipStartSec?: number; aiDeclared?: boolean },
+): Promise<{ video: AdminVideo }> {
+  return apiJson<{ video: AdminVideo }>(
+    `/admin/profiles/${encodeURIComponent(profileId)}/extra-videos`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        caption: input.caption,
+        tokenPrice: input.tokenPrice,
+        consentDeclared: true,
+        ...(input.clipStartSec !== undefined ? { clipStartSec: input.clipStartSec } : {}),
+        ...(input.aiDeclared ? { aiDeclared: true } : {}),
+      }),
+    },
+  );
+}
+
+/** Reprices an extra video for future buyers (existing unlocks are permanent). */
+export function patchTokenPrice(videoId: string, tokenPrice: number): Promise<{ video: AdminVideo }> {
+  return apiJson<{ video: AdminVideo }>(`/admin/videos/${encodeURIComponent(videoId)}/token-price`, {
+    method: "PATCH",
+    body: JSON.stringify({ tokenPrice }),
+  });
+}
+
+export function listExtraPhotos(profileId: string): Promise<{ photos: AdminExtraPhoto[] }> {
+  return apiJson<{ photos: AdminExtraPhoto[] }>(
+    `/admin/profiles/${encodeURIComponent(profileId)}/extra-photos`,
+  );
+}
+
+/** Uploads one extra photo: full JPEG (paid bytes) + blurred thumb JPEG (teaser). */
+export async function createExtraPhoto(
+  profileId: string,
+  input: { caption: string; tokenPrice: number; width: number; height: number; file: File; thumb: File },
+): Promise<{ photo: AdminExtraPhoto }> {
+  const form = new FormData();
+  form.append("caption", input.caption);
+  form.append("tokenPrice", String(input.tokenPrice));
+  form.append("width", String(input.width));
+  form.append("height", String(input.height));
+  form.append("file", input.file);
+  form.append("thumb", input.thumb);
+  const headers: Record<string, string> = { Accept: "application/json" };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${API_BASE}/admin/profiles/${encodeURIComponent(profileId)}/extra-photos`, {
+    method: "POST",
+    headers,
+    body: form,
+  });
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as { photo: AdminExtraPhoto };
+}
+
+export function patchExtraPhoto(
+  photoId: string,
+  input: { caption?: string; tokenPrice?: number; isPublished?: boolean },
+): Promise<{ photo: AdminExtraPhoto }> {
+  return apiJson<{ photo: AdminExtraPhoto }>(`/admin/extra-photos/${encodeURIComponent(photoId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+/** Admin-only blurred thumb as a blob URL; the caller revokes it. */
+export async function fetchExtraPhotoThumbObjectUrl(photoId: string): Promise<string | null> {
+  const headers: Record<string, string> = {};
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${API_BASE}/admin/extra-photos/${encodeURIComponent(photoId)}/thumb`, { headers });
+  if (res.status === 404) return null;
+  if (!res.ok) throw await toApiError(res);
+  return URL.createObjectURL(await res.blob());
 }

@@ -62,6 +62,7 @@ const PIC_EXT_BY_TYPE: Record<string, string> = {
 };
 
 interface VideoRow {
+  kind: string;
   ticket_tokens: number | null;
   id: string;
   title: string;
@@ -124,7 +125,7 @@ interface JobRow {
 }
 
 const VIDEO_COLS =
-  "id, title, price, currency, duration_sec, preview_sec, preview_bytes, full_key, blur_key, poster_key, profile_id, label, is_published, created_at, logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct, wm_opacity, wm_logo_pct, wm_url_pct, clip_start_sec, clip_len_sec, clip_key, fs_orientation, access, ai_declared_at, ticket_tokens";
+  "id, title, price, currency, duration_sec, preview_sec, preview_bytes, full_key, blur_key, poster_key, profile_id, label, is_published, created_at, logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct, wm_opacity, wm_logo_pct, wm_url_pct, clip_start_sec, clip_len_sec, clip_key, fs_orientation, access, ai_declared_at, ticket_tokens, kind";
 const PROFILE_COLS = "id, name, pic_key, mark_key, bg_key, is_pre, label, sort_order, created_at";
 
 /** Optional `label` body field (0009): absent/empty = NULL, anything else must be a known label. */
@@ -195,6 +196,8 @@ function toVideoDto(video: VideoRow, job: JobRow | null, wm: WmContext): Record<
       wm.url,
     ),
     // Thumbnail preview clip (0018). Only the pick + a flag go to the dashboard.
+    // D105: kind 'extra' = Off Show extra video; ticketTokens is its token price.
+    kind: video.kind === "extra" ? "extra" : "room",
     ticketTokens: video.ticket_tokens ?? null,
     clipStartSec: video.clip_start_sec ?? null,
     clipLenSec: video.clip_len_sec ?? null,
@@ -334,7 +337,7 @@ async function handleListVideos(req: Request, env: Env, now: number): Promise<Re
     job_finished_at: number | null;
   };
   const { results } = await env.DB.prepare(
-    `SELECT v.id, v.title, v.price, v.currency, v.duration_sec, v.preview_sec, v.ticket_tokens,
+    `SELECT v.id, v.title, v.price, v.currency, v.duration_sec, v.preview_sec, v.ticket_tokens, v.kind,
             v.preview_bytes, v.full_key, v.blur_key, v.poster_key, v.profile_id, v.label, v.is_published, v.created_at,
             v.logo_width_pct, v.logo_height_pct, v.logo_opacity, v.logo_bottom_pct, v.logo_right_pct,
             v.wm_opacity, v.wm_logo_pct, v.wm_url_pct, v.clip_start_sec, v.clip_len_sec, v.clip_key,
@@ -733,6 +736,7 @@ async function handleClaimNext(req: Request, env: Env, now: number): Promise<Res
       title: video?.title ?? null,
       previewSec: video?.preview_sec ?? null,
       ticket: (video?.ticket_tokens ?? null) !== null,
+      kind: video?.kind === "extra" ? "extra" : "room",
       clipStartSec: video?.clip_start_sec ?? null,
       clipLenSec: video?.clip_len_sec ?? null,
     },
@@ -874,7 +878,7 @@ async function handleListHlsMissing(req: Request, env: Env): Promise<Response> {
   await requireProcessor(req, env);
   const { results } = await env.DB.prepare(
     `SELECT id FROM videos
-      WHERE full_key != '' AND preview_bytes > 0 AND hls_prefix IS NULL
+      WHERE kind = 'room' AND full_key != '' AND preview_bytes > 0 AND hls_prefix IS NULL
       ORDER BY created_at ASC, id ASC`,
   ).all<{ id: string }>();
   return json({ videos: results.map((r) => ({ id: r.id })) });
@@ -997,7 +1001,7 @@ async function handlePublish(
 
   // D100: a fresh publish is real profile activity (last-seen) and the moment
   // First Access pays off — notify its buyers, best effort, never blocking.
-  if (flag && !wasPublished && video.profile_id) {
+  if (flag && !wasPublished && video.profile_id && video.kind !== "extra") {
     await env.DB.prepare("UPDATE profiles SET last_seen_at = ?1 WHERE id = ?2")
       .bind(now, video.profile_id)
       .run();
@@ -1539,6 +1543,302 @@ async function handleDecidePayment(
   });
 }
 
+/**
+ * POST /admin/profiles/:id/extra-videos {caption, tokenPrice, clipStartSec?,
+ * consentDeclared, aiDeclared?} — D105 extra video draft. The server forces
+ * kind='extra', ticket_tokens = the admin token price (price = tokens x 300 so
+ * the wallet ledger is reused), preview_sec = 1 placeholder, hover clip fixed
+ * at 3s from clipStartSec (default 0). Upload/processing/publish then reuse
+ * the normal video pipeline untouched.
+ */
+async function handleCreateExtraVideo(
+  req: Request,
+  env: Env,
+  now: number,
+  profileIdRaw: string,
+): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const profileId = paramId(profileIdRaw);
+  if (!PROFILE_ID_RE.test(profileId)) throw new HttpError(400, "bad_profile_id");
+  const profile = await getProfile(env, profileId);
+  if (!profile) throw new HttpError(404, "not_found");
+
+  const body = await readJson(req);
+  const caption = (stringValue(body, "caption") ?? stringValue(body, "title") ?? "").trim();
+  if (caption.length < 1 || caption.length > 200) throw new HttpError(400, "bad_title");
+  const tokens = intValue(body, "tokenPrice", "tokens", "ticketTokens");
+  if (tokens === null || tokens < 1 || tokens > 1000) throw new HttpError(400, "bad_token_price");
+  if (body.consentDeclared !== true) throw new HttpError(400, "consent_declaration_required");
+  const label = isContentLabel(profile.label) ? profile.label : null;
+  if (label === "ai-generation" && body.aiDeclared !== true) {
+    throw new HttpError(400, "ai_declaration_required");
+  }
+  const clipStartRaw = body.clipStartSec ?? body.clip_start_sec;
+  let clipStartSec = 0;
+  if (clipStartRaw !== undefined && clipStartRaw !== null && clipStartRaw !== "") {
+    const parsed = intValue(body, "clipStartSec", "clip_start_sec");
+    if (parsed === null || parsed < 0 || parsed > 86400) throw new HttpError(400, "bad_clip_start_sec");
+    clipStartSec = parsed;
+  }
+
+  let id = `${slugBase(caption)}-${randomSuffix()}`;
+  for (let attempt = 0; attempt < 5 && (await getVideo(env, id)); attempt++) {
+    id = `${slugBase(caption)}-${randomSuffix()}`;
+  }
+  if (await getVideo(env, id)) throw new HttpError(409, "video_exists");
+
+  const video = await env.DB.prepare(
+    `INSERT INTO videos (id, title, price, currency, duration_sec, preview_sec,
+                         preview_bytes, full_key, blur_key, poster_key, profile_id, is_published, created_at, label,
+                         clip_start_sec, clip_len_sec, access, ai_declared_at, ticket_tokens, kind)
+     VALUES (?1, ?2, ?3, 'MMK', 1, 1, 0, '', '', NULL, ?4, 0, ?5, ?6, ?7, 3, 'paid', ?8, ?9, 'extra')
+     RETURNING ${VIDEO_COLS}`,
+  )
+    .bind(
+      id,
+      caption,
+      tokens * 300,
+      profileId,
+      now,
+      label,
+      clipStartSec,
+      label === "ai-generation" ? now : null,
+      tokens,
+    )
+    .first<VideoRow>();
+  if (!video) throw new HttpError(500, "video_create_failed");
+  return json({ video: toVideoDto(video, null, await wmContext(env)) }, 201);
+}
+
+/**
+ * PATCH /admin/videos/:id/token-price {tokenPrice} — D105: reprice an extra
+ * video for future buyers. Existing permanent unlocks are unaffected.
+ */
+async function handlePatchTokenPrice(
+  req: Request,
+  env: Env,
+  now: number,
+  videoIdRaw: string,
+): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const videoId = paramId(videoIdRaw);
+  if (!VIDEO_ID_RE.test(videoId)) throw new HttpError(400, "bad_id");
+  const body = await readJson(req);
+  const tokens = intValue(body, "tokenPrice", "tokens");
+  if (tokens === null || tokens < 1 || tokens > 1000) throw new HttpError(400, "bad_token_price");
+  const video = await getVideo(env, videoId);
+  if (!video) throw new HttpError(404, "not_found");
+  if (video.kind !== "extra") throw new HttpError(409, "not_extra_video");
+  await env.DB.prepare("UPDATE videos SET ticket_tokens = ?1, price = ?2 WHERE id = ?3")
+    .bind(tokens, tokens * 300, videoId)
+    .run();
+  const updated = await getVideo(env, videoId);
+  const job = await latestJob(env, videoId);
+  return json({ video: updated ? toVideoDto(updated, job, await wmContext(env)) : null });
+}
+
+interface ExtraPhotoAdminRow {
+  id: string;
+  profile_id: string;
+  caption: string;
+  token_price: number;
+  image_key: string;
+  thumb_key: string;
+  width: number | null;
+  height: number | null;
+  is_published: number;
+  created_at: number;
+}
+
+const EXTRA_PHOTO_COLS =
+  "id, profile_id, caption, token_price, image_key, thumb_key, width, height, is_published, created_at";
+
+function toExtraPhotoDto(row: ExtraPhotoAdminRow): Record<string, unknown> {
+  return {
+    id: row.id,
+    profileId: row.profile_id,
+    caption: row.caption,
+    tokens: row.token_price,
+    thumbUrl: `/admin/extra-photos/${row.id}/thumb`,
+    width: row.width,
+    height: row.height,
+    isPublished: row.is_published === 1,
+    createdAt: row.created_at,
+  };
+}
+
+async function getExtraPhoto(env: Env, id: string): Promise<ExtraPhotoAdminRow | null> {
+  return env.DB.prepare(`SELECT ${EXTRA_PHOTO_COLS} FROM extra_photos WHERE id = ?1`)
+    .bind(id)
+    .first<ExtraPhotoAdminRow>();
+}
+
+/** JPEG magic bytes — the dashboard re-encodes every extra photo to JPEG. */
+function isJpeg(bytes: Uint8Array): boolean {
+  return bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+}
+
+/**
+ * POST /admin/profiles/:id/extra-photos — multipart {caption, tokenPrice,
+ * width?, height?, file, thumb}. D105: the dashboard canvas produces both the
+ * re-encoded full JPEG (paid bytes, EXIF stripped) and a separate blurred
+ * thumb JPEG (public teaser); the Worker has no image processing and CSS blur
+ * over the full image would leak it. Published immediately (the admin upload
+ * is the intent); unpublish is the removal path, like everywhere else here.
+ */
+async function handleCreateExtraPhoto(
+  req: Request,
+  env: Env,
+  now: number,
+  profileIdRaw: string,
+): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const profileId = paramId(profileIdRaw);
+  if (!PROFILE_ID_RE.test(profileId)) throw new HttpError(400, "bad_profile_id");
+  if (!env.MEDIA) throw new HttpError(500, "storage_not_configured");
+  const profile = await getProfile(env, profileId);
+  if (!profile) throw new HttpError(404, "not_found");
+
+  const declared = Number(req.headers.get("Content-Length") ?? "0");
+  if (declared > MAX_PIC_BYTES * 2 + 1024 * 1024) throw new HttpError(413, "payload_too_large");
+
+  let form: FormData;
+  try {
+    form = await req.formData();
+  } catch {
+    throw new HttpError(400, "bad_file");
+  }
+  const caption = String(form.get("caption") ?? "").trim();
+  if (caption.length > 200) throw new HttpError(400, "bad_title");
+  const tokens = Number(form.get("tokenPrice") ?? "0");
+  if (!Number.isSafeInteger(tokens) || tokens < 0 || tokens > 1000) {
+    throw new HttpError(400, "bad_token_price");
+  }
+  const widthRaw = Number(form.get("width") ?? "0");
+  const heightRaw = Number(form.get("height") ?? "0");
+  const width = Number.isSafeInteger(widthRaw) && widthRaw > 0 && widthRaw <= 20000 ? widthRaw : null;
+  const height = Number.isSafeInteger(heightRaw) && heightRaw > 0 && heightRaw <= 20000 ? heightRaw : null;
+
+  const file = form.get("file");
+  const thumb = form.get("thumb");
+  if (!(file instanceof File) || !(thumb instanceof File)) throw new HttpError(400, "bad_file");
+  if (file.size === 0 || thumb.size === 0) throw new HttpError(400, "bad_file");
+  if (file.size > MAX_PIC_BYTES || thumb.size > MAX_PIC_BYTES) {
+    throw new HttpError(413, "payload_too_large");
+  }
+  const [fileBytes, thumbBytes] = await Promise.all([file.arrayBuffer(), thumb.arrayBuffer()]);
+  if (!isJpeg(new Uint8Array(fileBytes)) || !isJpeg(new Uint8Array(thumbBytes))) {
+    throw new HttpError(400, "bad_file_type");
+  }
+
+  let id = `${slugBase(caption || profile.name, "photo")}-${randomSuffix()}`;
+  for (let attempt = 0; attempt < 5 && (await getExtraPhoto(env, id)); attempt++) {
+    id = `${slugBase(caption || profile.name, "photo")}-${randomSuffix()}`;
+  }
+  if (await getExtraPhoto(env, id)) throw new HttpError(409, "photo_exists");
+
+  const imageKey = `extra-photo/${id}.jpg`;
+  const thumbKey = `extra-photo-thumb/${id}.jpg`;
+  await env.MEDIA.put(imageKey, fileBytes);
+  await env.MEDIA.put(thumbKey, thumbBytes);
+
+  const photo = await env.DB.prepare(
+    `INSERT INTO extra_photos (id, profile_id, caption, token_price, image_key, thumb_key,
+                               width, height, is_published, created_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9)
+     RETURNING ${EXTRA_PHOTO_COLS}`,
+  )
+    .bind(id, profileId, caption, tokens, imageKey, thumbKey, width, height, now)
+    .first<ExtraPhotoAdminRow>();
+  if (!photo) throw new HttpError(500, "photo_create_failed");
+  return json({ photo: toExtraPhotoDto(photo) }, 201);
+}
+
+/** GET /admin/profiles/:id/extra-photos — every extra photo of the profile, newest first. */
+async function handleListExtraPhotos(
+  req: Request,
+  env: Env,
+  now: number,
+  profileIdRaw: string,
+): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const profileId = paramId(profileIdRaw);
+  if (!PROFILE_ID_RE.test(profileId)) throw new HttpError(400, "bad_profile_id");
+  const { results } = await env.DB.prepare(
+    `SELECT ${EXTRA_PHOTO_COLS} FROM extra_photos
+      WHERE profile_id = ?1 ORDER BY created_at DESC, id DESC`,
+  )
+    .bind(profileId)
+    .all<ExtraPhotoAdminRow>();
+  return json({ photos: results.map(toExtraPhotoDto) });
+}
+
+/** PATCH /admin/extra-photos/:id {caption?, tokenPrice?, isPublished?} — edit/hide one photo. */
+async function handlePatchExtraPhoto(
+  req: Request,
+  env: Env,
+  now: number,
+  photoIdRaw: string,
+): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const photoId = paramId(photoIdRaw);
+  if (!VIDEO_ID_RE.test(photoId)) throw new HttpError(400, "bad_id");
+  const photo = await getExtraPhoto(env, photoId);
+  if (!photo) throw new HttpError(404, "not_found");
+  const body = await readJson(req);
+
+  let caption = photo.caption;
+  if (body.caption !== undefined) {
+    caption = (stringValue(body, "caption") ?? "").trim();
+    if (caption.length > 200) throw new HttpError(400, "bad_title");
+  }
+  let tokens = photo.token_price;
+  if (body.tokenPrice !== undefined || body.tokens !== undefined) {
+    const parsed = intValue(body, "tokenPrice", "tokens");
+    if (parsed === null || parsed < 0 || parsed > 1000) throw new HttpError(400, "bad_token_price");
+    tokens = parsed;
+  }
+  let published = photo.is_published;
+  const flag = body.is_published ?? body.isPublished;
+  if (flag !== undefined) {
+    if (typeof flag !== "boolean") throw new HttpError(400, "bad_request");
+    published = flag ? 1 : 0;
+  }
+  await env.DB.prepare(
+    "UPDATE extra_photos SET caption = ?1, token_price = ?2, is_published = ?3 WHERE id = ?4",
+  )
+    .bind(caption, tokens, published, photoId)
+    .run();
+  const updated = await getExtraPhoto(env, photoId);
+  return json({ photo: updated ? toExtraPhotoDto(updated) : null });
+}
+
+/** GET /admin/extra-photos/:id/thumb — admin-only blurred thumb preview (drafts included). */
+async function handleAdminExtraPhotoThumb(
+  req: Request,
+  env: Env,
+  now: number,
+  photoIdRaw: string,
+): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const photoId = paramId(photoIdRaw);
+  if (!VIDEO_ID_RE.test(photoId)) throw new HttpError(404, "not_found");
+  if (!env.MEDIA) throw new HttpError(500, "storage_not_configured");
+  const photo = await getExtraPhoto(env, photoId);
+  if (!photo?.thumb_key) throw new HttpError(404, "not_found");
+  const obj = await env.MEDIA.get(photo.thumb_key);
+  if (!obj) throw new HttpError(404, "not_found");
+  return new Response(obj.body, {
+    status: 200,
+    headers: {
+      "Content-Type": "image/jpeg",
+      "Content-Length": String(obj.size),
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
 /** Routes every /admin/* request. Unknown shapes fall through to 404. */
 export async function handleAdmin(
   req: Request,
@@ -1644,6 +1944,32 @@ export async function handleAdmin(
   }
   if (seg[0] === "admin" && seg.length === 4 && seg[1] === "profiles" && seg[3] === "bg" && method === "PUT") {
     return handleUploadProfilePic(req, env, now, seg[2] ?? "", "bg");
+  }
+  // D105 extra media (Off Show Videos/Photos tabs).
+  if (
+    seg[0] === "admin" && seg.length === 4 && seg[1] === "profiles" && seg[3] === "extra-videos" &&
+    method === "POST"
+  ) {
+    return handleCreateExtraVideo(req, env, now, seg[2] ?? "");
+  }
+  if (seg[0] === "admin" && seg.length === 4 && seg[1] === "profiles" && seg[3] === "extra-photos") {
+    if (method === "POST") return handleCreateExtraPhoto(req, env, now, seg[2] ?? "");
+    if (method === "GET") return handleListExtraPhotos(req, env, now, seg[2] ?? "");
+  }
+  if (
+    seg[0] === "admin" && seg.length === 4 && seg[1] === "videos" && seg[3] === "token-price" &&
+    method === "PATCH"
+  ) {
+    return handlePatchTokenPrice(req, env, now, seg[2] ?? "");
+  }
+  if (seg[0] === "admin" && seg.length === 3 && seg[1] === "extra-photos" && method === "PATCH") {
+    return handlePatchExtraPhoto(req, env, now, seg[2] ?? "");
+  }
+  if (
+    seg[0] === "admin" && seg.length === 4 && seg[1] === "extra-photos" && seg[3] === "thumb" &&
+    method === "GET"
+  ) {
+    return handleAdminExtraPhotoThumb(req, env, now, seg[2] ?? "");
   }
   // D58: read-only insight views for the dashboard Tracking and Users tabs.
   if (seg[0] === "admin" && seg.length === 2 && seg[1] === "tracking" && method === "GET") {

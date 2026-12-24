@@ -13,6 +13,16 @@ import {
 import { handleCreateTopup, handleTip, handleTopupState, handleWallet, TOPUP_STATE_ROUTE_RE } from "./routes/wallet";
 import { handleFirstAccess, handleLoveNote } from "./routes/offshow";
 import {
+  EXTRA_LIST_ROUTE_RE,
+  EXTRA_PHOTO_FULL_ROUTE_RE,
+  EXTRA_PHOTO_THUMB_ROUTE_RE,
+  EXTRA_PHOTO_UNLOCK_ROUTE_RE,
+  handleExtraList,
+  handleExtraPhotoFull,
+  handleExtraPhotoThumb,
+  handleExtraPhotoUnlock,
+} from "./routes/extra";
+import {
   CLIP_ROUTE_RE,
   handleCatalog,
   handleClip,
@@ -130,6 +140,14 @@ export async function handle(
     } else if (req.method === "GET" && HLS_ROUTE_RE.test(pathname)) {
       const hlsMatch = HLS_ROUTE_RE.exec(pathname);
       res = await handleHls(req, env, now, hlsMatch?.[1] ?? "", hlsMatch?.[2] ?? "");
+    } else if (req.method === "GET" && EXTRA_LIST_ROUTE_RE.test(pathname)) {
+      res = await handleExtraList(req, apiEnv, now);
+    } else if (req.method === "POST" && EXTRA_PHOTO_UNLOCK_ROUTE_RE.test(pathname)) {
+      res = await handleExtraPhotoUnlock(req, apiEnv, now);
+    } else if (req.method === "GET" && EXTRA_PHOTO_THUMB_ROUTE_RE.test(pathname)) {
+      res = await handleExtraPhotoThumb(req, env, EXTRA_PHOTO_THUMB_ROUTE_RE.exec(pathname)?.[1] ?? "");
+    } else if (req.method === "GET" && EXTRA_PHOTO_FULL_ROUTE_RE.test(pathname)) {
+      res = await handleExtraPhotoFull(req, env, now, EXTRA_PHOTO_FULL_ROUTE_RE.exec(pathname)?.[1] ?? "");
     } else if (req.method === "GET" && STATE_ROUTE_RE.test(pathname)) {
       res = await handleState(req, apiEnv, now);
     } else if (req.method === "GET" && COMMENTS_ROUTE_RE.test(pathname)) {

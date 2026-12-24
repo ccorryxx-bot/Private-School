@@ -538,6 +538,77 @@ export async function debitForPurchase(
   }
 }
 
+export type ExtraPhotoBuyResult =
+  | { ok: true; unlockId: number; balanceMmk: number; already: boolean }
+  | { ok: false; reason: "insufficient_balance"; balanceMmk: number };
+
+/**
+ * D105: buys one extra photo from balance. Same shape as debitForPurchase —
+ * conditional debit (the overdraw gate) -> one D1 batch inserting the unlock
+ * row and its 'purchase' ledger row (ref_type 'extra_photo_unlock', ref_id =
+ * unlock id, so no wallet_entries kind rebuild is needed). The
+ * UNIQUE (tg_id, photo_id) index is the anti-double-buy guard; if the batch
+ * loses that race the debit is compensated with a refund credit + ledger row.
+ * Unlock is permanent. Free photos (tokens 0) never reach here.
+ */
+export async function debitForExtraPhoto(
+  db: D1Database,
+  input: { tgId: number; photoId: string; tokens: number; now: number },
+): Promise<ExtraPhotoBuyResult> {
+  const existing = await db
+    .prepare("SELECT id FROM extra_photo_unlocks WHERE tg_id = ?1 AND photo_id = ?2")
+    .bind(input.tgId, input.photoId)
+    .first<{ id: number }>();
+  if (existing) {
+    return { ok: true, unlockId: existing.id, balanceMmk: await getBalance(db, input.tgId), already: true };
+  }
+
+  const amountMmk = input.tokens * TOKEN_MMK;
+  const debited = await db
+    .prepare(
+      `UPDATE users SET balance_mmk = balance_mmk - ?2
+       WHERE tg_id = ?1 AND balance_mmk >= ?2
+       RETURNING balance_mmk`,
+    )
+    .bind(input.tgId, amountMmk)
+    .first<{ balance_mmk: number }>();
+  if (!debited) {
+    return { ok: false, reason: "insufficient_balance", balanceMmk: await getBalance(db, input.tgId) };
+  }
+  const balanceAfter = debited.balance_mmk;
+
+  try {
+    const results = await db.batch([
+      db
+        .prepare(
+          `INSERT INTO extra_photo_unlocks (tg_id, photo_id, tokens, created_at)
+           VALUES (?1, ?2, ?3, ?4)
+           RETURNING id`,
+        )
+        .bind(input.tgId, input.photoId, input.tokens, input.now),
+      db
+        .prepare(
+          `INSERT INTO wallet_entries (tg_id, kind, amount_mmk, balance_after_mmk, ref_type, ref_id, created_at)
+           VALUES (?1, 'purchase', ?2, ?3, 'extra_photo_unlock',
+                   (SELECT id FROM extra_photo_unlocks WHERE tg_id = ?1 AND photo_id = ?4), ?5)`,
+        )
+        .bind(input.tgId, -amountMmk, balanceAfter, input.photoId, input.now),
+    ]);
+    const created = (results[0]?.results as Array<{ id: number }> | undefined)?.[0];
+    return { ok: true, unlockId: created!.id, balanceMmk: balanceAfter, already: false };
+  } catch (err) {
+    await compensateDebit(db, input.tgId, amountMmk, input.now);
+    const raced = await db
+      .prepare("SELECT id FROM extra_photo_unlocks WHERE tg_id = ?1 AND photo_id = ?2")
+      .bind(input.tgId, input.photoId)
+      .first<{ id: number }>();
+    if (raced) {
+      return { ok: true, unlockId: raced.id, balanceMmk: await getBalance(db, input.tgId), already: true };
+    }
+    throw err;
+  }
+}
+
 /** Credits a botched purchase debit back; ledger kind 'refund'. Runbook documents the manual path too. */
 async function compensateDebit(db: D1Database, tgId: number, amountMmk: number, now: number): Promise<void> {
   const credited = await db

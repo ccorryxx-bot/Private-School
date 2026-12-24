@@ -127,7 +127,7 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
          FROM videos v
          LEFT JOIN free_views f ON f.video_id = v.id AND f.tg_id = ?1
          LEFT JOIN progress p ON p.video_id = v.id AND p.tg_id = ?1
-        WHERE v.is_published = 1
+        WHERE v.is_published = 1 AND v.kind = 'room'
         ORDER BY v.created_at DESC`,
     ).bind(tgId),
     env.DB.prepare(

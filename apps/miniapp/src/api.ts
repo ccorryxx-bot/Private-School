@@ -523,6 +523,58 @@ export function submitFirstAccess(
   });
 }
 
+/** D105 extra video (Off Show only): fully paid, 3s hover teaser, permanent unlock. */
+export interface ExtraVideo {
+  id: string;
+  caption: string;
+  tokens: number;
+  durationSec: number;
+  posterUrl: string | null;
+  clipUrl: string | null;
+  owned: boolean;
+  /** Owned, or opened by Unlimited Membership. */
+  unlocked: boolean;
+}
+
+/** D105 extra photo: blurred thumb teaser; fullUrl only when unlocked (signed, 2h). */
+export interface ExtraPhoto {
+  id: string;
+  caption: string;
+  tokens: number;
+  thumbUrl: string;
+  fullUrl: string | null;
+  width: number | null;
+  height: number | null;
+  owned: boolean;
+  unlocked: boolean;
+}
+
+export interface ProfileExtras {
+  profileId: string;
+  member: boolean;
+  balanceMmk: number;
+  videos: ExtraVideo[];
+  photos: ExtraPhoto[];
+}
+
+/**
+ * D105: extras for one profile. The server answers 403 extra_offline_only
+ * while the room is On Show for this viewer — the tabs simply stay hidden.
+ */
+export function fetchProfileExtras(profileId: string): Promise<ProfileExtras> {
+  return apiJson(`/api/profiles/${encodeURIComponent(profileId)}/extra`);
+}
+
+/** D105: permanent per-photo unlock. 402 carries balance + price for the Top Up route. */
+export function unlockExtraPhoto(
+  photoId: string,
+): Promise<{ photoId: string; unlocked: boolean; already: boolean; balanceMmk: number; fullUrl: string }> {
+  return apiJson(`/api/extra-photos/${encodeURIComponent(photoId)}/unlock`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
 /** D100: 5 tk per note to an Off Show profile. */
 export function submitLoveNote(
   profileId: string,

@@ -2,6 +2,7 @@
 import TicketRoom from "./components/TicketRoom.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import OffShowProfile from "./components/OffShowProfile.vue";
+import type { PendingExtra } from "./components/OffShowExtras.vue";
 import { setContentGuardEnabled } from "./lib/contentGuard";
 import PlayerView from "./components/PlayerView.vue";
 import TipSheet from "./components/TipSheet.vue";
@@ -118,6 +119,10 @@ const paymentInfo = ref<PaymentInfo>({
 });
 const balanceMmk = ref(0);
 const tipOpen = ref(false);
+/** D105: extras tab + pending unlock carried across a Top Up trip. */
+const extrasTab = ref<"videos" | "photos">("videos");
+const pendingExtra = ref<PendingExtra | null>(null);
+const extrasResume = ref(false);
 const topupSheetOpen = ref(false);
 const catalogError = ref<string | null>(null);
 const selected = ref<CatalogVideo | null>(null);
@@ -271,6 +276,10 @@ async function refreshCatalogQuiet(): Promise<void> {
       const fresh = videos.value.find((v) => v.id === selected.value?.id);
       if (fresh) selected.value = fresh;
     }
+    if (selectedProfile.value) {
+      const freshProfile = profiles.value.find((p) => p.id === selectedProfile.value?.id);
+      if (freshProfile) selectedProfile.value = freshProfile;
+    }
   } catch {
     // keep the last good list; states re-derive on next successful load
   }
@@ -407,6 +416,9 @@ function onFreeEnded(): void {
  * the first openable one; a room with nothing openable shows the Last Show card. */
 function openProfile(profile: ProfileGroup): void {
   selectedProfile.value = profile;
+  extrasTab.value = "videos";
+  pendingExtra.value = null;
+  extrasResume.value = false;
   const list = profileVideos.value;
   const nowSec = Date.now() / 1000;
   const openable = list.find((v) => !isRoomClosed(v) && (v.freeLockedUntil ?? 0) <= nowSec);
@@ -592,6 +604,9 @@ function stopTopupPolling(): void {
 function exitTopup(): void {
   stopTopupPolling();
   if (topupReturn === "offshow" && selectedProfile.value) {
+    // Unpaid return: do not reopen the unlock confirm (D105).
+    pendingExtra.value = null;
+    extrasResume.value = false;
     screen.value = "room-closed";
   } else if (topupReturn === "player" && selected.value) {
     screen.value = "player";
@@ -614,7 +629,10 @@ async function openTokenTopup(buyIntent = false): Promise<void> {
 /** D101: the top-up popup/sheet is live-room only (it protects the show's
  * movement). Off Show actions with insufficient tokens pull the user to
  * the Top Up page instead, and return to the profile afterwards. */
-async function openOffshowTopup(): Promise<void> {
+async function openOffshowTopup(pending: PendingExtra | null = null): Promise<void> {
+  pendingExtra.value = pending;
+  extrasResume.value = false;
+  if (pending) extrasTab.value = pending.tab;
   await openTopup("offshow");
 }
 
@@ -740,6 +758,8 @@ async function onPaid(st: PaidState): Promise<void> {
   await refreshCatalogQuiet();
   // D86: tokens landed. Back to the video wall for the one-tap unlock, else the list.
   if (topupReturn === "offshow" && selectedProfile.value) {
+    // Paid return: reopen the pending extra confirm, never auto-debit (D105).
+    extrasResume.value = pendingExtra.value !== null;
     screen.value = "room-closed";
   } else if (topupReturn === "player" && selected.value) {
     screen.value = "player";
@@ -863,17 +883,21 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     @topup="openTopup('profiles')"
   />
 
-  <!-- D100: closed room (Off Show, nothing openable): full profile with
-       Offline Tip / First Access / Love Note, no catalog, no Videos tab. -->
+  <!-- D100/D105: closed room (Off Show, nothing openable): full profile with
+       Offline Tip / First Access / Love Note, then Extra Videos/Photos tabs. -->
   <div v-else-if="screen === 'room-closed' && selectedProfile" class="screen">
     <OffShowProfile
       :profile="selectedProfile"
       :all-profile-ids="profiles.map((p) => p.id)"
       :balance-mmk="balanceMmk"
+      :extras-tab="extrasTab"
+      :resume-pending="extrasResume ? pendingExtra : null"
       @back="backToProfiles"
       @tip="tipOpen = true"
       @topup="openOffshowTopup"
       @balance="balanceMmk = $event"
+      @extras-tab="extrasTab = $event"
+      @pending-consumed="pendingExtra = null; extrasResume = false"
     />
     <TipSheet
       v-if="tipOpen"

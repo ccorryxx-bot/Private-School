@@ -32,10 +32,12 @@ function ttlSecFor(kind: StreamKind, lim: number | null): number {
   // life never widens what a locked token can read, and the player is not forced
   // to re-key a playlist mid-session.
   if (kind === "hls") return ENTITLED_FULL_TOKEN_TTL_SEC;
+  // D105 extra photo full image: same 2h entitled lifetime.
+  if (kind === "photo") return ENTITLED_FULL_TOKEN_TTL_SEC;
   return lim === null ? ENTITLED_FULL_TOKEN_TTL_SEC : STREAM_TOKEN_TTL_SEC;
 }
 
-export type StreamKind = "full" | "blur" | "hls";
+export type StreamKind = "full" | "blur" | "hls" | "photo";
 
 export interface StreamClaims {
   /** Telegram user id the token was issued to */
@@ -121,7 +123,7 @@ export async function verifyStreamToken(
   const { u, v, k, lim, exp, s } = c;
   if (!Number.isSafeInteger(u) || (u as number) <= 0) return null;
   if (typeof v !== "string" || v.length === 0) return null;
-  if (k !== "full" && k !== "blur" && k !== "hls") return null;
+  if (k !== "full" && k !== "blur" && k !== "hls" && k !== "photo") return null;
   if (lim !== null && (!Number.isSafeInteger(lim) || (lim as number) < 0)) return null;
   if (!Number.isSafeInteger(exp)) return null;
   if (s !== undefined && (typeof s !== "string" || s.length === 0 || s.length > 64)) return null;

@@ -5,10 +5,13 @@ import { isRoomClosedForUser, loadOnShowView, persistOnShowView } from "../lib/o
 import { HttpError, json, readJson } from "../lib/http";
 import { debitForPurchase } from "../lib/wallet";
 import { VIDEO_ID_RE } from "./stream";
+import { extraVisibleFor } from "./extra";
+import { isAdmin } from "../config";
 
 export const STATE_ROUTE_RE = /^\/api\/videos\/([^/]+)\/state$/;
 
 interface PricedVideoRow {
+  kind: string;
   ticket_tokens: number | null;
   access: string;
   id: string;
@@ -18,7 +21,7 @@ interface PricedVideoRow {
 
 async function publishedVideo(db: D1Database, videoId: string): Promise<PricedVideoRow | null> {
   return db
-    .prepare("SELECT id, price, profile_id, access, ticket_tokens FROM videos WHERE id = ?1 AND is_published = 1")
+    .prepare("SELECT id, price, profile_id, access, ticket_tokens, kind FROM videos WHERE id = ?1 AND is_published = 1")
     .bind(videoId)
     .first<PricedVideoRow>();
 }
@@ -43,6 +46,17 @@ export async function handlePay(req: Request, env: Env, now: number): Promise<Re
   if (!video) throw new HttpError(404, "not_found");
 
   if (video.access === "free") return json({ error: "free_video" }, 409);
+
+  // D105 extra video: buyable only while the room is Offline for this buyer
+  // (admins may buy anytime for preview); membership already opens it.
+  if (video.kind === "extra") {
+    if (user.member_until > now || isAdmin(user.tg_id)) {
+      return json({ error: "already_open", state: "active" }, 409);
+    }
+    if (!video.profile_id || !(await extraVisibleFor(env, user.tg_id, video.profile_id, now))) {
+      throw new HttpError(403, "extra_offline_only");
+    }
+  }
 
   // Closed room (D62): nothing can be bought from a room that is not On Show for this user.
   if (video.profile_id && video.ticket_tokens === null) {

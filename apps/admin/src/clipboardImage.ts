@@ -170,3 +170,72 @@ export async function isLowResBackground(file: File): Promise<boolean> {
   bitmap.close();
   return low;
 }
+
+export interface ExtraPhotoPair {
+  /** Re-encoded full JPEG (paid bytes; EXIF stripped by the canvas round-trip). */
+  full: File;
+  /** Separate blurred teaser JPEG — never a CSS blur over the full image. */
+  thumb: File;
+  width: number;
+  height: number;
+}
+
+/**
+ * D105 extra photo pair. Full: long side capped at 1600 px, JPEG. Thumb: the
+ * image is crushed to a 24 px-wide core and scaled back up with smoothing +
+ * blur + darkening, so the teaser object itself carries no recoverable detail
+ * (the Worker serves it publicly, like a poster).
+ */
+export async function makeExtraPhotoPair(file: File): Promise<ExtraPhotoPair> {
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+  } catch {
+    throw new ClipboardImageError("bad_image");
+  }
+  try {
+    const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+    const w = Math.max(1, Math.round(bitmap.width * scale));
+    const h = Math.max(1, Math.round(bitmap.height * scale));
+    const fullCanvas = drawToCanvas(bitmap, w, h, true);
+    if (!fullCanvas) throw new ClipboardImageError("bad_image");
+    let full: File | null = null;
+    for (const quality of JPEG_QUALITIES) {
+      const blob = await encode(fullCanvas, "image/jpeg", quality);
+      if (blob && blob.type === "image/jpeg" && blob.size <= PIC_MAX_BYTES) {
+        full = new File([blob], stampedName("image/jpeg"), { type: "image/jpeg" });
+        break;
+      }
+    }
+    if (!full) throw new ClipboardImageError("bad_image");
+
+    // Blurred thumb: crush -> upscale. The crush is what destroys the detail;
+    // the blur/darken only makes it read as a locked teaser.
+    const coreW = 24;
+    const coreH = Math.max(1, Math.round((bitmap.height / bitmap.width) * coreW));
+    const core = drawToCanvas(bitmap, coreW, coreH, true);
+    if (!core) throw new ClipboardImageError("bad_image");
+    const thumbW = 480;
+    const thumbH = Math.max(1, Math.round((bitmap.height / bitmap.width) * thumbW));
+    const thumbCanvas = document.createElement("canvas");
+    thumbCanvas.width = thumbW;
+    thumbCanvas.height = thumbH;
+    const ctx = thumbCanvas.getContext("2d");
+    if (!ctx) throw new ClipboardImageError("bad_image");
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    try {
+      ctx.filter = "blur(10px) brightness(0.82) saturate(0.85)";
+    } catch {
+      // Canvas filter unsupported: the crushed upscale is already unreadable.
+    }
+    // Draw slightly oversized so the blur edge halo stays outside the frame.
+    ctx.drawImage(core, -16, -16, thumbW + 32, thumbH + 32);
+    const thumbBlob = await encode(thumbCanvas, "image/jpeg", 0.8);
+    if (!thumbBlob || thumbBlob.type !== "image/jpeg") throw new ClipboardImageError("bad_image");
+    const thumb = new File([thumbBlob], stampedName("image/jpeg"), { type: "image/jpeg" });
+    return { full, thumb, width: w, height: h };
+  } finally {
+    bitmap.close();
+  }
+}

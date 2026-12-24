@@ -16,6 +16,7 @@ import {
   clipDimensions,
   clipWindow,
   drainQueue,
+  isExtraJob,
   parseArgs,
   parseDurationSec,
   previewBytesFromPackets,
@@ -597,4 +598,12 @@ test("backfill args: exactly one of --missing / --videos, ids validated", () => 
   assert.throws(() => parseBackfillArgs(["--missing", "--videos", "a"]), /exactly one/);
   assert.throws(() => parseBackfillArgs(["--videos", "../x"]), /bad video id/);
   assert.throws(() => parseBackfillArgs(["--bogus"]), /unknown argument/);
+});
+
+
+test("isExtraJob: only kind='extra' jobs get the clear hover + no HLS (D105)", () => {
+  assert.equal(isExtraJob({ kind: "extra" }), true);
+  assert.equal(isExtraJob({ kind: "room" }), false);
+  assert.equal(isExtraJob({}), false);
+  assert.equal(isExtraJob(null), false);
 });

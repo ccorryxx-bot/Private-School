@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /**
- * D100 Off Show profile (option A, Reference Lounge). Full-bleed profile
- * with exactly three token actions: Offline Tip (yellow primary, reuses the
- * tip sheet), First Access 10 tk, Love Note 5 tk. No Videos tab/count —
- * the paid-video option is hidden until it exists, never shown as 0.
+ * D100 Off Show profile (option A, Reference Lounge). Full-bleed hero with
+ * exactly three token actions: Offline Tip (yellow primary, reuses the tip
+ * sheet), First Access 10 tk, Love Note 5 tk. D105: below the three buttons,
+ * the paid Extra Videos/Photos tabs (OffShowExtras) — the page scrolls, the
+ * hero keeps the profile picture, empty tabs stay hidden (never shown as 0).
  */
 import { computed, ref } from "vue";
 import {
@@ -16,17 +17,23 @@ import {
 import { attractionLine, getProfileSocialStats } from "../socialSeed";
 import { TOKEN_MMK } from "../lib/tokens";
 import { hapticError, hapticSelection, hapticSuccess } from "../telegram";
+import OffShowExtras, { type PendingExtra } from "./OffShowExtras.vue";
 
 const props = defineProps<{
   profile: ProfileGroup;
   allProfileIds: string[];
   balanceMmk: number;
+  /** D105: extras tab + pending unlock restored after a Top Up trip. */
+  extrasTab?: "videos" | "photos";
+  resumePending?: PendingExtra | null;
 }>();
 const emit = defineEmits<{
   back: [];
   tip: [];
-  topup: [];
+  topup: [pending: PendingExtra | null];
   balance: [balanceMmk: number];
+  extrasTab: [tab: "videos" | "photos"];
+  pendingConsumed: [];
 }>();
 
 const FIRST_ACCESS_TK = 10;
@@ -68,7 +75,7 @@ async function buyFirstAccess(): Promise<void> {
     return;
   }
   if (props.balanceMmk < FIRST_ACCESS_TK * TOKEN_MMK) {
-    emit("topup");
+    emit("topup", null);
     return;
   }
   busy.value = true;
@@ -83,7 +90,7 @@ async function buyFirstAccess(): Promise<void> {
         : "First Access on. You'll hear it first when she posts.",
     );
   } catch (err) {
-    if (err instanceof ApiError && err.status === 409) emit("topup");
+    if (err instanceof ApiError && err.status === 409) emit("topup", null);
     else {
       hapticError();
       showToast("Couldn't set First Access. Try again.");
@@ -98,7 +105,7 @@ async function sendNote(): Promise<void> {
   if (busy.value || !text) return;
   if (props.balanceMmk < LOVE_NOTE_TK * TOKEN_MMK) {
     noteOpen.value = false;
-    emit("topup");
+    emit("topup", null);
     return;
   }
   busy.value = true;
@@ -112,7 +119,7 @@ async function sendNote(): Promise<void> {
   } catch (err) {
     if (err instanceof ApiError && err.status === 409) {
       noteOpen.value = false;
-      emit("topup");
+      emit("topup", null);
     } else {
       hapticError();
       showToast("Couldn't send the note. Try again.");
@@ -125,6 +132,7 @@ async function sendNote(): Promise<void> {
 
 <template>
   <section class="offshow">
+    <div class="hero">
     <img v-if="src" class="bg" :src="absUrl(src)" alt="" />
     <div class="shade">
       <div class="top">
@@ -190,8 +198,22 @@ async function sendNote(): Promise<void> {
         </button>
       </div>
 
-      <button type="button" class="backrooms" @click="emit('back')">Back to rooms</button>
     </div>
+    </div>
+
+    <OffShowExtras
+      :profile-id="profile.id"
+      :profile-name="profile.name"
+      :balance-mmk="balanceMmk"
+      :initial-tab="extrasTab"
+      :resume-pending="resumePending"
+      @topup="emit('topup', $event)"
+      @balance="emit('balance', $event)"
+      @tab="emit('extrasTab', $event)"
+      @pending-consumed="emit('pendingConsumed')"
+    />
+
+    <button type="button" class="backrooms" @click="emit('back')">Back to rooms</button>
 
     <template v-if="noteOpen">
       <div class="scrim" @click="noteOpen = false" />
@@ -232,12 +254,27 @@ async function sendNote(): Promise<void> {
 .offshow {
   position: relative;
   display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  border-radius: 22px;
+  background: #000;
+  color: #fff;
+  scrollbar-width: none;
+}
+.offshow::-webkit-scrollbar {
+  display: none;
+}
+.hero {
+  position: relative;
+  flex: none;
+  display: flex;
+  min-height: 72dvh;
   overflow: hidden;
   border-radius: 22px;
   background: #15161a;
-  color: #fff;
 }
 .bg {
   position: absolute;
@@ -306,7 +343,7 @@ async function sendNote(): Promise<void> {
 }
 .spacer {
   flex: 1;
-  min-height: 120px;
+  min-height: 90px;
 }
 .name {
   margin: 0;
@@ -443,7 +480,8 @@ async function sendNote(): Promise<void> {
   }
 }
 .backrooms {
-  margin-top: 12px;
+  margin-top: 18px;
+  flex: none;
   width: 100%;
   font: inherit;
   border: none;
@@ -456,17 +494,17 @@ async function sendNote(): Promise<void> {
   color: #fff;
 }
 .scrim {
-  position: absolute;
+  position: fixed;
   inset: 0;
-  z-index: 4;
+  z-index: 70;
   background: rgba(0, 0, 0, 0.45);
 }
 .sheet {
-  position: absolute;
+  position: fixed;
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 5;
+  z-index: 71;
   background: #141014;
   border-top: 1px solid rgba(255, 92, 147, 0.45);
   border-radius: 24px 24px 0 0;

@@ -34,6 +34,7 @@ import {
 } from "./api";
 import MarkImage from "./components/MarkImage.vue";
 import PreProfilePanel from "./components/PreProfilePanel.vue";
+import ExtraMediaPanel from "./components/ExtraMediaPanel.vue";
 import PaymentsQueue from "./components/PaymentsQueue.vue";
 import TrackingPanel from "./components/TrackingPanel.vue";
 import UsersPanel from "./components/UsersPanel.vue";
@@ -68,13 +69,17 @@ const tab = ref<Tab>(tabFromHash());
 const isTicket = computed(() => tab.value === "ticket");
 const ticketTokens = ref<number | string>(8);
 const consent = ref(false);
-const shownVideos = computed(() => videos.value.filter((v) => (v.ticketTokens !== null) === isTicket.value));
+const shownVideos = computed(() =>
+  videos.value.filter((v) => v.kind !== "extra" && (v.ticketTokens !== null) === isTicket.value),
+);
+/** D105: an extra-media upload is running in ExtraMediaPanel. */
+const extraBusy = ref(false);
 const seenTabs = reactive({ users: tab.value === "users", tracking: tab.value === "tracking" });
 function selectTab(next: Tab): void {
   // A half-made draft belongs to the form it was started in: no switching between the two types mid-upload.
   const form = (t: Tab) => t === "content" || t === "ticket";
   if (form(next) && next !== tab.value) {
-    if (uploading.value && form(tab.value)) return;
+    if ((uploading.value || extraBusy.value) && form(tab.value)) return;
     if (!uploading.value) {
       pendingDraftId.value = null;
       consent.value = false;
@@ -192,6 +197,10 @@ function humanError(err: unknown): string {
         return "Orientation တန်ဖိုး မမှန်ဘူး (auto / landscape)";
       case "bad_price":
         return "စျေးနှုန်း မှန်မှန်ထည့်ပါ";
+      case "bad_token_price":
+        return "Token amount မှန်မှန်ထည့်ပါ (video 1–1000, photo 0–1000)";
+      case "consent_declaration_required":
+        return "အသက်ပြည့်ပြီး သဘောတူကြောင်း အမှန်ခြစ်ပါ";
       case "bad_preview_sec":
         return "Preview စက္ကန့် မှန်မှန်ထည့်ပါ (0–86400)";
       case "bad_clip_start_sec":
@@ -471,6 +480,15 @@ function profileNameOf(video: AdminVideo): string {
 }
 
 /** D79: "Video တင်" on a pre profile card -> the upload form with that profile already selected. */
+/** D105: video-card extra buttons select that profile and scroll to its Extra panel. */
+async function openExtraForProfile(profileId: string) {
+  if (extraBusy.value) return;
+  tab.value = "content";
+  selectedProfileId.value = profileId;
+  await nextTick();
+  document.getElementById("extra-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
 async function uploadIntoProfile(profileId: string) {
   if (uploading.value) return;
   // A draft or a picked file belongs to the previous profile: never carry it across.
@@ -1452,7 +1470,7 @@ onUnmounted(() => {
             id="profile-select"
             v-model="selectedProfileId"
             class="input"
-            :disabled="profileBusy || uploading"
+            :disabled="profileBusy || uploading || extraBusy"
           >
             <option value="">Unassigned (All Videos အောက်မှာ ပေါ်မယ်)</option>
             <option v-for="p in profiles" :key="p.id" :value="p.id">{{ p.name }}</option>
@@ -1621,6 +1639,18 @@ onUnmounted(() => {
           <span v-if="profileBusy" class="spinner" aria-hidden="true"></span>
           <span>Profile ဖန်တီး</span>
         </button>
+      </div>
+
+      <!-- D105: extra media for the selected profile (Off Show tabs) -->
+      <div v-if="selectedProfile && !isTicket" id="extra-panel">
+        <ExtraMediaPanel
+          :profile="selectedProfile"
+          :videos="videos"
+          :uploading="uploading"
+          @unauthorized="handle401(new ApiError(401, 'unauthorized', ''))"
+          @busy="extraBusy = $event"
+          @refresh-videos="loadVideos(true)"
+        />
       </div>
 
       <!-- STEP 2: video -->
@@ -1836,7 +1866,7 @@ onUnmounted(() => {
 
       <!-- videos list -->
       <h2 class="section-title">
-        Videos <span class="chip" style="margin-left: 8px">{{ videos.length }}</span>
+        Videos <span class="chip" style="margin-left: 8px">{{ shownVideos.length }}</span>
       </h2>
 
       <p v-if="actionError" class="error-text" style="margin-bottom: 12px">{{ actionError }}</p>
@@ -2054,6 +2084,24 @@ onUnmounted(() => {
             @click="video.profileId && replaceBgForProfile(video.profileId, readClipboardImage)"
           >
             Background Paste
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary btn-small"
+            :disabled="!video.profileId"
+            title="ဒီ profile ရဲ့ Extra panel ကို သွားမယ်"
+            @click="video.profileId && openExtraForProfile(video.profileId)"
+          >
+            + Add extra videos
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary btn-small"
+            :disabled="!video.profileId"
+            title="ဒီ profile ရဲ့ Extra panel ကို သွားမယ်"
+            @click="video.profileId && openExtraForProfile(video.profileId)"
+          >
+            + Add extra photo
           </button>
         </div>
 

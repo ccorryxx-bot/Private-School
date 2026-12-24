@@ -492,6 +492,17 @@ function makeApi({ apiBase, processorToken }) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * D105 extra video job (kind='extra' from the claim payload). Extras reuse the
+ * ticket pipeline (harder blur crush, blurred poster, blurred_preview) with two
+ * differences: the 3s hover clip is cut CLEAR from full — it is the one free
+ * teaser, everything else is fully paid — and no HLS ladder is built (short
+ * clips stream progressive only).
+ */
+export function isExtraJob(job) {
+  return job?.kind === "extra";
+}
+
 async function processJob(job, ctx) {
   const { api, remote, keepOutputs, encodeConfig, hlsConfig } = ctx;
   const videoId = job.videoId;
@@ -587,7 +598,7 @@ async function processJob(job, ctx) {
       try {
         console.log(`[job ${job.id}] ffmpeg thumbnail clip start=${win.start}s len=${win.len}s`);
         const clip = join(dir, "clip.mp4");
-        await runCommand("ffmpeg", buildClipArgs(job.ticket ? blur : full, clip, summary, win));
+        await runCommand("ffmpeg", buildClipArgs(isExtraJob(job) ? full : job.ticket ? blur : full, clip, summary, win));
         const { size } = await stat(clip);
         if (size <= 0 || size > CLIP_MAX_BYTES) throw new Error(`clip is ${size} bytes (limit ${CLIP_MAX_BYTES})`);
         await runCommand("rclone", ["copyto", clip, remotePath(remote, `clip/${videoId}.mp4`)]);
@@ -619,7 +630,7 @@ async function processJob(job, ctx) {
     // Adaptive HLS ladder (D38), built from the delivery MP4 we already have. The job
     // is already ready: any failure here only means this video has no ladder yet
     // (the backfill workflow can retry it), never a failed job.
-    if (hlsConfig?.enabled) {
+    if (hlsConfig?.enabled && !isExtraJob(job)) {
       try {
         await buildAndPublishLadder({
           run: runCommand,
