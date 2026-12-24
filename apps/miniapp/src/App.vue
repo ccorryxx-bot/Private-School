@@ -123,6 +123,18 @@ const catalogError = ref<string | null>(null);
 const selected = ref<CatalogVideo | null>(null);
 const sheetOpen = ref(false);
 
+/* D99: where the top-up sheet was opened from. Closing it must return to
+   exactly that state — the paywall only comes back if it was already up
+   (D97), never summoned fresh over a video that has not played yet. */
+let topupWallBefore = false;
+let topupBuyIntent = false;
+
+function openTopupSheet(buyIntent: boolean): void {
+  topupWallBefore = sheetOpen.value;
+  topupBuyIntent = buyIntent;
+  topupSheetOpen.value = true;
+}
+
 const ageError = ref<string | null>(null);
 // Shown on the boot-error screen so one screenshot tells us WHY a launch failed.
 const bootDiag = ref("");
@@ -191,7 +203,7 @@ async function onTicketBuy(): Promise<void> {
     return;
   }
   hideToast();
-  topupSheetOpen.value = true;
+  openTopupSheet(true);
   await refreshWalletQuiet();
 }
 
@@ -441,7 +453,7 @@ function openBuySheet(): void {
 /** D86: Watch For {x}/tk. Balance covers it -> buy now; else token packs (MMK buys tokens only). */
 function onWallBuy(): void {
   if (canAffordSelected.value) void onSubmitBuy();
-  else void openTokenTopup();
+  else void openTokenTopup(true);
 }
 
 /** D67: price chip -> pay page. Never ask for a second transfer: a pending
@@ -454,7 +466,7 @@ function onPriceChip(): void {
   else if (canAffordSelected.value) {
     payError.value = null;
     sheetOpen.value = true;
-  } else void openTokenTopup();
+  } else void openTokenTopup(true);
 }
 
 function goWaiting(): void {
@@ -587,25 +599,36 @@ function exitTopup(): void {
   }
 }
 
-/** D86: not enough tokens -> token packs; confirming returns to this video's wall. */
-async function openTokenTopup(): Promise<void> {
+/** D86: not enough tokens -> token packs. `buyIntent` = opened from Watch
+ * For / price chip / ticket (the user is mid-unlock), as opposed to the
+ * rail's plain top-up. The rail emit passes no argument. */
+async function openTokenTopup(buyIntent = false): Promise<void> {
   if (!selected.value) return;
   hideToast();
-  topupSheetOpen.value = true;
+  openTopupSheet(buyIntent);
   await refreshWalletQuiet();
 }
 
-/** D96: tokens landed in the sheet — back to the wall for the one-tap unlock. */
+/** D99: closing unpaid returns to exactly where the sheet was opened from.
+ * Wall was up -> wall stays (D97, never bare blur). Thumbnail page or
+ * playing preview -> back there; the paywall is never summoned over a
+ * video that has not reached it yet. */
 function onTopupSheetClose(): void {
   topupSheetOpen.value = false;
-  // D97: closing the sheet returns to the paywall, never bare blur.
-  if (selected.value && selected.value.state !== "active") sheetOpen.value = true;
+  sheetOpen.value =
+    topupWallBefore && selected.value?.state !== "active";
 }
 
+/** D96: tokens landed mid-unlock — back to the wall for the one-tap unlock.
+ * A plain rail top-up (no buy intent, no wall before) returns quietly. */
 function onTopupSheetPaid(balance: number): void {
   balanceMmk.value = balance;
   topupSheetOpen.value = false;
-  if (selected.value && selected.value.state !== "active") sheetOpen.value = true;
+  sheetOpen.value =
+    !!selected.value &&
+    selected.value.state !== "active" &&
+    !ticketLocked.value &&
+    (topupWallBefore || topupBuyIntent);
 }
 
 /** Top Up layer (balance button): editable amount, credits the wallet when confirmed. */
