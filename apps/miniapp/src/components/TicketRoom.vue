@@ -4,7 +4,7 @@
  * not fullscreen — like the paid-show room, the blurred stage sits on top and
  * the Live Lounge comment box sits under it, so the room feels inhabited
  * before the ticket is bought. Wall: pink-glow avatar ring, invite line, the
- * show caption as her quote, watching stack, on-air timer, one pink Get
+ * show caption as her quote, on-air timer, one pink Get
  * Ticket button. No preview, no duration, no balance line (owner call).
  */
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
@@ -18,7 +18,6 @@ import {
   type CommentItem,
 } from "../api";
 import { COMMENT_MAX_LEN, ENTRY_STAGE_SEC, SOCIAL_PROOF_CONFIG, maskName } from "../socialSeed";
-import { useWatchingCount } from "../lib/watching";
 import ActivityTicker from "./ActivityTicker.vue";
 
 const props = defineProps<{
@@ -34,8 +33,6 @@ defineEmits<{ back: []; buy: [] }>();
 const blurUrl = ref("");
 let alive = true;
 
-/** D107: random-walk watching count — settles, sometimes dips, never jumps. */
-const watchingNow = useWatchingCount();
 /** On-air clock: the show is already running when the room opens. */
 const onAirSec = ref(90 + Math.floor(Math.random() * 150));
 const enteredSec = ref(0);
@@ -164,12 +161,6 @@ onBeforeUnmount(() => {
             <span class="show-badge">SHOW</span>
           </div>
           <p v-if="video.title" class="caption">“{{ video.title }}”</p>
-        </div>
-        <div class="watching">
-          <span class="faces" aria-hidden="true">
-            <span class="face f1" /><span class="face f2" /><span class="face f3" /><span class="face f4" />
-          </span>
-          <span>{{ watchingNow }} people already watching</span>
         </div>
         <p class="timer">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
@@ -386,32 +377,6 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-shadow: 0 2px 16px rgba(0, 0, 0, 0.75);
 }
-.watching {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  font-size: 12.5px;
-  font-weight: 700;
-  color: #f3dbe4;
-  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.7);
-}
-.faces {
-  display: flex;
-}
-.face {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: 2px solid rgba(20, 10, 16, 0.9);
-  margin-left: -8px;
-}
-.face:first-child {
-  margin-left: 0;
-}
-.f1 { background: linear-gradient(140deg, #e5b7c9, #c98aa5); }
-.f2 { background: linear-gradient(140deg, #b98fa3, #8f6b7d); }
-.f3 { background: linear-gradient(140deg, #f2d3df, #d9a3ba); }
-.f4 { background: linear-gradient(140deg, #9a7d8c, #6e5563); }
 .timer {
   margin: 0;
   display: flex;

@@ -511,6 +511,8 @@ Motion must stay readable while detail must not.
 
 **D77 (2026-12-22): Unlimited membership.** $25 = 115,000 MMK (4,600), 30 days, no auto-renew, stacks on renewal. Recognised by amount (no video). Members open every video, also Off Show rooms. `users.member_until` (migration 0023). Trust badges state only true claims.
 
+**D113 (2026-12-25): No watching count on Ticket Show (owner call).** The "x people already watching" stack is removed from the Ticket Show wall; the paid-show wall keeps its realistic random-walk count (D107).
+
 **D112 (2026-12-25): Ticket Show pre-purchase lockout (owner rule).** Before a Ticket Show ticket is bought: no fullscreen button, no tip button (rail tip and the balance pill that opens the tip sheet), and no landscape rotation even when the video's landscape flag is on. All three unlock once the ticket is bought (entitled). Enforced in PlayerView via `ticketLocked` (ticket video + not entitled), covering entitlement expiry mid-session too; the locked TicketRoom page already had none of the three. Paid-show rooms are unchanged.
 
 **D109 (2026-12-25): Ticket Show stage size B (owner picked from mockups).** The whole wall scales down ~22%: stage 64dvh→50dvh, avatar 80→62, card 360→318, caption 18→15, Get Ticket 56→50 (thumb target kept ≥48), so more of the comment feed shows without scrolling.
