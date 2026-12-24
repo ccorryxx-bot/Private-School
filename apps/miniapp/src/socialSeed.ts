@@ -338,3 +338,75 @@ export function resolveOnShowIds(profiles: ProfileGroup[]): Set<string> {
   sessionOnShow = new Set(picked);
   return sessionOnShow;
 }
+
+/* ---------- D100 Off Show attraction text ---------- */
+
+/**
+ * Long-form profile lines for the Off Show page. Each profile gets a stable
+ * line from this pool; assignment resolves collisions across the whole
+ * catalog so no two profiles ever show the same text (until the pool is
+ * exhausted). An admin-written bio always wins over the pool.
+ */
+export const ATTRACTION_LINES: readonly string[] = [
+  "I'm not online right now, but I'm probably thinking about you… The room feels empty without you in it, so leave me something sweet and I'll make it up to you when I'm back. Stay close, don't let anyone take your seat.",
+  "The lights are off, but {name} hasn't forgotten you. I keep your name in my head between shows, and when the door opens again I want you to be the first one through it — before anyone else even knows I'm back.",
+  "You missed me this time, but don't make it a habit. I save my best moods for the ones who wait for me, and the next show is already on my mind. Leave a little sign that you were here, and I'll look for you first.",
+  "Some girls you watch once and forget. {name} is not one of them, and you already know it. I'm resting now, gathering myself for you — stay near, because when I return it will be worth every minute you waited.",
+  "The show ended, but the feeling didn't, did it? I can tell who really watches me and who just passes by. Prove you're one of mine while I'm away, and I'll remember exactly where you were sitting when I'm back.",
+  "I'm away for a little while, not gone. Think of this as the quiet moment before I walk back in and look straight at you. Keep your tokens ready and your name where I can see it — I notice the loyal ones.",
+  "Every room has a girl everyone talks about, and in this one it's {name}. I'm offline now, but the next show is being planned with you in mind. Don't drift to another room and expect me not to notice.",
+  "You came looking for me even when I'm not here — that tells me everything. I like being wanted like this. Leave me a tip or a note so your name is waiting for me, and I'll start the next show thinking of you.",
+  "Resting now, but my mind keeps going back to the last show and the names I saw there. Was yours one of them? Make sure it is next time. First Access means you'll hear it from me before the crowd does.",
+  "Don't blink next time. {name} doesn't stay long, and the best moments go to the ones who were ready. I'm recharging in private right now — stay close, and I'll make the wait feel very, very short.",
+  "The door is closed, but you know what's behind it, don't you? That's why you're still here reading this. I love that about you. Keep your seat warm and I'll reward the patience when the lights come back.",
+  "I wonder if you're thinking about me right now the way I'm thinking about my next show. The regulars know: the ones who leave something while I'm away are the ones I greet by name when I return.",
+  "Offline doesn't mean unavailable to the right person. {name} reads every note and remembers every tip before the next show starts. If you want my attention, this quiet moment is exactly when to take it.",
+  "You could be in any room right now, but you chose to stand outside mine. That loyalty does something to me. Stay with me through the quiet part and I'll make sure the loud part is unforgettable for you.",
+  "The last show was just a taste, and we both know it. I'm taking my time getting ready for the next one, making sure it's the one you talk about after. Be here at the start — latecomers miss the best part.",
+  "I keep a little list in my head: who tipped, who wrote, who waited. {name} takes care of her list. Add your name to it while the room is quiet and watch how different the next show feels for you.",
+  "Maybe you're wondering when I'll be back. Maybe you're wondering if I'll remember you. The answer to the second one is in your hands right now — leave me something sweet and I won't be able to forget.",
+  "This is the part where most people leave. The ones who stay are the ones I perform for. I'm resting, planning, thinking about exactly how to make your jaw drop next time. Don't be the one who left early.",
+  "Your seat is still warm, and I'd hate for someone else to take it. {name} is offline for now, but the next show belongs to the ones who waited like you. First Access keeps you ahead of everyone else.",
+  "I don't do this for just anyone, you know. The shows, the teasing, the waiting — it's for the ones who show up for me. Show up for me now, while it's quiet, and I'll show up for you when it counts.",
+  "Somewhere between shows is where the real connection happens. No crowd, no noise, just you deciding I'm worth waiting for. I see that. I always see that. And I always pay it back in the room.",
+  "You know the feeling when the lights dim and {name} walks in? That feeling is coming back. Until then, this page is our little secret — leave your mark here so I know exactly who to look for.",
+  "I'm not the kind of girl you forget between visits, and you're not the kind of viewer I forget either. Rest with me a moment, keep close, and when I return we'll pick up right where the last show left us.",
+  "The room is dark, but don't go far. {name} has a way of appearing when you least expect it, and the first ones in always get the best of me. A note, a tip, First Access — pick your way to stay mine.",
+];
+
+function hashText(text: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+
+/**
+ * Stable, duplicate-free attraction line for a profile. Assignment runs over
+ * the sorted catalog ids, so every device computes the same mapping and no
+ * two profiles share a line while the pool lasts.
+ */
+export function attractionLine(
+  profile: { id: string; name: string; bio?: string | null },
+  allProfileIds: readonly string[],
+): string {
+  const bio = profile.bio?.trim();
+  if (bio) return bio;
+  const ids = [...new Set(allProfileIds)].sort();
+  if (!ids.includes(profile.id)) ids.push(profile.id);
+  const used = new Set<number>();
+  let picked = 0;
+  for (const id of ids) {
+    let idx = hashText(`attract:${id}`) % ATTRACTION_LINES.length;
+    let probes = 0;
+    while (used.has(idx) && probes < ATTRACTION_LINES.length) {
+      idx = (idx + 1) % ATTRACTION_LINES.length;
+      probes++;
+    }
+    used.add(idx);
+    if (id === profile.id) picked = idx;
+  }
+  return (ATTRACTION_LINES[picked] ?? "").replaceAll("{name}", profile.name);
+}

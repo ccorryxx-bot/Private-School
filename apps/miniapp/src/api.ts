@@ -120,6 +120,10 @@ export interface ProfileGroup {
   rating?: number;
   ratingCount?: number;
   onShow?: boolean;
+  /** D100 Off Show profile: admin bio override, real last-seen, First Access owned. */
+  bio?: string | null;
+  lastSeenAt?: number | null;
+  firstAccess?: boolean;
   videoCount: number;
   videos: CatalogVideo[];
 }
@@ -499,8 +503,35 @@ export function fetchTopupState(topupId: number): Promise<TopupStateInfo> {
 }
 
 /** D93: in-room tip; debits tokens server-side through the wallet ledger. */
-export function submitTip(tokens: number): Promise<{ tokens: number; balanceMmk: number }> {
-  return apiJson("/api/tip", { method: "POST", body: JSON.stringify({ tokens }) });
+export function submitTip(
+  tokens: number,
+  profileId?: string | null,
+): Promise<{ tokens: number; balanceMmk: number }> {
+  return apiJson("/api/tip", {
+    method: "POST",
+    body: JSON.stringify({ tokens, ...(profileId ? { profileId } : {}) }),
+  });
+}
+
+/** D100: 10 tk once per profile; already:true means no charge happened. */
+export function submitFirstAccess(
+  profileId: string,
+): Promise<{ profileId: string; already: boolean; balanceMmk: number }> {
+  return apiJson("/api/first-access", {
+    method: "POST",
+    body: JSON.stringify({ profileId }),
+  });
+}
+
+/** D100: 5 tk per note to an Off Show profile. */
+export function submitLoveNote(
+  profileId: string,
+  text: string,
+): Promise<{ profileId: string; balanceMmk: number }> {
+  return apiJson("/api/love-note", {
+    method: "POST",
+    body: JSON.stringify({ profileId, text }),
+  });
 }
 
 export function fetchWallet(): Promise<WalletInfo> {

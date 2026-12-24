@@ -324,3 +324,30 @@ export async function handleAdminUsers(req: Request, env: Env, now: number): Pro
     })),
   });
 }
+
+/** GET /admin/love-notes — D100 Off Show notes + attributed tips, newest first. */
+export async function handleAdminLoveNotes(req: Request, env: Env, now: number): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const [notesRes, tipsRes] = await env.DB.batch([
+    env.DB.prepare(
+      `SELECT n.id, n.body, n.tokens, n.created_at, n.tg_id, u.username,
+              p.id AS profile_id, p.name AS profile_name
+         FROM love_notes n
+         JOIN users u ON u.tg_id = n.tg_id
+         JOIN profiles p ON p.id = n.profile_id
+        ORDER BY n.id DESC LIMIT 100`,
+    ),
+    env.DB.prepare(
+      `SELECT t.id, t.tokens, t.created_at, t.tg_id, u.username,
+              p.id AS profile_id, p.name AS profile_name
+         FROM tips t
+         JOIN users u ON u.tg_id = t.tg_id
+         LEFT JOIN profiles p ON p.id = t.profile_id
+        ORDER BY t.id DESC LIMIT 100`,
+    ),
+  ]);
+  return json({
+    notes: notesRes?.results ?? [],
+    tips: tipsRes?.results ?? [],
+  });
+}

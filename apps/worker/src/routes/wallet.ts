@@ -175,8 +175,9 @@ export async function handleWallet(req: Request, env: Env, now: number): Promise
 }
 
 /**
- * POST /api/tip { tokens }
- * D93: in-room tip. Debits tokens*300 MMK through the wallet ledger;
+ * POST /api/tip { tokens, profileId? }
+ * D93: in-room tip. D100: the Off Show profile sends profileId so the tip is
+ * attributed to her. Debits tokens*300 MMK through the wallet ledger;
  * insufficient balance is a 409 the sheet turns into the buy step.
  */
 export async function handleTip(req: Request, env: Env, now: number): Promise<Response> {
@@ -191,7 +192,18 @@ export async function handleTip(req: Request, env: Env, now: number): Promise<Re
   ) {
     throw new HttpError(400, "bad_amount");
   }
-  const result = await debitForTip(env.DB, { tgId: user.tg_id, tokens, now });
+  let profileId: string | null = null;
+  if (body.profileId !== undefined && body.profileId !== null) {
+    if (typeof body.profileId !== "string" || body.profileId.length > 64) {
+      throw new HttpError(400, "bad_profile");
+    }
+    const profile = await env.DB.prepare("SELECT id FROM profiles WHERE id = ?1")
+      .bind(body.profileId)
+      .first<{ id: string }>();
+    if (!profile) throw new HttpError(404, "not_found");
+    profileId = profile.id;
+  }
+  const result = await debitForTip(env.DB, { tgId: user.tg_id, tokens, now, profileId });
   if (!result.ok) return json({ error: result.reason, balanceMmk: result.balanceMmk }, 409);
   return json({ tokens, balanceMmk: result.balanceMmk });
 }

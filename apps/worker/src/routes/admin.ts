@@ -6,7 +6,7 @@ import {
   requireProcessor,
   verifyDashboardPassword,
 } from "../lib/admin-auth";
-import { handleAdminTracking, handleAdminUsers } from "./admin-insights";
+import { handleAdminLoveNotes, handleAdminTracking, handleAdminUsers } from "./admin-insights";
 import { bytesToHex } from "../lib/encoding";
 import { dispatchProcessPendingWorkflow } from "../lib/github-dispatch";
 import { HLS_MAX_RUNGS, HLS_PREFIX_RE, HLS_RUNG_RE, previewSegments } from "../lib/hls";
@@ -967,6 +967,7 @@ async function handlePublish(
   env: Env,
   now: number,
   videoIdRaw: string,
+  deps?: Deps,
 ): Promise<Response> {
   await requireAdmin(req, env, now);
   const videoId = paramId(videoIdRaw);
@@ -989,9 +990,43 @@ async function handlePublish(
     if (!ready || !keysSet) throw new HttpError(409, "not_ready");
   }
 
+  const wasPublished = video.is_published === 1;
   await env.DB.prepare("UPDATE videos SET is_published = ?1 WHERE id = ?2")
     .bind(flag ? 1 : 0, videoId)
     .run();
+
+  // D100: a fresh publish is real profile activity (last-seen) and the moment
+  // First Access pays off — notify its buyers, best effort, never blocking.
+  if (flag && !wasPublished && video.profile_id) {
+    await env.DB.prepare("UPDATE profiles SET last_seen_at = ?1 WHERE id = ?2")
+      .bind(now, video.profile_id)
+      .run();
+    if (deps?.api) {
+      try {
+        const [profile, buyers] = await Promise.all([
+          env.DB.prepare("SELECT name FROM profiles WHERE id = ?1")
+            .bind(video.profile_id)
+            .first<{ name: string }>(),
+          env.DB.prepare(
+            "SELECT tg_id FROM first_access WHERE profile_id = ?1 LIMIT 500",
+          )
+            .bind(video.profile_id)
+            .all<{ tg_id: number }>(),
+        ]);
+        const name = profile?.name ?? "She";
+        for (const buyer of buyers.results ?? []) {
+          await deps.api
+            .sendMessage(
+              buyer.tg_id,
+              `${name} just posted a new video. Your First Access got you here first — open Private School and catch her show.`,
+            )
+            .catch(() => undefined);
+        }
+      } catch {
+        // Notification is best effort (rule: never block the publish).
+      }
+    }
+  }
 
   const updated = await getVideo(env, videoId);
   const job = await latestJob(env, videoId);
@@ -1537,7 +1572,7 @@ export async function handleAdmin(
     seg[0] === "admin" && seg.length === 4 && seg[1] === "videos" && seg[3] === "publish" &&
     method === "PATCH"
   ) {
-    return handlePublish(req, env, now, seg[2] ?? "");
+    return handlePublish(req, env, now, seg[2] ?? "", deps);
   }
   if (
     seg[0] === "admin" && seg.length === 4 && seg[1] === "videos" && seg[3] === "title" &&
@@ -1616,6 +1651,9 @@ export async function handleAdmin(
   }
   if (seg[0] === "admin" && seg.length === 2 && seg[1] === "users" && method === "GET") {
     return handleAdminUsers(req, env, now);
+  }
+  if (seg[0] === "admin" && seg.length === 2 && seg[1] === "love-notes" && method === "GET") {
+    return handleAdminLoveNotes(req, env, now);
   }
   if (seg[0] === "admin" && seg.length === 2 && seg[1] === "topups" && method === "GET") {
     return handleListPayments(req, env, now);

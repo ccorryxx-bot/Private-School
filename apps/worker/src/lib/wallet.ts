@@ -22,10 +22,22 @@ export type TipResult =
   | { ok: true; balanceMmk: number }
   | { ok: false; reason: "insufficient_balance"; balanceMmk: number };
 
-/** D93: tip debit — same conditional-UPDATE gate as purchases, ledger kind 'tip'. */
-export async function debitForTip(
+export type DebitKind = "tip" | "first_access" | "love_note";
+
+/**
+ * D93/D100: token debit — conditional-UPDATE gate (no overdraw), one ledger
+ * row per debit. `record` writes the domain row (tip / note) after the debit
+ * and returns its id for the ledger ref; it runs only when the debit landed.
+ */
+export async function debitTokens(
   db: D1Database,
-  input: { tgId: number; tokens: number; now: number },
+  input: {
+    tgId: number;
+    tokens: number;
+    now: number;
+    kind: DebitKind;
+    record?: () => Promise<number>;
+  },
 ): Promise<TipResult> {
   const amountMmk = input.tokens * TOKEN_MMK;
   const debited = await db
@@ -39,15 +51,38 @@ export async function debitForTip(
   if (!debited) {
     return { ok: false, reason: "insufficient_balance", balanceMmk: await getBalance(db, input.tgId) };
   }
+  const refId = input.record ? await input.record() : 0;
   await db
     .prepare(
       `INSERT INTO wallet_entries (tg_id, kind, amount_mmk, balance_after_mmk, ref_type, ref_id, created_at)
-       VALUES (?1, 'tip', ?2, ?3, 'tip', 0, ?4)`,
+       VALUES (?1, ?2, ?3, ?4, ?2, ?5, ?6)`,
     )
-    .bind(input.tgId, -amountMmk, debited.balance_mmk, input.now)
+    .bind(input.tgId, input.kind, -amountMmk, debited.balance_mmk, refId, input.now)
     .run();
   return { ok: true, balanceMmk: debited.balance_mmk };
 }
+
+/** D93 tip; D100 records who it was for (Off Show profile, null in-room legacy). */
+export async function debitForTip(
+  db: D1Database,
+  input: { tgId: number; tokens: number; now: number; profileId?: string | null },
+): Promise<TipResult> {
+  return debitTokens(db, {
+    ...input,
+    kind: "tip",
+    record: async () => {
+      const row = await db
+        .prepare(
+          `INSERT INTO tips (tg_id, profile_id, tokens, created_at)
+           VALUES (?1, ?2, ?3, ?4) RETURNING id`,
+        )
+        .bind(input.tgId, input.profileId ?? null, input.tokens, input.now)
+        .first<{ id: number }>();
+      return row?.id ?? 0;
+    },
+  });
+}
+
 export const TOPUP_MAX_MMK = 1_000_000;
 
 const TOPUP_RATE_WINDOW_SEC = 60;

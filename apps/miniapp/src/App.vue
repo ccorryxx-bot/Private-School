@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import TicketRoom from "./components/TicketRoom.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
-import LastShowCard from "./components/LastShowCard.vue";
+import OffShowProfile from "./components/OffShowProfile.vue";
 import { setContentGuardEnabled } from "./lib/contentGuard";
 import PlayerView from "./components/PlayerView.vue";
 import TipSheet from "./components/TipSheet.vue";
@@ -609,6 +609,14 @@ async function openTokenTopup(buyIntent = false): Promise<void> {
   await refreshWalletQuiet();
 }
 
+/** D100: Off Show actions with insufficient tokens open the same top-up
+ * sheet over the profile; closing/paid returns to the profile (no wall). */
+async function openOffshowTopup(): Promise<void> {
+  hideToast();
+  openTopupSheet(false);
+  await refreshWalletQuiet();
+}
+
 /** D99: closing unpaid returns to exactly where the sheet was opened from.
  * Wall was up -> wall stays (D97, never bare blur). Thumbnail page or
  * playing preview -> back there; the paywall is never summoned over a
@@ -852,15 +860,38 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     @topup="openTopup('profiles')"
   />
 
-  <!-- D87: closed room (Off Show, nothing openable): Last Show card, no catalog. -->
-  <div v-else-if="screen === 'room-closed'" class="screen">
-    <LastShowCard
-      :name="selectedProfile?.name ?? ''"
-      :pic-url="selectedProfile?.picUrl ?? null"
-      :bg-url="selectedProfile?.bgUrl ?? null"
-    >
-      <AppButton variant="secondary" block @click="backToProfiles">Back</AppButton>
-    </LastShowCard>
+  <!-- D100: closed room (Off Show, nothing openable): full profile with
+       Offline Tip / First Access / Love Note, no catalog, no Videos tab. -->
+  <div v-else-if="screen === 'room-closed' && selectedProfile" class="screen">
+    <OffShowProfile
+      :profile="selectedProfile"
+      :all-profile-ids="profiles.map((p) => p.id)"
+      :balance-mmk="balanceMmk"
+      @back="backToProfiles"
+      @tip="tipOpen = true"
+      @topup="openOffshowTopup"
+      @balance="balanceMmk = $event"
+    />
+    <TopupSheet
+      v-if="topupSheetOpen"
+      :balance-mmk="balanceMmk"
+      :payment-info="paymentInfo"
+      :manual-pay="manualPay"
+      @close="onTopupSheetClose"
+      @balance="balanceMmk = $event"
+      @paid="onTopupSheetPaid"
+    />
+    <TipSheet
+      v-if="tipOpen"
+      :profile-name="selectedProfile.name"
+      :profile-id="selectedProfile.id"
+      :profile-pic-url="selectedProfile.picUrl"
+      :balance-mmk="balanceMmk"
+      :payment-info="paymentInfo"
+      :manual-pay="manualPay"
+      @close="tipOpen = false"
+      @balance="balanceMmk = $event"
+    />
   </div>
   <div v-if="screen === 'profiles' && catalogError" class="catalog-error">
     <p class="error-text">{{ catalogError }}</p>

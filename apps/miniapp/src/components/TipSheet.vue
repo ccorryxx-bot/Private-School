@@ -27,6 +27,8 @@ const logoErr = ref<Record<string, boolean>>({});
 
 const props = defineProps<{
   profileName: string;
+  /** D100: set on the Off Show profile so the tip is attributed to her. */
+  profileId?: string | null;
   profilePicUrl: string | null;
   balanceMmk: number;
   paymentInfo: PaymentInfo;
@@ -77,7 +79,7 @@ async function sendTip(): Promise<void> {
   busy.value = true;
   note.value = "";
   try {
-    const res = await submitTip(amount.value);
+    const res = await submitTip(amount.value, props.profileId ?? null);
     emit("balance", res.balanceMmk);
     sent.value = true;
     hapticSuccess();

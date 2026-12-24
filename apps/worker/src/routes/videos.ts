@@ -131,14 +131,19 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
         ORDER BY v.created_at DESC`,
     ).bind(tgId),
     env.DB.prepare(
-      "SELECT id, name, pic_key, bg_key, label FROM profiles ORDER BY sort_order ASC, created_at ASC, id ASC",
+      "SELECT id, name, pic_key, bg_key, label, bio, last_seen_at FROM profiles ORDER BY sort_order ASC, created_at ASC, id ASC",
     ),
+    // D100: which profiles this user already bought First Access for.
+    env.DB.prepare("SELECT profile_id FROM first_access WHERE tg_id = ?1").bind(tgId),
     ...entitlementStateStatements(env.DB, tgId),
     paymentInfoStatement(env.DB),
     watermarkDefaultStatement(env.DB),
     ...onShowStatements(env.DB, tgId),
   ]);
-  const [videosRes, profilesRes, closedRes, openRes, paymentRes, wmRes] = results;
+  const [videosRes, profilesRes, firstAccessRes, closedRes, openRes, paymentRes, wmRes] = results;
+  const firstAccessIds = new Set(
+    ((firstAccessRes?.results ?? []) as { profile_id: string }[]).map((r) => r.profile_id),
+  );
   // On Show (D62): which rooms are On Show for this user, from the same round trip.
   const onShow = onShowViewFromResults(results, results.length - ON_SHOW_STATEMENT_COUNT);
   await persistOnShowView(env.DB, user.tg_id, onShow, now);
@@ -149,6 +154,8 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
     pic_key: string | null;
     label: string | null;
     bg_key: string | null;
+    bio: string | null;
+    last_seen_at: number | null;
   }[];
   const states = await buildEntitlementStates(
     env.DB,
@@ -210,7 +217,16 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
   // profile — published videos must never be silently hidden.
   const groups = new Map<
     string,
-    { id: string; name: string; picUrl: string | null; bgUrl: string | null; label: ContentLabel | null; videos: CatalogVideo[] }
+    {
+      id: string;
+      name: string;
+      picUrl: string | null;
+      bgUrl: string | null;
+      label: ContentLabel | null;
+      bio: string | null;
+      lastSeenAt: number | null;
+      videos: CatalogVideo[];
+    }
   >();
   for (const p of profileRows) {
     groups.set(p.id, {
@@ -219,6 +235,8 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
       picUrl: profilePicUrl(p.id, p.pic_key),
       bgUrl: profilePicUrl(p.id, p.bg_key, "profile-bg"),
       label: isContentLabel(p.label) ? p.label : null,
+      bio: p.bio,
+      lastSeenAt: p.last_seen_at,
       videos: [],
     });
   }
@@ -236,6 +254,10 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
       picUrl: g.picUrl,
       bgUrl: g.bgUrl,
       label: g.label,
+      bio: g.bio,
+      // Real last-seen only (D81): admin-set stamp, else her newest video.
+      lastSeenAt: g.lastSeenAt ?? g.videos[0]?.createdAt ?? null,
+      firstAccess: firstAccessIds.has(g.id),
       // Only sent while the feature is on; the mini app treats a missing flag as "not decided".
       ...(onShow.enabled
         ? {
@@ -256,6 +278,9 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
       picUrl: null,
       bgUrl: null,
       label: null,
+      bio: null,
+      lastSeenAt: null,
+      firstAccess: false,
       ...(onShow.enabled ? { onShow: false } : {}),
       videoCount: unassigned.length,
       videos: unassigned,
