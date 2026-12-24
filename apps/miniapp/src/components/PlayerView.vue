@@ -304,7 +304,12 @@ const viewportSize = ref({ w: window.innerWidth, h: window.innerHeight });
 const viewportLandscape = computed(() => viewportSize.value.w > viewportSize.value.h);
 // D91: landscape-on videos still land on the room page first (thumbnail +
 // hover, caption, Watch For, Public messages); immersive starts on play.
-const immersive = computed(() => started.value && fsOrientation.value === "landscape");
+/** D112: a Ticket Show before its ticket is bought gets no fullscreen, no
+ *  tip button and no landscape rotation — all three unlock with the ticket. */
+const ticketLocked = computed(() => !!props.video.ticketTokens && !entitled.value);
+const immersive = computed(
+  () => started.value && fsOrientation.value === "landscape" && !ticketLocked.value,
+);
 const pseudoActive = computed(() => immersive.value && !viewportLandscape.value);
 /** Controls float over the picture in immersive mode (no bar under it). */
 const overlayMode = computed(() => immersive.value);
@@ -1573,6 +1578,7 @@ function syncFs(): void {
  * scrubbing and bypasses the two-layer setup.
  */
 async function toggleFullscreen(): Promise<void> {
+  if (ticketLocked.value && fsMode.value === "none") return; // D112
   if (fsMode.value === "theatre") {
     fsMode.value = "none";
     return;
@@ -2074,7 +2080,7 @@ onBeforeUnmount(() => {
           <button type="button" class="surface stage-circle" aria-label="Back" @click.stop="emit('back')">
             <Icon name="back" :size="22" />
           </button>
-          <button type="button" class="surface stage-balance" @click.stop="emit('tip')">
+          <button v-if="!ticketLocked" type="button" class="surface stage-balance" @click.stop="emit('tip')">
             <TokenCoin :size="20" /> {{ balanceTokens(balanceMmk) }}
           </button>
         </div>
@@ -2094,13 +2100,13 @@ onBeforeUnmount(() => {
             @click.stop="flipRotation"
           ><Icon name="refresh" :size="18" /></button>
           <button
-            v-if="!immersive"
+            v-if="!immersive && !ticketLocked"
             type="button"
             class="surface stage-circle"
             :aria-label="fsMode === 'none' ? 'Fullscreen' : 'Exit fullscreen'"
             @click.stop="toggleFullscreen"
           ><Icon :name="fsMode === 'none' ? 'expand' : 'compress'" :size="18" /></button>
-          <span class="rail-tip">
+          <span v-if="!ticketLocked" class="rail-tip">
             <button type="button" class="surface stage-circle" aria-label="Tip" @click.stop="emit('tip')">
               <TokenCoin :size="20" />
             </button>
