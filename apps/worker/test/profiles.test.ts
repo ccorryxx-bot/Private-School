@@ -286,7 +286,7 @@ describe("profile pic upload", () => {
 });
 
 describe("video create profile_id", () => {
-  const base = { title: "Clip", price: 5000, preview_sec: 30 };
+  const base = { title: "Clip", price: 5100, preview_sec: 30 };
 
   it("links a valid profile and exposes profileId on the DTO", async () => {
     const profile = await createProfile("Kate");
@@ -416,7 +416,7 @@ describe("catalog profile grouping", () => {
 });
 
 describe("content labels (0009)", () => {
-  const base = { title: "Clip", price: 5000, preview_sec: 30 };
+  const base = { title: "Clip", price: 5100, preview_sec: 30 };
 
   it("stores a profile label at creation and exposes it on the DTO", async () => {
     const res = await call("POST", "/admin/profiles", {

@@ -56,7 +56,7 @@ async function userToken(id = 42): Promise<string> {
 async function publishedVideo(title: string): Promise<string> {
   const res = await call("POST", "/admin/videos", {
     token: adminToken,
-    json: { title, price: 5000, preview_sec: 30 },
+    json: { title, price: 5100, preview_sec: 30 },
   });
   expect(res.status).toBe(201);
   const id = ((await res.json()) as { video: { id: string } }).video.id;
