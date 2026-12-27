@@ -62,41 +62,47 @@ const PROFILES_SQL = `
    GROUP BY p.id
    ORDER BY p.sort_order, p.created_at, p.id`;
 
-const ACTIVITY_SQL = `
-  SELECT kind, profile_id, profile_name, created_at FROM (
-    SELECT CASE WHEN v.ticket_tokens IS NOT NULL THEN 'ticket' ELSE 'unlock' END AS kind,
-           p.id AS profile_id, p.name AS profile_name, e.confirmed_at AS created_at
-      FROM entitlements e
-      JOIN videos v ON v.id = e.video_id AND v.kind = 'room'
-      JOIN profiles p ON p.id = v.profile_id
-     WHERE e.status = 'active' AND e.confirmed_at > ?2 AND e.tg_id != ?1
-    UNION ALL
-    SELECT 'tip', p.id, p.name, t.created_at
-      FROM tips t JOIN profiles p ON p.id = t.profile_id
-     WHERE t.created_at > ?2 AND t.tg_id != ?1
-    UNION ALL
-    SELECT 'extra-unlock', p.id, p.name, u.created_at
-      FROM extra_photo_unlocks u
-      JOIN extra_photos ph ON ph.id = u.photo_id
-      JOIN profiles p ON p.id = ph.profile_id
-     WHERE u.created_at > ?2 AND u.tg_id != ?1 AND u.tokens > 0
-    UNION ALL
-    SELECT 'boost', p.id, p.name, b.created_at
-      FROM lounge_poll_boosts b JOIN profiles p ON p.id = b.profile_id
-     WHERE b.created_at > ?2 AND b.tg_id != ?1
-    UNION ALL
-    SELECT 'new-extra', p.id, p.name, MAX(ph.created_at)
-      FROM extra_photos ph JOIN profiles p ON p.id = ph.profile_id
-     WHERE ph.is_published = 1 AND ph.created_at > ?2
-     GROUP BY p.id
-    UNION ALL
-    SELECT 'new-extra', p.id, p.name, MAX(v.created_at)
-      FROM videos v JOIN profiles p ON p.id = v.profile_id
-     WHERE v.kind = 'extra' AND v.is_published = 1 AND v.created_at > ?2
-     GROUP BY p.id
-  )
-  ORDER BY created_at DESC
-  LIMIT ?3`;
+/**
+ * Activity sources as separate statements merged in JS. D1 caps compound
+ * SELECT terms far below SQLite's default (the 6-branch UNION ALL shipped
+ * in D116 failed in production with "too many terms in compound SELECT"
+ * while local SQLite tests passed) — never grow a UNION here again.
+ * Each source returns its newest LOUNGE_ACTIVITY_LIMIT rows; the merge
+ * sorts and cuts, which is exact for a top-N across sources.
+ */
+const ACTIVITY_SQLS: readonly string[] = [
+  `SELECT CASE WHEN v.ticket_tokens IS NOT NULL THEN 'ticket' ELSE 'unlock' END AS kind,
+          p.id AS profile_id, p.name AS profile_name, e.confirmed_at AS created_at
+     FROM entitlements e
+     JOIN videos v ON v.id = e.video_id AND v.kind = 'room'
+     JOIN profiles p ON p.id = v.profile_id
+    WHERE e.status = 'active' AND e.confirmed_at > ?2 AND e.tg_id != ?1
+    ORDER BY e.confirmed_at DESC LIMIT ?3`,
+  `SELECT 'tip' AS kind, p.id AS profile_id, p.name AS profile_name, t.created_at AS created_at
+     FROM tips t JOIN profiles p ON p.id = t.profile_id
+    WHERE t.created_at > ?2 AND t.tg_id != ?1
+    ORDER BY t.created_at DESC LIMIT ?3`,
+  `SELECT 'extra-unlock' AS kind, p.id AS profile_id, p.name AS profile_name, u.created_at AS created_at
+     FROM extra_photo_unlocks u
+     JOIN extra_photos ph ON ph.id = u.photo_id
+     JOIN profiles p ON p.id = ph.profile_id
+    WHERE u.created_at > ?2 AND u.tg_id != ?1 AND u.tokens > 0
+    ORDER BY u.created_at DESC LIMIT ?3`,
+  `SELECT 'boost' AS kind, p.id AS profile_id, p.name AS profile_name, b.created_at AS created_at
+     FROM lounge_poll_boosts b JOIN profiles p ON p.id = b.profile_id
+    WHERE b.created_at > ?2 AND b.tg_id != ?1
+    ORDER BY b.created_at DESC LIMIT ?3`,
+  `SELECT 'new-extra' AS kind, p.id AS profile_id, p.name AS profile_name, MAX(ph.created_at) AS created_at
+     FROM extra_photos ph JOIN profiles p ON p.id = ph.profile_id
+    WHERE ph.is_published = 1 AND ph.created_at > ?2
+    GROUP BY p.id
+    ORDER BY created_at DESC LIMIT ?3`,
+  `SELECT 'new-extra' AS kind, p.id AS profile_id, p.name AS profile_name, MAX(v.created_at) AS created_at
+     FROM videos v JOIN profiles p ON p.id = v.profile_id
+    WHERE v.kind = 'extra' AND v.is_published = 1 AND v.created_at > ?2
+    GROUP BY p.id
+    ORDER BY created_at DESC LIMIT ?3`,
+];
 
 const POLL_OPTIONS_SQL = `
   SELECT o.profile_id AS id, p.name, p.pic_key, o.position,
@@ -157,7 +163,9 @@ export async function handleLounge(req: Request, env: Env, now: number): Promise
   await ensurePollWinner(env.DB, now);
   const { user, results } = await requireUserBatch(req, env, now, (tgId) => [
     env.DB.prepare(PROFILES_SQL),
-    env.DB.prepare(ACTIVITY_SQL).bind(tgId, now - LOUNGE_ACTIVITY_WINDOW_SEC, LOUNGE_ACTIVITY_LIMIT),
+    ...ACTIVITY_SQLS.map((sql) =>
+      env.DB.prepare(sql).bind(tgId, now - LOUNGE_ACTIVITY_WINDOW_SEC, LOUNGE_ACTIVITY_LIMIT),
+    ),
     env.DB.prepare(POLL_OPTIONS_SQL).bind(day),
     env.DB.prepare("SELECT profile_id FROM lounge_poll_votes WHERE day = ?1 AND tg_id = ?2").bind(day, tgId),
     env.DB.prepare("SELECT COUNT(*) AS n FROM lounge_poll_boosts WHERE day = ?1 AND tg_id = ?2").bind(day, tgId),
@@ -165,12 +173,17 @@ export async function handleLounge(req: Request, env: Env, now: number): Promise
   ]);
 
   const profiles = (results[0]?.results as ProfileRow[] | undefined) ?? [];
-  const activity = (results[1]?.results as ActivityRow[] | undefined) ?? [];
-  let pollRows = (results[2]?.results as PollOptionRow[] | undefined) ?? [];
+  const activity = ACTIVITY_SQLS.flatMap(
+    (_, i) => (results[1 + i]?.results as ActivityRow[] | undefined) ?? [],
+  )
+    .sort((a, b) => b.created_at - a.created_at)
+    .slice(0, LOUNGE_ACTIVITY_LIMIT);
+  const base = 1 + ACTIVITY_SQLS.length;
+  let pollRows = (results[base]?.results as PollOptionRow[] | undefined) ?? [];
   const myVote =
-    ((results[3]?.results as { profile_id: string }[] | undefined)?.[0]?.profile_id) ?? null;
-  const myBoosts = ((results[4]?.results as { n: number }[] | undefined)?.[0]?.n) ?? 0;
-  const onShow = onShowViewFromResults(results, 5);
+    ((results[base + 1]?.results as { profile_id: string }[] | undefined)?.[0]?.profile_id) ?? null;
+  const myBoosts = ((results[base + 2]?.results as { n: number }[] | undefined)?.[0]?.n) ?? 0;
+  const onShow = onShowViewFromResults(results, base + 3);
   void user;
 
   // Poll options are On Show pool rooms only: the winner must be pinnable
