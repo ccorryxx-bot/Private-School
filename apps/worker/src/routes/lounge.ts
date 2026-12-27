@@ -6,6 +6,7 @@ import { onShowStatements, onShowViewFromResults } from "../lib/onshow";
 import { profilePicUrl } from "../lib/profile-pic";
 import { nextShowOccurrence, yangonDay } from "../lib/showtime";
 import { debitTokens } from "../lib/wallet";
+import { parsePassPrice, passDto, passPriceStatement } from "../lib/all-access";
 
 export { loungeDay } from "../lib/lounge";
 
@@ -101,6 +102,11 @@ const ACTIVITY_SQLS: readonly string[] = [
     WHERE ph.is_published = 1 AND ph.created_at > ?2
     GROUP BY p.id
     ORDER BY created_at DESC LIMIT ?3`,
+  // D120: pass purchases are anonymized like everything else (no profile).
+  `SELECT 'pass' AS kind, '' AS profile_id, '' AS profile_name, purchased_at AS created_at
+     FROM all_access_passes
+    WHERE expires_at IS NOT NULL AND purchased_at > ?2 AND tg_id != ?1
+    ORDER BY purchased_at DESC LIMIT ?3`,
   `SELECT 'new-extra' AS kind, p.id AS profile_id, p.name AS profile_name, MAX(v.created_at) AS created_at
      FROM videos v JOIN profiles p ON p.id = v.profile_id
     WHERE v.kind = 'extra' AND v.is_published = 1 AND v.created_at > ?2
@@ -176,6 +182,7 @@ export async function handleLounge(req: Request, env: Env, now: number): Promise
     env.DB.prepare(
       "SELECT profile_id, day FROM show_reminders WHERE tg_id = ?1 AND day IN (?2, ?3)",
     ).bind(tgId, day, yangonDay(now + 24 * 3600)),
+    passPriceStatement(env.DB),
     ...onShowStatements(env.DB, tgId, now),
   ]);
 
@@ -195,8 +202,10 @@ export async function handleLounge(req: Request, env: Env, now: number): Promise
       (r) => `${r.day}:${r.profile_id}`,
     ),
   );
-  const onShow = onShowViewFromResults(results, base + 4);
-  void user;
+  const passPrice = parsePassPrice(
+    (results[base + 4]?.results as { key: string; value: string }[] | undefined) ?? [],
+  );
+  const onShow = onShowViewFromResults(results, base + 5);
 
   // Poll options are On Show pool rooms only: the winner must be pinnable
   // into tomorrow's set, which a Ticket-Show-only profile never is.
@@ -287,6 +296,7 @@ export async function handleLounge(req: Request, env: Env, now: number): Promise
   return json({
     tonight,
     nextShow,
+    pass: passDto(passPrice, user.pass_until, now),
     activity: activity.map((a) => ({
       kind: a.kind,
       profileId: a.profile_id,

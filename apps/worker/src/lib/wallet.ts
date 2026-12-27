@@ -22,7 +22,7 @@ export type TipResult =
   | { ok: true; balanceMmk: number }
   | { ok: false; reason: "insufficient_balance"; balanceMmk: number };
 
-export type DebitKind = "tip" | "first_access" | "love_note" | "super_vote";
+export type DebitKind = "tip" | "first_access" | "love_note" | "super_vote" | "all_access";
 
 /**
  * D93/D100: token debit — conditional-UPDATE gate (no overdraw), one ledger

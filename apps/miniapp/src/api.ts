@@ -128,8 +128,16 @@ export interface ProfileGroup {
   videos: CatalogVideo[];
 }
 
+/** D120 All-Access Pass: price + active expiry (null = no active pass). */
+export interface PassInfo {
+  priceTokens: number;
+  activeUntil: number | null;
+}
+
 export interface CatalogResult {
   videos: CatalogVideo[];
+  /** D120; absent on older workers. */
+  pass?: PassInfo;
   profiles: ProfileGroup[];
   /** D62: the server decides On Show. false = feature off (all rooms open, no On Show UI); absent = older server. */
   onShowEnabled?: boolean;
@@ -642,7 +650,7 @@ export interface LoungeNextShow {
 }
 
 export interface LoungeActivity {
-  kind: "unlock" | "ticket" | "tip" | "extra-unlock" | "new-extra" | "boost";
+  kind: "unlock" | "ticket" | "tip" | "extra-unlock" | "new-extra" | "boost" | "pass";
   profileId: string;
   profileName: string;
   createdAt: number;
@@ -670,6 +678,8 @@ export interface LoungePoll {
 export interface LoungeData {
   tonight: LoungeTonight[];
   nextShow: LoungeNextShow | null;
+  /** D120 All-Access Pass card state. */
+  pass: PassInfo;
   activity: LoungeActivity[];
   poll: LoungePoll;
 }
@@ -702,6 +712,16 @@ export function remindLoungeShow(
   return apiJson("/api/lounge/remind", {
     method: "POST",
     body: JSON.stringify({ profileId }),
+  });
+}
+
+/** D120: buy/extend the All-Access Pass. Same requestId replays, never double-debits. */
+export function buyPass(
+  requestId: string,
+): Promise<{ activeUntil: number; priceTokens: number; balanceMmk: number; replayed?: boolean }> {
+  return apiJson("/api/pass/buy", {
+    method: "POST",
+    body: JSON.stringify({ requestId }),
   });
 }
 

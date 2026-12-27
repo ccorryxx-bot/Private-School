@@ -8,6 +8,7 @@ import {
   fetchVideoPosterObjectUrl,
   getMe,
   getOnShowSettings,
+  getPassSettings,
   getPaymentSettings,
   listProfiles,
   listVideos,
@@ -23,6 +24,7 @@ import {
   retryJob,
   setPublished,
   updateOnShowSettings,
+  updatePassSettings,
   updatePaymentSettings,
   uploadFileMultipart,
   uploadProfilePic,
@@ -366,6 +368,7 @@ async function loadMe() {
     await loadProfiles();
     await loadPaymentSettings();
     await loadOnShowSettings();
+    await loadPassSettings();
   } catch (err) {
     if (handle401(err)) return;
     meState.value = "error";
@@ -469,6 +472,42 @@ async function saveOnShowSettings() {
     if (!handle401(err)) onShowErr.value = humanError(err);
   } finally {
     onShowBusy.value = false;
+  }
+}
+
+// ----- All-Access Pass price (D120) -----
+const passSaved = ref<number | null>(null);
+const passDraft = ref(99);
+const passBusy = ref(false);
+const passErr = ref("");
+const passMsg = ref("");
+const passValid = computed(
+  () => Number.isInteger(passDraft.value) && passDraft.value >= 1 && passDraft.value <= 10000,
+);
+const passDirty = computed(() => passSaved.value !== null && passSaved.value !== passDraft.value);
+
+async function loadPassSettings() {
+  try {
+    passSaved.value = (await getPassSettings()).pass.priceTokens;
+    passDraft.value = passSaved.value;
+  } catch (err) {
+    if (!handle401(err)) passErr.value = humanError(err);
+  }
+}
+
+async function savePassSettings() {
+  if (passBusy.value || !passValid.value) return;
+  passBusy.value = true;
+  passErr.value = "";
+  passMsg.value = "";
+  try {
+    passSaved.value = (await updatePassSettings(passDraft.value)).pass.priceTokens;
+    passDraft.value = passSaved.value;
+    passMsg.value = "သိမ်းပြီးပြီ — pass အသစ်ဝယ်သူတွေ ဒီစျေးနဲ့ ရမယ်";
+  } catch (err) {
+    if (!handle401(err)) passErr.value = humanError(err);
+  } finally {
+    passBusy.value = false;
   }
 }
 
@@ -1505,6 +1544,37 @@ onUnmounted(() => {
           @click="saveOnShowSettings"
         >
           <span v-if="onShowBusy" class="spinner" aria-hidden="true"></span>
+          သိမ်းမယ်
+        </button>
+      </div>
+
+      <!-- All-Access Pass price (D120): 24h, all paid shows, ticket excluded -->
+      <h2 class="section-title">👑 All-Access Pass</h2>
+      <div class="card">
+        <div class="field">
+          <label for="pass-price">Pass စျေး (token) — 24 နာရီ၊ paid show အားလုံး (Ticket Show မပါ)</label>
+          <input
+            id="pass-price"
+            v-model.number="passDraft"
+            class="input"
+            type="number"
+            min="1"
+            max="10000"
+            step="1"
+            inputmode="numeric"
+            :disabled="passBusy"
+          />
+          <p v-if="!passValid" class="hint">1 ကနေ 10000 ကြား ကိန်းပြည့် ထည့်ပါ</p>
+        </div>
+        <p v-if="passErr" class="error-text" role="alert">{{ passErr }}</p>
+        <p v-if="passMsg" class="success-text">{{ passMsg }}</p>
+        <button
+          type="button"
+          class="btn btn-primary"
+          :disabled="passBusy || !passDirty || !passValid"
+          @click="savePassSettings"
+        >
+          <span v-if="passBusy" class="spinner" aria-hidden="true"></span>
           သိမ်းမယ်
         </button>
       </div>

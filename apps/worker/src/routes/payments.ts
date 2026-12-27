@@ -66,6 +66,10 @@ export async function handlePay(req: Request, env: Env, now: number): Promise<Re
   }
 
   if (video.ticket_tokens === null && user.member_until > now) return json({ error: "already_open", state: "active" }, 409);
+  // D120: an active pass already opens this paid room — never sell it twice.
+  if (video.kind !== "extra" && video.ticket_tokens === null && user.pass_until > now) {
+    return json({ error: "already_open", state: "active" }, 409);
+  }
 
   const result = await debitForPurchase(env.DB, {
     tgId: user.tg_id,
@@ -104,7 +108,7 @@ export async function handleState(req: Request, env: Env, now: number): Promise<
   // This route is polled while a payment is confirming, so each trip from Myanmar to the
   // database region delays the moment the unlock shows up.
   const { user, results } = await requireUserBatch(req, env, now, (tgId) => [
-    env.DB.prepare("SELECT id, price FROM videos WHERE id = ?1 AND is_published = 1").bind(videoId),
+    env.DB.prepare("SELECT id, price, kind, ticket_tokens, access FROM videos WHERE id = ?1 AND is_published = 1").bind(videoId),
     ...userVideoStateStatements(env.DB, tgId, videoId),
   ]);
   if (!VIDEO_ID_RE.test(videoId)) throw new HttpError(404, "not_found");
@@ -118,12 +122,20 @@ export async function handleState(req: Request, env: Env, now: number): Promise<
     (results[2]?.results as Parameters<typeof resolveUserVideoState>[2][] | undefined)?.[0] ?? null,
     now,
   );
+  // D120: the pass reads as active on paid-show rooms (never ticket/extra).
+  const passActive =
+    video.kind !== "extra" &&
+    video.ticket_tokens === null &&
+    video.access !== "free" &&
+    user.pass_until > now;
   return json({
     videoId: video.id,
-    state: state.state,
+    state: passActive ? "active" : state.state,
     entitlementId: state.entitlementId,
     startedAt: state.startedAt,
-    expiresAt: state.expiresAt,
+    expiresAt: passActive
+      ? Math.max(user.pass_until, state.expiresAt ?? 0)
+      : state.expiresAt,
     confirmedAt: state.confirmedAt,
   });
 }

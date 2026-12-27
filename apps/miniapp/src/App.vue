@@ -28,6 +28,7 @@ import {
   fetchWallet,
   setCredentials,
   submitBuy,
+  buyPass,
   ApiError,
   type CatalogVideo,
   type ProfileGroup,
@@ -35,11 +36,13 @@ import {
   type PublicUser,
   type TopupProvider,
   type PaidState,
+  type PassInfo,
 } from "./api";
 import {
   botIdFromUrl,
   closeApp,
   hapticError,
+  hapticSuccess,
   initDataString,
   setupTelegram,
   showAlert,
@@ -168,6 +171,77 @@ let roomReturn: "profiles" | "lounge" = "profiles";
 /** D116: boost confirm to reopen after a paid Top Up return to Lounge. */
 const loungeBoostResume = ref<string | null>(null);
 
+/** D120 All-Access Pass: server price + active expiry, one confirm flow
+ * shared by the Lounge gold card and the paywall upsell. */
+const passInfo = ref<PassInfo>({ priceTokens: 99, activeUntil: null });
+const passConfirmOpen = ref(false);
+const passBuying = ref(false);
+const passError = ref<string | null>(null);
+let passOrigin: "lounge" | "wall" = "lounge";
+let passRequestId = "";
+/** Pass confirm to reopen after a paid Top Up return (never auto-debit). */
+let loungePassResume = false;
+let wallPassResume = false;
+const canAffordPass = computed(() => balanceMmk.value >= passInfo.value.priceTokens * 300);
+const passActive = computed(
+  () => passInfo.value.activeUntil !== null && passInfo.value.activeUntil > Date.now() / 1000,
+);
+
+function openPassConfirm(origin: "lounge" | "wall"): void {
+  passOrigin = origin;
+  passError.value = null;
+  passRequestId = crypto.randomUUID();
+  passConfirmOpen.value = true;
+}
+
+async function confirmPass(): Promise<void> {
+  if (passBuying.value) return;
+  passBuying.value = true;
+  passError.value = null;
+  try {
+    const res = await buyPass(passRequestId);
+    balanceMmk.value = res.balanceMmk;
+    passInfo.value = { priceTokens: res.priceTokens, activeUntil: res.activeUntil };
+    passConfirmOpen.value = false;
+    hapticSuccess();
+    await refreshCatalogQuiet();
+    if (passOrigin === "wall" && selected.value) {
+      selected.value = { ...selected.value, state: "active", expiresAt: res.activeUntil };
+      sheetOpen.value = false;
+      screen.value = "player";
+      await nextTick();
+      await playerRef.value?.unlock();
+    }
+  } catch (err) {
+    if (err instanceof ApiError && err.code === "auth_expired") {
+      passConfirmOpen.value = false;
+      goReopen();
+      return;
+    }
+    if (err instanceof ApiError && err.code === "insufficient_balance") {
+      if (typeof err.balanceMmk === "number") balanceMmk.value = err.balanceMmk;
+      passError.value = "Not enough tokens.";
+    } else {
+      passError.value = "Pass did not go through. Try again.";
+    }
+    hapticError();
+  } finally {
+    passBuying.value = false;
+  }
+}
+
+/** Confirm sheet's insufficient path: Top Up, then reopen the confirm. */
+function passGoTopup(): void {
+  passConfirmOpen.value = false;
+  if (passOrigin === "lounge") {
+    loungePassResume = true;
+    void openTopup("lounge");
+  } else {
+    wallPassResume = true;
+    void openTokenTopup(true);
+  }
+}
+
 /** Transient "declined" alert: auto-hides after 5 s (admin reject or 10-minute auto-cancel). */
 const TOAST_MS = 5000;
 const toast = ref<{ title: string; body: string; seq: number } | null>(null);
@@ -250,6 +324,7 @@ async function loadCatalog(): Promise<void> {
   setServerOnShowEnabled(res.onShowEnabled);
   serverOnShow.value = res.onShowEnabled;
   profiles.value = res.profiles ?? [];
+  if (res.pass) passInfo.value = res.pass;
   paymentInfo.value = res.paymentInfo;
   balanceMmk.value = res.balanceMmk;
   catalogError.value = null;
@@ -621,6 +696,7 @@ function exitTopup(): void {
     screen.value = "player";
   } else if (topupReturn === "lounge") {
     loungeBoostResume.value = null;
+    loungePassResume = false;
     screen.value = "lounge";
     void refreshCatalogQuiet();
   } else {
@@ -655,6 +731,7 @@ async function openOffshowTopup(pending: PendingExtra | null = null): Promise<vo
  * video that has not reached it yet. */
 function onTopupSheetClose(): void {
   topupSheetOpen.value = false;
+  wallPassResume = false;
   sheetOpen.value =
     topupWallBefore && selected.value?.state !== "active";
 }
@@ -664,6 +741,13 @@ function onTopupSheetClose(): void {
 function onTopupSheetPaid(balance: number): void {
   balanceMmk.value = balance;
   topupSheetOpen.value = false;
+  // D120: paid return reopens the pass confirm over the wall, never auto-debits.
+  if (wallPassResume) {
+    wallPassResume = false;
+    sheetOpen.value = !!selected.value && selected.value.state !== "active";
+    openPassConfirm("wall");
+    return;
+  }
   sheetOpen.value =
     !!selected.value &&
     selected.value.state !== "active" &&
@@ -779,6 +863,11 @@ async function onPaid(st: PaidState): Promise<void> {
     sheetOpen.value = selected.value.state !== "active";
   } else if (topupReturn === "lounge") {
     screen.value = "lounge";
+    // D120: paid return reopens the pass confirm, never auto-debits.
+    if (loungePassResume) {
+      loungePassResume = false;
+      openPassConfirm("lounge");
+    }
   } else {
     screen.value = "profiles";
   }
@@ -828,7 +917,7 @@ const navActive = computed<NavTab>(() =>
 );
 
 function onNavSelect(tab: NavTab): void {
-  if (screen.value === "topup") loungeBoostResume.value = null;
+  if (screen.value === "topup") { loungeBoostResume.value = null; loungePassResume = false; }
   if (tab === "rooms") {
     if (screen.value !== "profiles") {
       stopTopupPolling();
@@ -944,12 +1033,14 @@ bot ကနေပြန်ဖွင့်ပါ</p>
   <LoungeView
     v-else-if="screen === 'lounge'"
     :balance-mmk="balanceMmk"
+    :pass="passInfo"
     :resume-boost="loungeBoostResume"
     @open-profile="openLoungeProfile"
     @topup="openTopup('lounge')"
     @topup-boost="loungeBoostResume = $event; openTopup('lounge')"
     @balance="balanceMmk = $event"
     @boost-resumed="loungeBoostResume = null"
+    @buy-pass="openPassConfirm('lounge')"
     @auth-expired="goReopen"
   />
 
@@ -1015,6 +1106,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       :profile-bg-url="selectedProfile?.bgUrl ?? profiles.find((p) => p.id === selected?.profileId)?.bgUrl ?? null"
       :balance-mmk="balanceMmk"
       :can-afford="canAffordSelected"
+      :pass-price-tokens="passActive ? null : passInfo.priceTokens"
       :pay-loading="payLoading"
       :pay-error="payError"
       :is-pending="selected.state === 'pending'"
@@ -1029,6 +1121,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       @expired="onPlayerExpired"
       @unlocked="onPlayerUnlocked"
       @buy="onWallBuy"
+      @buy-pass="openPassConfirm('wall')"
       @price-chip="onPriceChip"
       @check-status="goWaiting"
       @later="onPlayerBack"
@@ -1133,6 +1226,37 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     </div>
   </div>
 
+  <!-- D120 All-Access Pass confirm (Lounge card + paywall upsell share it) -->
+  <div v-if="passConfirmOpen" class="pass-backdrop" @click.self="passConfirmOpen = false">
+    <div class="pass-sheet" role="dialog" aria-modal="true" aria-label="All-Access Pass">
+      <div class="pass-grab" aria-hidden="true" />
+      <h2 class="pass-title">👑 All-Access Pass</h2>
+      <p class="pass-text">
+        Every <b>paid show</b> unlocked for <b>24 hours</b>.
+        <template v-if="passActive">Buying again adds 24 hours to your current pass.</template>
+        Ticket Shows are not included.
+      </p>
+      <div class="pass-row"><span>Price</span><b>{{ passInfo.priceTokens }} tk</b></div>
+      <div class="pass-row"><span>Your balance</span><b>{{ balanceTokens(balanceMmk) }} tk</b></div>
+      <p v-if="passError" class="pass-error">{{ passError }}</p>
+      <button
+        v-if="canAffordPass"
+        type="button"
+        class="pass-cta"
+        :disabled="passBuying"
+        @click="confirmPass"
+      >
+        {{ passBuying ? "Getting your pass…" : `${passActive ? "Extend" : "Get"} Pass · ${passInfo.priceTokens} tk` }}
+      </button>
+      <button v-else type="button" class="pass-cta" @click="passGoTopup">
+        Not enough tokens · Go to Top Up
+      </button>
+      <button type="button" class="pass-cancel" :disabled="passBuying" @click="passConfirmOpen = false">
+        Cancel
+      </button>
+    </div>
+  </div>
+
   <!-- D115 bottom nav: Rooms / Lounge / Tokens -->
   <BottomNav v-if="showBottomNav" :active="navActive" @select="onNavSelect" />
 
@@ -1151,6 +1275,81 @@ bot ကနေပြန်ဖွင့်ပါ</p>
 </template>
 
 <style scoped>
+/* D120 pass confirm sheet (mirrors the Lounge boost sheet) */
+.pass-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  background: rgba(0, 0, 0, 0.62);
+  display: flex;
+  align-items: flex-end;
+}
+.pass-sheet {
+  width: 100%;
+  padding: 12px 20px calc(20px + env(safe-area-inset-bottom, 0px));
+  border-radius: 28px 28px 0 0;
+  background: #17181f;
+  border-top: 2px solid rgba(251, 191, 36, 0.65);
+  animation: pass-sheet-up 220ms var(--ease-out);
+}
+.pass-grab {
+  width: 44px;
+  height: 5px;
+  margin: 0 auto 16px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.28);
+}
+.pass-title { margin: 0 0 8px; font-size: 22px; font-weight: 900; }
+.pass-text {
+  margin: 0 0 16px;
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.65;
+  color: rgba(255, 255, 255, 0.88);
+}
+.pass-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-top: 2px solid rgba(255, 255, 255, 0.08);
+  font-size: 15px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.78);
+}
+.pass-row b { color: #fff; }
+.pass-error { margin: 10px 0 0; font-size: 14px; font-weight: 700; color: var(--danger); }
+.pass-cta {
+  width: 100%;
+  min-height: 56px;
+  margin-top: 16px;
+  border: none;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #fbbf24, #d97706);
+  color: #201400;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 900;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.pass-cta:active { transform: scale(0.98); }
+.pass-cta:disabled { opacity: 0.7; }
+.pass-cancel {
+  width: 100%;
+  min-height: 50px;
+  margin-top: 8px;
+  border: none;
+  background: none;
+  color: rgba(255, 255, 255, 0.72);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+}
+@keyframes pass-sheet-up {
+  from { transform: translateY(28px); opacity: 0; }
+}
+
 .diag {
   margin: -10px 0 22px;
   font-size: 13px;

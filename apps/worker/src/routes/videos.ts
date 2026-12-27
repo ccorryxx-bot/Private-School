@@ -9,6 +9,7 @@ import { FREE_DONE_RATIO, lockFreeView } from "../lib/free-views";
 import { isAdmin } from "../config";
 import { HttpError, json, readJson } from "../lib/http";
 import { parsePaymentInfo, paymentInfoStatement } from "../lib/settings";
+import { parsePassPrice, passDto, passPriceStatement } from "../lib/all-access";
 import {
   parseWatermarkDefault,
   resolveWatermark,
@@ -138,9 +139,10 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
     ...entitlementStateStatements(env.DB, tgId),
     paymentInfoStatement(env.DB),
     watermarkDefaultStatement(env.DB),
+    passPriceStatement(env.DB),
     ...onShowStatements(env.DB, tgId, now),
   ]);
-  const [videosRes, profilesRes, firstAccessRes, closedRes, openRes, paymentRes, wmRes] = results;
+  const [videosRes, profilesRes, firstAccessRes, closedRes, openRes, paymentRes, wmRes, passRes] = results;
   const firstAccessIds = new Set(
     ((firstAccessRes?.results ?? []) as { profile_id: string }[]).map((r) => r.profile_id),
   );
@@ -170,6 +172,9 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
   const catalogVideos: CatalogVideo[] = videos.results.map((v) => {
     const st = states.get(v.id);
     const member = v.ticket_tokens === null && user.member_until > now;
+    // D120: pass opens paid-show rooms in the catalog exactly like membership,
+    // but never Ticket Shows (and catalog rows are room kind only).
+    const pass = v.ticket_tokens === null && v.access !== "free" && user.pass_until > now;
     return {
       ticketTokens: v.ticket_tokens,
       id: v.id,
@@ -183,9 +188,13 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
       profileId: v.profile_id ?? null,
       label: isContentLabel(v.label) ? v.label : null,
       createdAt: v.created_at,
-      state: member ? "active" : (st?.state ?? "locked"),
+      state: member || pass ? "active" : (st?.state ?? "locked"),
       startedAt: st?.startedAt ?? null,
-      expiresAt: member ? user.member_until : (st?.expiresAt ?? null),
+      expiresAt: member
+        ? user.member_until
+        : pass
+          ? Math.max(user.pass_until, st?.expiresAt ?? 0)
+          : (st?.expiresAt ?? null),
       positionSec: v.position_sec ?? 0,
       logoWidthPct: v.logo_width_pct ?? 28,
       logoHeightPct: v.logo_height_pct ?? 13,
@@ -291,6 +300,11 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
     videos: catalogVideos,
     profiles,
     onShowEnabled: onShow.enabled,
+    pass: passDto(
+      parsePassPrice((passRes?.results ?? []) as { key: string; value: string }[]),
+      user.pass_until,
+      now,
+    ),
     balanceMmk: user.balance_mmk,
     paymentInfo,
   });

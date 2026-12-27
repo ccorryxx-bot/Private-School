@@ -13,6 +13,7 @@ import {
 import { handleCreateTopup, handleTip, handleTopupState, handleWallet, TOPUP_STATE_ROUTE_RE } from "./routes/wallet";
 import { handleFirstAccess, handleLoveNote } from "./routes/offshow";
 import { handleLounge, handleLoungePollVote, handleLoungeRemind, handleLoungeSuperVote } from "./routes/lounge";
+import { handlePassBuy } from "./routes/pass";
 import { createTgApi } from "./bot/tg-api";
 import { dispatchShowReminders } from "./lib/showtime";
 import {
@@ -74,6 +75,7 @@ const routes: Record<string, Handler> = {
   "POST /api/lounge/poll/vote": handleLoungePollVote,
   "POST /api/lounge/poll/super-vote": handleLoungeSuperVote,
   "POST /api/lounge/remind": handleLoungeRemind,
+  "POST /api/pass/buy": handlePassBuy,
   "GET /api/wallet": handleWallet,
   "POST /api/stars/orders": handleCreateStarOrder,
   "POST /api/progress": handleProgress,

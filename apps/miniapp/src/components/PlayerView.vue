@@ -84,6 +84,8 @@ const props = defineProps<{
   userName?: string | null;
   /** D87: other videos of this room, shown under the promo card. */
   moreVideos?: CatalogVideo[];
+  /** D120 pass upsell price; null/absent = pass active or not offered. */
+  passPriceTokens?: number | null;
 }>();
 const emit = defineEmits<{
   back: [];
@@ -92,6 +94,8 @@ const emit = defineEmits<{
   unlocked: [];
   /** D86: Watch For {x}/tk — App buys from token balance, else opens token packs. */
   buy: [];
+  /** D120: All-Access Pass upsell on the paid wall. */
+  "buy-pass": [];
   /** Pink price chip under the player (D67). */
   "price-chip": [];
   "check-status": [];
@@ -2214,6 +2218,16 @@ onBeforeUnmount(() => {
               <TokenCoin v-else :size="22" />
               <span>Watch For {{ priceTokens(video.price) }}/tk</span>
             </button>
+            <!-- D120 upsell: paid wall only, hidden while a pass is active -->
+            <button
+              v-if="props.passPriceTokens"
+              type="button"
+              class="wall-pass-btn"
+              :disabled="payLoading"
+              @click="emit('buy-pass')"
+            >
+              👑 All Paid Shows 24h · {{ props.passPriceTokens }} tk
+            </button>
             <p class="wall-balance">👁 {{ watchingNow }} people already watching</p>
             <p v-if="payError" class="wall-error">{{ payError }}</p>
             <button type="button" class="wall-dismiss" @click="emit('later')">နောက်မှ ကြည့်မည်</button>
@@ -3006,6 +3020,24 @@ onBeforeUnmount(() => {
   font-size: 12px;
 }
 
+.wall-pass-btn {
+  min-width: 200px;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 8px 22px;
+  border-radius: var(--radius-pill);
+  border: 2px solid #fbbf24;
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.22), rgba(217, 119, 6, 0.22));
+  color: #fde68a;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 150ms var(--ease-out), opacity 150ms var(--ease-out);
+}
+.wall-pass-btn:active:not(:disabled) { transform: scale(0.97); }
+.wall-pass-btn:disabled { opacity: 0.6; cursor: default; }
+
 .wall-balance {
   margin: 0;
   font-size: 12px;
@@ -3048,6 +3080,9 @@ onBeforeUnmount(() => {
   padding: 14px 12px 8px;
 }
 .wall-tight .wall-get-btn {
+  min-height: 38px;
+}
+.wall-tight .wall-pass-btn {
   min-height: 38px;
 }
 .wall-tight .wall-balance,

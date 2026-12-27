@@ -5,6 +5,8 @@ import { verifySession, type SessionClaims } from "./session";
 
 export interface UserRow {
   member_until: number;
+  /** D120 All-Access Pass expiry (epoch sec); 0 = never bought. */
+  pass_until: number;
   tg_id: number;
   username: string | null;
   age_confirmed_at: number | null;
@@ -30,7 +32,7 @@ export function toPublicUser(row: UserRow): PublicUser {
 }
 
 const USER_SQL =
-  "SELECT tg_id, username, age_confirmed_at, is_banned, last_bot_id, balance_mmk, member_until FROM users WHERE tg_id = ?1";
+  "SELECT tg_id, username, age_confirmed_at, is_banned, last_bot_id, balance_mmk, member_until, pass_until FROM users WHERE tg_id = ?1";
 
 /** Checks the Bearer session token (no database involved). */
 async function sessionClaims(req: Request, env: Env, now: number): Promise<SessionClaims> {

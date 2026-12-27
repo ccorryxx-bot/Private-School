@@ -160,6 +160,15 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
     windowExpiresAt = Math.min(user.member_until, now + WINDOW_SEC);
   }
 
+  // D120 All-Access Pass: paid-show rooms only — never Ticket Shows, extras
+  // or free videos. The full token is capped at the pass expiry, so a pass
+  // expiring mid-watch lands on the wall exactly like an entitlement expiry.
+  if (!entitled && !isTicket && !isExtra && video.access !== "free" && user.pass_until > now) {
+    entitled = true;
+    windowStartedAt = now;
+    windowExpiresAt = user.pass_until;
+  }
+
   // Free video (D72): everyone is entitled unless their own post-watch lock is running.
   // A paid window bought before the video became free is honoured above.
   if (!entitled && video.access === "free") {

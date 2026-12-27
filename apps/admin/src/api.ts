@@ -633,6 +633,18 @@ export function updateOnShowSettings(input: {
   });
 }
 
+/** D120 All-Access Pass price in tokens (default 99). */
+export function getPassSettings(): Promise<{ pass: { priceTokens: number } }> {
+  return apiJson<{ pass: { priceTokens: number } }>("/admin/settings/all-access");
+}
+
+export function updatePassSettings(priceTokens: number): Promise<{ pass: { priceTokens: number } }> {
+  return apiJson<{ pass: { priceTokens: number } }>("/admin/settings/all-access", {
+    method: "PUT",
+    body: JSON.stringify({ priceTokens }),
+  });
+}
+
 /** D33 admin payment queue: one pending wallet top-up or direct video payment. */
 export interface PendingPayment {
   id: number;

@@ -11,6 +11,7 @@ import {
   ApiError,
   type LoungeActivity,
   type LoungeData,
+  type PassInfo,
 } from "../api";
 import { balanceTokens } from "../lib/tokens";
 import { hapticError, hapticSuccess } from "../telegram";
@@ -22,13 +23,14 @@ import { hapticError, hapticSuccess } from "../telegram";
  * English copy (owner call). Every number here is real server data —
  * a quiet day shows 0% and an empty activity card, never invented life.
  */
-const props = defineProps<{ balanceMmk: number; resumeBoost?: string | null }>();
+const props = defineProps<{ balanceMmk: number; resumeBoost?: string | null; pass?: PassInfo }>();
 const emit = defineEmits<{
   openProfile: [profileId: string];
   topup: [];
   topupBoost: [profileId: string];
   balance: [balanceMmk: number];
   boostResumed: [];
+  buyPass: [];
   authExpired: [];
 }>();
 
@@ -149,6 +151,8 @@ function activityText(a: LoungeActivity): string {
       return `Someone sent a tip to ${a.profileName}`;
     case "extra-unlock":
       return `Someone unlocked extras from ${a.profileName}`;
+    case "pass":
+      return "Someone got the All-Access Pass";
     case "boost":
       return `Someone boosted ${a.profileName} in today's poll`;
     case "new-extra":
@@ -197,6 +201,20 @@ onMounted(() => {
 onUnmounted(() => {
   if (tickTimer !== null) clearInterval(tickTimer);
   tickTimer = null;
+});
+
+/** D120 pass card: App's live pass state wins over the lounge payload. */
+const passInfo = computed<PassInfo>(
+  () => props.pass ?? data.value?.pass ?? { priceTokens: 99, activeUntil: null },
+);
+const passLeftText = computed(() => {
+  const until = passInfo.value.activeUntil;
+  if (until === null || until <= nowSec.value) return null;
+  const left = until - nowSec.value;
+  const h = Math.floor(left / 3600);
+  const m = Math.floor((left % 3600) / 60);
+  const sec = left % 60;
+  return `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")} left`;
 });
 
 const countdownText = computed(() => {
@@ -285,6 +303,19 @@ async function toggleRemind(): Promise<void> {
     </div>
 
     <template v-else-if="data">
+      <!-- D120 All-Access Pass gold card (placement A) -->
+      <section class="pass-card">
+        <div class="pass-eyebrow">👑 ALL-ACCESS PASS</div>
+        <div class="pass-headline">Every Paid Show · 24 Hours</div>
+        <p class="pass-sub">
+          <template v-if="passLeftText">✓ Pass Active · {{ passLeftText }}</template>
+          <template v-else>All paid shows unlocked. Ticket Shows not included.</template>
+        </p>
+        <button type="button" class="pass-btn" @click="emit('buyPass')">
+          {{ passLeftText ? `Extend +24h · ${passInfo.priceTokens} tk` : `Get Pass · ${passInfo.priceTokens} tk` }}
+        </button>
+      </section>
+
       <!-- Tonight board -->
       <section class="lcard">
         <h2 class="lcard-title">TONIGHT</h2>
@@ -498,6 +529,46 @@ async function toggleRemind(): Promise<void> {
 .balance-chip:active {
   transform: scale(0.97);
 }
+
+.pass-card {
+  text-align: center;
+  padding: 20px 18px 18px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-card);
+  background: linear-gradient(140deg, #78350f, #451a03 55%, #1c0a00);
+  border: 2px solid #fbbf24;
+  box-shadow: 0 14px 40px rgba(251, 191, 36, 0.28);
+}
+.pass-eyebrow {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.22em;
+  color: #fde68a;
+}
+.pass-headline { margin-top: 6px; font-size: 24px; font-weight: 900; line-height: 1.3; }
+.pass-sub {
+  margin: 6px 0 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.78);
+  font-variant-numeric: tabular-nums;
+}
+.pass-btn {
+  width: 100%;
+  min-height: 54px;
+  margin-top: 14px;
+  border: none;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #fbbf24, #d97706);
+  color: #201400;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 900;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 150ms var(--ease-out);
+}
+.pass-btn:active { transform: scale(0.98); }
 
 .lcard {
   background: rgba(255, 255, 255, 0.06);

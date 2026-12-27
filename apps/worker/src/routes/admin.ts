@@ -27,6 +27,7 @@ import { adminSessionSecret } from "../lib/secrets";
 import { profilePicUrl } from "../lib/profile-pic";
 import { isValidShowtimeMin } from "../lib/showtime";
 import { getOnShowSettings, parseOnShowSettingsInput, updateOnShowSettings } from "../lib/onshow";
+import { getPassPrice, parsePassPriceInput, updatePassPrice } from "../lib/all-access";
 import { getPaymentInfo, parsePaymentInfoInput, updatePaymentInfo } from "../lib/settings";
 import {
   getWatermarkDefault,
@@ -1369,6 +1370,22 @@ async function handlePutOnShowSettings(req: Request, env: Env, now: number): Pro
   return json({ onShow: await getOnShowSettings(env.DB) });
 }
 
+/** GET /admin/settings/all-access — D120 pass price in tokens (default 99). */
+async function handleGetPassSettings(req: Request, env: Env, now: number): Promise<Response> {
+  await requireAdmin(req, env, now);
+  return json({ pass: { priceTokens: await getPassPrice(env.DB) } });
+}
+
+/** PUT /admin/settings/all-access {priceTokens} — positive whole tokens, capped in lib/all-access. */
+async function handlePutPassSettings(req: Request, env: Env, now: number): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const body = await readJson(req);
+  const priceTokens = parsePassPriceInput(body);
+  if (priceTokens === null) throw new HttpError(400, "bad_settings");
+  await updatePassPrice(env.DB, priceTokens, now);
+  return json({ pass: { priceTokens: await getPassPrice(env.DB) } });
+}
+
 /** GET /admin/profiles — every profile, in mini app grid order. */
 async function handleListProfiles(req: Request, env: Env, now: number): Promise<Response> {
   await requireAdmin(req, env, now);
@@ -2048,6 +2065,10 @@ export async function handleAdmin(
   if (seg[0] === "admin" && seg.length === 3 && seg[1] === "settings" && seg[2] === "on-show") {
     if (method === "GET") return handleGetOnShowSettings(req, env, now);
     if (method === "PUT") return handlePutOnShowSettings(req, env, now);
+  }
+  if (seg[0] === "admin" && seg.length === 3 && seg[1] === "settings" && seg[2] === "all-access") {
+    if (method === "GET") return handleGetPassSettings(req, env, now);
+    if (method === "PUT") return handlePutPassSettings(req, env, now);
   }
   if (seg[0] === "admin" && seg.length === 3 && seg[1] === "settings" && seg[2] === "payment") {
     if (method === "GET") return handleGetPaymentSettings(req, env, now);
