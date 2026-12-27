@@ -203,6 +203,34 @@ describe("all-access pass (D120)", () => {
     expect(body).toMatchObject({ priceTokens: 120, balanceMmk: 100_000 - 120 * 300 });
   });
 
+  it("D124 catalog owned flag separates bought shows from pass coverage", async () => {
+    const token = await login();
+    fund(42, 100_000);
+    // Individually bought ticket show, window running.
+    db.exec(
+      `INSERT INTO entitlements (tg_id, video_id, status, txn_id, amount, created_at, confirmed_at, started_at, expires_at)
+       VALUES (42, 'v2', 'active', 'txn-own-1', 15000, ${NOW - 3600}, ${NOW - 3600}, ${NOW - 3600}, ${NOW + 7200})`,
+    );
+    await buy(token, "req-owned-01");
+    const catalog = (await (await handle(req("GET", "/api/videos", token), makeEnv(db), NOW)).json()) as {
+      memberUntil: number | null;
+      videos: { id: string; state: string; owned: boolean; ownedExpiresAt: number | null }[];
+    };
+    // v1 is open only via the pass: active but not owned.
+    expect(catalog.videos.find((v) => v.id === "v1")).toMatchObject({
+      state: "active", owned: false, ownedExpiresAt: null,
+    });
+    expect(catalog.videos.find((v) => v.id === "v2")).toMatchObject({
+      state: "active", owned: true, ownedExpiresAt: NOW + 7200,
+    });
+    expect(catalog.memberUntil).toBeNull();
+    db.exec(`UPDATE users SET member_until = ${NOW + 86400} WHERE tg_id = 42`);
+    const again = (await (await handle(req("GET", "/api/videos", token), makeEnv(db), NOW)).json()) as {
+      memberUntil: number | null;
+    };
+    expect(again.memberUntil).toBe(NOW + 86400);
+  });
+
   it("rejects a bad requestId and unauthenticated buys", async () => {
     const token = await login();
     expect((await buy(token, "x")).status).toBe(400);

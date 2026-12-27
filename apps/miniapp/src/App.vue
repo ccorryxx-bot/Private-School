@@ -10,6 +10,7 @@ import TopupSheet from "./components/TopupSheet.vue";
 import ProfilesHome from "./components/ProfilesHome.vue";
 import BottomNav, { type NavTab } from "./components/BottomNav.vue";
 import LoungeView from "./components/LoungeView.vue";
+import MyShowsView from "./components/MyShowsView.vue";
 import { SOCIAL_PROOF_CONFIG, resolveOnShowIds, setServerOnShowEnabled } from "./socialSeed";
 import AgeGate from "./components/AgeGate.vue";
 import AppButton from "./components/AppButton.vue";
@@ -68,6 +69,7 @@ type Screen =
   | "age"
   | "profiles"
   | "lounge"
+  | "myshows"
   | "room-closed"
   | "player"
   | "topup"
@@ -171,15 +173,17 @@ const topupTxn = ref("");
 const topupLoading = ref(false);
 const topupError = ref<string | null>(null);
 const pendingTopupId = ref<number | null>(null);
-let topupReturn: "player" | "profiles" | "offshow" | "lounge" = "profiles";
+let topupReturn: "player" | "profiles" | "offshow" | "lounge" | "myshows" = "profiles";
 /** D115: where Back from a room lands — Rooms home, or Lounge if entered from there. */
-let roomReturn: "profiles" | "lounge" = "profiles";
+let roomReturn: "profiles" | "lounge" | "myshows" = "profiles";
 /** D116: boost confirm to reopen after a paid Top Up return to Lounge. */
 const loungeBoostResume = ref<string | null>(null);
 
 /** D120 All-Access Pass: server price + active expiry, one confirm flow
  * shared by the Lounge gold card and the paywall upsell. */
 const passInfo = ref<PassInfo>({ priceTokens: 99, activeUntil: null });
+/** D124 membership expiry for the My Shows banner (catalog payload). */
+const memberUntil = ref<number | null>(null);
 const passConfirmOpen = ref(false);
 const passBuying = ref(false);
 const passError = ref<string | null>(null);
@@ -347,6 +351,7 @@ async function loadCatalog(): Promise<void> {
   serverOnShow.value = res.onShowEnabled;
   profiles.value = res.profiles ?? [];
   if (res.pass) passInfo.value = res.pass;
+  memberUntil.value = res.memberUntil ?? null;
   paymentInfo.value = res.paymentInfo;
   balanceMmk.value = res.balanceMmk;
   catalogError.value = null;
@@ -520,7 +525,8 @@ function onFreeEnded(): void {
 /** D87: profile click goes straight into the room (player). The room video is
  * the first openable one; a room with nothing openable shows the Last Show card. */
 function openProfile(profile: ProfileGroup): void {
-  roomReturn = screen.value === "lounge" ? "lounge" : "profiles";
+  roomReturn =
+    screen.value === "lounge" ? "lounge" : screen.value === "myshows" ? "myshows" : "profiles";
   selectedProfile.value = profile;
   extrasTab.value = "videos";
   pendingExtra.value = null;
@@ -721,6 +727,9 @@ function exitTopup(): void {
     loungePassResume = false;
     screen.value = "lounge";
     void refreshCatalogQuiet();
+  } else if (topupReturn === "myshows") {
+    screen.value = "myshows";
+    void refreshCatalogQuiet();
   } else {
     screen.value = "profiles";
     void refreshCatalogQuiet();
@@ -779,7 +788,7 @@ function onTopupSheetPaid(balance: number, firstBonusMmk = 0): void {
 }
 
 /** Top Up layer (balance button): editable amount, credits the wallet when confirmed. */
-async function openTopup(from: "profiles" | "offshow" | "lounge"): Promise<void> {
+async function openTopup(from: "profiles" | "offshow" | "lounge" | "myshows"): Promise<void> {
   topupReturn = from;
   topupError.value = null;
   hideToast();
@@ -893,6 +902,8 @@ async function onPaid(st: PaidState): Promise<void> {
       loungePassResume = false;
       openPassConfirm("lounge");
     }
+  } else if (topupReturn === "myshows") {
+    screen.value = "myshows";
   } else {
     screen.value = "profiles";
   }
@@ -935,10 +946,18 @@ const showBottomNav = computed(
   () =>
     screen.value === "profiles" ||
     screen.value === "lounge" ||
-    (screen.value === "topup" && (topupReturn === "profiles" || topupReturn === "lounge")),
+    screen.value === "myshows" ||
+    (screen.value === "topup" &&
+      (topupReturn === "profiles" || topupReturn === "lounge" || topupReturn === "myshows")),
 );
 const navActive = computed<NavTab>(() =>
-  screen.value === "lounge" ? "lounge" : screen.value === "topup" ? "tokens" : "rooms",
+  screen.value === "lounge"
+    ? "lounge"
+    : screen.value === "myshows"
+      ? "myshows"
+      : screen.value === "topup"
+        ? "tokens"
+        : "rooms",
 );
 
 function onNavSelect(tab: NavTab): void {
@@ -956,8 +975,15 @@ function onNavSelect(tab: NavTab): void {
     sheetOpen.value = false;
     screen.value = "lounge";
     void refreshCatalogQuiet();
+  } else if (tab === "myshows") {
+    stopTopupPolling();
+    sheetOpen.value = false;
+    screen.value = "myshows";
+    void refreshCatalogQuiet();
   } else if (screen.value !== "topup") {
-    void openTopup(screen.value === "lounge" ? "lounge" : "profiles");
+    void openTopup(
+      screen.value === "lounge" ? "lounge" : screen.value === "myshows" ? "myshows" : "profiles",
+    );
   }
 }
 
@@ -969,6 +995,14 @@ async function openLoungeProfile(profileId: string): Promise<void> {
     profile = profiles.value.find((p) => p.id === profileId);
   }
   if (profile) openProfile(profile);
+}
+
+/** D124 My Shows row: open that exact bought video; Back returns to My Shows. */
+function openMyShow(video: CatalogVideo): void {
+  roomReturn = "myshows";
+  selectedProfile.value =
+    profiles.value.find((p) => p.id === video.profileId) ?? selectedProfile.value;
+  openVideo(video);
 }
 
 function backToProfiles(): void {
@@ -1067,6 +1101,19 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     @boost-resumed="loungeBoostResume = null"
     @buy-pass="openPassConfirm('lounge')"
     @auth-expired="goReopen"
+  />
+
+  <!-- D124 My Shows: bought shows + time left (catalog-derived) -->
+  <MyShowsView
+    v-else-if="screen === 'myshows'"
+    :videos="videos"
+    :profiles="profiles"
+    :pass="passInfo"
+    :member-until="memberUntil"
+    :error="catalogError"
+    @open="openMyShow"
+    @browse="onNavSelect('rooms')"
+    @retry="onCatalogRetry"
   />
 
   <!-- D100/D105: closed room (Off Show, nothing openable): full profile with

@@ -91,6 +91,11 @@ interface CatalogVideo {
   state: string;
   startedAt: number | null;
   expiresAt: number | null;
+  /** D124 My Shows: individually bought (own entitlement), as opposed to
+   * pass/membership coverage folded into state/expiresAt above. */
+  owned: boolean;
+  /** Own entitlement expiry; null while owned but window not started. */
+  ownedExpiresAt: number | null;
   positionSec: number;
   logoWidthPct: number;
   logoHeightPct: number;
@@ -189,6 +194,8 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
       label: isContentLabel(v.label) ? v.label : null,
       createdAt: v.created_at,
       state: member || pass ? "active" : (st?.state ?? "locked"),
+      owned: st?.state === "active",
+      ownedExpiresAt: st?.state === "active" ? st.expiresAt : null,
       startedAt: st?.startedAt ?? null,
       expiresAt: member
         ? user.member_until
@@ -305,6 +312,8 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
       user.pass_until,
       now,
     ),
+    // D124: membership banner on My Shows (null = no active membership).
+    memberUntil: user.member_until > now ? user.member_until : null,
     balanceMmk: user.balance_mmk,
     paymentInfo,
   });

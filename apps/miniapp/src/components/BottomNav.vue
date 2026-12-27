@@ -3,18 +3,19 @@ import Icon from "./Icon.vue";
 import { hapticSelection } from "../telegram";
 
 /**
- * D115 bottom nav (owner picked option A): Rooms / Lounge / Tokens.
+ * D115 bottom nav (owner picked option A), D124 adds My Shows: Rooms / Lounge / My Shows / Tokens.
  * Top-level destinations only — App hides it inside rooms and payment
  * flows so the stage and the wall keep the whole screen.
  */
-export type NavTab = "rooms" | "lounge" | "tokens";
+export type NavTab = "rooms" | "lounge" | "myshows" | "tokens";
 
 defineProps<{ active: NavTab }>();
 const emit = defineEmits<{ select: [tab: NavTab] }>();
 
-const TABS: { id: NavTab; label: string; icon: "home" | "sparkles" | "wallet" }[] = [
+const TABS: { id: NavTab; label: string; icon: "home" | "sparkles" | "ticket" | "wallet" }[] = [
   { id: "rooms", label: "Rooms", icon: "home" },
   { id: "lounge", label: "Lounge", icon: "sparkles" },
+  { id: "myshows", label: "My Shows", icon: "ticket" },
   { id: "tokens", label: "Tokens", icon: "wallet" },
 ];
 
@@ -113,7 +114,8 @@ function pick(tab: NavTab): void {
 }
 
 .nav-label {
-  font-size: 13px;
+  font-size: 12px;
+  white-space: nowrap;
   font-weight: 800;
   line-height: 1.2;
 }

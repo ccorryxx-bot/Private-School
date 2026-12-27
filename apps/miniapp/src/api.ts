@@ -72,6 +72,10 @@ export interface CatalogVideo {
   state: UserVideoState;
   startedAt: number | null;
   expiresAt: number | null;
+  /** D124 My Shows: individually bought (own entitlement), vs pass/membership
+   * coverage folded into state/expiresAt. Absent on older workers. */
+  owned?: boolean;
+  ownedExpiresAt?: number | null;
   positionSec: number;
   /** Per-video AV-LIVE glass logo size (% of player stage, 0010); absent on older workers. */
   logoWidthPct?: number;
@@ -138,6 +142,8 @@ export interface CatalogResult {
   videos: CatalogVideo[];
   /** D120; absent on older workers. */
   pass?: PassInfo;
+  /** D124 membership expiry for the My Shows banner; null/absent = none. */
+  memberUntil?: number | null;
   profiles: ProfileGroup[];
   /** D62: the server decides On Show. false = feature off (all rooms open, no On Show UI); absent = older server. */
   onShowEnabled?: boolean;
