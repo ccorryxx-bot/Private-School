@@ -78,6 +78,8 @@ export interface AdminProfile {
   /** D82: relative URL of the Last Show background, or null. */
   bgUrl: string | null;
   label: ContentLabel | null;
+  /** D119 daily showtime (minutes after midnight Asia/Yangon); null = no schedule. */
+  showtimeMin: number | null;
   sortOrder: number;
   createdAt: number;
 }
@@ -246,6 +248,17 @@ export function createProfile(
   return apiJson<{ profile: AdminProfile }>("/admin/profiles", {
     method: "POST",
     body: JSON.stringify({ name, ...(label ? { label } : {}), ...(preProfile ? { preProfile: true } : {}) }),
+  });
+}
+
+/** D119: set/clear a profile's daily showtime (minutes after midnight Asia/Yangon). */
+export function setProfileShowtime(
+  profileId: string,
+  showtimeMin: number | null,
+): Promise<{ profile: AdminProfile }> {
+  return apiJson(`/admin/profiles/${encodeURIComponent(profileId)}/showtime`, {
+    method: "PATCH",
+    body: JSON.stringify({ showtimeMin }),
   });
 }
 

@@ -18,6 +18,7 @@ import {
   profilePicAbsUrl,
   renameVideo,
   setFsOrientation,
+  setProfileShowtime,
   setAccess,
   retryJob,
   setPublished,
@@ -323,6 +324,10 @@ const selectedProfile = computed<AdminProfile | null>(
 // Upload tag follows the selected profile: its label when set, else Classic.
 watch(selectedProfile, (p) => {
   videoLabel.value = p?.label ?? "classic";
+  showtimeInput.value =
+    p?.showtimeMin === null || p?.showtimeMin === undefined
+      ? ""
+      : `${String(Math.floor(p.showtimeMin / 60)).padStart(2, "0")}:${String(p.showtimeMin % 60).padStart(2, "0")}`;
 });
 
 const priceLabel = computed(() => {
@@ -664,6 +669,37 @@ async function onReplacePic(event: Event) {
 
 // D82: Last Show background of the selected profile (auto resized, replaces at once).
 const bgInput = ref<HTMLInputElement | null>(null);
+
+// D119: daily showtime of the selected profile (Asia/Yangon HH:MM, clearable).
+const showtimeInput = ref("");
+
+async function saveShowtime(clear = false) {
+  const id = selectedProfileId.value;
+  if (!id || profileBusy.value) return;
+  let showtimeMin: number | null = null;
+  if (!clear) {
+    const match = /^(\d{2}):(\d{2})$/.exec(showtimeInput.value);
+    if (!match) {
+      profileErr.value = "Showtime အချိန် ရွေးပါ (သို့) Clear နှိပ်ပါ";
+      return;
+    }
+    showtimeMin = Number(match[1]) * 60 + Number(match[2]);
+  }
+  profileErr.value = "";
+  profileMsg.value = "";
+  profileBusy.value = true;
+  try {
+    mergeProfile((await setProfileShowtime(id, showtimeMin)).profile);
+    profileMsg.value =
+      showtimeMin === null
+        ? "Showtime ဖျက်ပြီးပြီ"
+        : `Showtime ${showtimeInput.value} (နေ့တိုင်း) သိမ်းပြီးပြီ`;
+  } catch (err) {
+    if (!handle401(err)) profileErr.value = humanError(err);
+  } finally {
+    profileBusy.value = false;
+  }
+}
 
 async function setBackground(getFile: () => Promise<File>) {
   const id = selectedProfileId.value;
@@ -1559,6 +1595,33 @@ onUnmounted(() => {
             <button type="button" class="btn btn-secondary btn-small" :disabled="profileBusy || uploading" @click="bgInput?.click()">ဖိုင်ရွေး</button>
           </div>
           <input ref="bgInput" type="file" accept="image/*" hidden @change="onBgPicked" />
+        </div>
+
+        <div v-if="selectedProfile" class="field" style="margin-top: 16px">
+          <label for="profile-showtime">Showtime (နေ့တိုင်း · Asia/Yangon)</label>
+          <div class="pic-tools">
+            <input
+              id="profile-showtime"
+              v-model="showtimeInput"
+              class="input"
+              type="time"
+              :disabled="profileBusy"
+              style="max-width: 160px"
+            />
+            <button type="button" class="btn btn-secondary btn-small" :disabled="profileBusy || !showtimeInput" @click="saveShowtime()">
+              သိမ်းမယ်
+            </button>
+            <button
+              v-if="selectedProfile.showtimeMin !== null"
+              type="button"
+              class="btn btn-secondary btn-small"
+              :disabled="profileBusy"
+              @click="saveShowtime(true)"
+            >
+              Clear
+            </button>
+          </div>
+          <span class="hint">Lounge မှာ countdown ပေါ်ပြီး Remind Me နှိပ်ထားသူတွေကို bot က အကြောင်းကြားမယ်။ မသတ်မှတ်ရင် ဘာမှမပေါ်ပါ။</span>
         </div>
 
         <div class="field" style="margin-top: 16px">

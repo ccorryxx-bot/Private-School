@@ -25,6 +25,7 @@ import {
 import { notifyTopupDecided } from "../bot/handlers";
 import { adminSessionSecret } from "../lib/secrets";
 import { profilePicUrl } from "../lib/profile-pic";
+import { isValidShowtimeMin } from "../lib/showtime";
 import { getOnShowSettings, parseOnShowSettingsInput, updateOnShowSettings } from "../lib/onshow";
 import { getPaymentInfo, parsePaymentInfoInput, updatePaymentInfo } from "../lib/settings";
 import {
@@ -109,6 +110,7 @@ interface ProfileRow {
   mark_key: string | null;
   bg_key: string | null;
   is_pre: number;
+  showtime_min: number | null;
 }
 
 interface JobRow {
@@ -126,7 +128,7 @@ interface JobRow {
 
 const VIDEO_COLS =
   "id, title, price, currency, duration_sec, preview_sec, preview_bytes, full_key, blur_key, poster_key, profile_id, label, is_published, created_at, logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct, wm_opacity, wm_logo_pct, wm_url_pct, clip_start_sec, clip_len_sec, clip_key, fs_orientation, access, ai_declared_at, ticket_tokens, kind";
-const PROFILE_COLS = "id, name, pic_key, mark_key, bg_key, is_pre, label, sort_order, created_at";
+const PROFILE_COLS = "id, name, pic_key, mark_key, bg_key, is_pre, label, sort_order, created_at, showtime_min";
 
 /** Optional `label` body field (0009): absent/empty = NULL, anything else must be a known label. */
 function parseLabelInput(body: Record<string, unknown>): ContentLabel | null {
@@ -226,6 +228,8 @@ function toProfileDto(profile: ProfileRow): Record<string, unknown> {
     bgUrl: profilePicUrl(profile.id, profile.bg_key, "profile-bg"),
     isPre: profile.is_pre === 1,
     label: isContentLabel(profile.label) ? profile.label : null,
+    // D119: daily showtime (minutes after midnight Asia/Yangon) or null.
+    showtimeMin: profile.showtime_min ?? null,
     sortOrder: profile.sort_order,
     createdAt: profile.created_at,
   };
@@ -1409,6 +1413,41 @@ async function handleCreateProfile(req: Request, env: Env, now: number): Promise
 }
 
 /**
+ * PATCH /admin/profiles/:id/showtime {showtimeMin: number|null} — D119
+ * daily showtime (minutes after midnight Asia/Yangon); null clears the
+ * schedule and drops its unsent reminders so a later re-set starts clean.
+ */
+async function handlePatchProfileShowtime(
+  req: Request,
+  env: Env,
+  now: number,
+  rawId: string,
+): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const id = paramId(rawId);
+  if (!PROFILE_ID_RE.test(id)) throw new HttpError(404, "not_found");
+  const body = await readJson(req);
+  if (!("showtimeMin" in body)) throw new HttpError(400, "bad_showtime");
+  const raw = body.showtimeMin;
+  if (raw !== null && !isValidShowtimeMin(raw)) throw new HttpError(400, "bad_showtime");
+
+  const profile = await getProfile(env, id);
+  if (!profile) throw new HttpError(404, "not_found");
+
+  const statements = [
+    env.DB.prepare("UPDATE profiles SET showtime_min = ?1 WHERE id = ?2").bind(raw, id),
+  ];
+  if (raw === null) {
+    statements.push(
+      env.DB.prepare("DELETE FROM show_reminders WHERE profile_id = ?1 AND sent_at IS NULL").bind(id),
+    );
+  }
+  await env.DB.batch(statements);
+  const updated = await getProfile(env, id);
+  return json({ profile: updated ? toProfileDto(updated) : null });
+}
+
+/**
  * PUT /admin/profiles/:id/pic — multipart `file`, image types only, ≤5MB.
  * Worker-proxied (a pic is far under the request-size ceiling, and this
  * avoids depending on S3 presign config for a thumbnail). The R2 key carries
@@ -1941,6 +1980,12 @@ export async function handleAdmin(
   if (seg[0] === "admin" && seg.length === 2 && seg[1] === "profiles") {
     if (method === "GET") return handleListProfiles(req, env, now);
     if (method === "POST") return handleCreateProfile(req, env, now);
+  }
+  if (
+    seg[0] === "admin" && seg.length === 4 && seg[1] === "profiles" && seg[3] === "showtime" &&
+    method === "PATCH"
+  ) {
+    return handlePatchProfileShowtime(req, env, now, seg[2] ?? "");
   }
   if (
     seg[0] === "admin" && seg.length === 4 && seg[1] === "profiles" && seg[3] === "pic" &&

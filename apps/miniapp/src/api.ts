@@ -622,6 +622,23 @@ export interface LoungeTonight {
   picUrl: string | null;
   kind: "on-show" | "ticket" | "pick";
   ticketTokens: number | null;
+  /** D119 daily showtime (minutes after midnight Asia/Yangon); null = no schedule. */
+  showtimeMin: number | null;
+  /** Next occurrence epoch second; null when unscheduled. */
+  startsAt: number | null;
+  remindSet: boolean;
+}
+
+/** D119 Countdown Hero: soonest upcoming scheduled show. */
+export interface LoungeNextShow {
+  profileId: string;
+  name: string;
+  picUrl: string | null;
+  kind: "on-show" | "ticket";
+  ticketTokens: number | null;
+  showtimeMin: number;
+  startsAt: number;
+  remindSet: boolean;
 }
 
 export interface LoungeActivity {
@@ -652,6 +669,7 @@ export interface LoungePoll {
 
 export interface LoungeData {
   tonight: LoungeTonight[];
+  nextShow: LoungeNextShow | null;
   activity: LoungeActivity[];
   poll: LoungePoll;
 }
@@ -672,6 +690,16 @@ export function superVoteLoungePoll(
   profileId: string,
 ): Promise<{ poll: LoungePoll; balanceMmk: number }> {
   return apiJson("/api/lounge/poll/super-vote", {
+    method: "POST",
+    body: JSON.stringify({ profileId }),
+  });
+}
+
+/** D119: toggle the bot reminder for a profile's next showtime occurrence. */
+export function remindLoungeShow(
+  profileId: string,
+): Promise<{ remindSet: boolean; startsAt: number }> {
+  return apiJson("/api/lounge/remind", {
     method: "POST",
     body: JSON.stringify({ profileId }),
   });

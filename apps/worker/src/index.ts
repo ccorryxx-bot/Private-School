@@ -12,7 +12,9 @@ import {
 } from "./routes/comments";
 import { handleCreateTopup, handleTip, handleTopupState, handleWallet, TOPUP_STATE_ROUTE_RE } from "./routes/wallet";
 import { handleFirstAccess, handleLoveNote } from "./routes/offshow";
-import { handleLounge, handleLoungePollVote, handleLoungeSuperVote } from "./routes/lounge";
+import { handleLounge, handleLoungePollVote, handleLoungeRemind, handleLoungeSuperVote } from "./routes/lounge";
+import { createTgApi } from "./bot/tg-api";
+import { dispatchShowReminders } from "./lib/showtime";
 import {
   EXTRA_LIST_ROUTE_RE,
   EXTRA_PHOTO_FULL_ROUTE_RE,
@@ -71,6 +73,7 @@ const routes: Record<string, Handler> = {
   "GET /api/lounge": handleLounge,
   "POST /api/lounge/poll/vote": handleLoungePollVote,
   "POST /api/lounge/poll/super-vote": handleLoungeSuperVote,
+  "POST /api/lounge/remind": handleLoungeRemind,
   "GET /api/wallet": handleWallet,
   "POST /api/stars/orders": handleCreateStarOrder,
   "POST /api/progress": handleProgress,
@@ -218,6 +221,18 @@ export default {
       if (result !== "idle") console.log("queue_retry", result);
     } catch (err) {
       console.error("queue_retry_error", err instanceof Error ? err.message.slice(0, 200) : "unknown");
+    }
+    try {
+      // D119: showtime reminders due in this cron window (claim-first, no duplicates).
+      const reminders = await dispatchShowReminders(
+        env.DB,
+        createTgApi(env.BOT_TOKEN),
+        Math.floor(Date.now() / 1000),
+        env.MINI_APP_URL,
+      );
+      if (reminders.claimed > 0) console.log("show_reminders", JSON.stringify(reminders));
+    } catch (err) {
+      console.error("show_reminder_error", err instanceof Error ? err.message.slice(0, 200) : "unknown");
     }
     try {
       const removed = await purgeClientEvents(env, Math.floor(Date.now() / 1000));

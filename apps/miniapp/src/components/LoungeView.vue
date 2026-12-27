@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import TokenCoin from "./TokenCoin.vue";
 import Icon from "./Icon.vue";
 import {
   absUrl,
   fetchLounge,
+  remindLoungeShow,
   superVoteLoungePoll,
   voteLoungePoll,
   ApiError,
@@ -16,6 +17,8 @@ import { hapticError, hapticSuccess } from "../telegram";
 
 /**
  * D115 Lounge screen: Tonight board, anonymized Activity, Daily Poll.
+ * D119: Countdown Hero (owner mockup A) on top of Tonight when an
+ * admin-set showtime exists, with a bot-reminder toggle.
  * English copy (owner call). Every number here is real server data —
  * a quiet day shows 0% and an empty activity card, never invented life.
  */
@@ -171,6 +174,86 @@ const goalPct = computed(() => {
 function initial(name: string): string {
   return [...name][0] ?? "?";
 }
+
+/** D119 Countdown Hero tick (1s, cleaned up on unmount). */
+const nowSec = ref(Math.floor(Date.now() / 1000));
+let tickTimer: ReturnType<typeof setInterval> | null = null;
+let reloadedForStartsAt: number | null = null;
+const reminding = ref(false);
+const remindError = ref<string | null>(null);
+
+onMounted(() => {
+  tickTimer = setInterval(() => {
+    nowSec.value = Math.floor(Date.now() / 1000);
+    const next = data.value?.nextShow;
+    // Show just started: reload once so the hero rolls to the next show.
+    if (next && next.startsAt <= nowSec.value && reloadedForStartsAt !== next.startsAt) {
+      reloadedForStartsAt = next.startsAt;
+      void load();
+    }
+  }, 1000);
+});
+
+onUnmounted(() => {
+  if (tickTimer !== null) clearInterval(tickTimer);
+  tickTimer = null;
+});
+
+const countdownText = computed(() => {
+  const next = data.value?.nextShow;
+  if (!next) return "";
+  const left = Math.max(0, next.startsAt - nowSec.value);
+  const h = Math.floor(left / 3600);
+  const m = Math.floor((left % 3600) / 60);
+  const sec = left % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`
+    : `${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
+});
+
+/** "9:00 PM" label for a showtime minute (Asia/Yangon wall clock). */
+function showtimeLabel(showtimeMin: number): string {
+  const h24 = Math.floor(showtimeMin / 60);
+  const minute = showtimeMin % 60;
+  const suffix = h24 < 12 ? "AM" : "PM";
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(minute).padStart(2, "0")} ${suffix}`;
+}
+
+async function toggleRemind(): Promise<void> {
+  const next = data.value?.nextShow;
+  if (!data.value || !next || reminding.value) return;
+  const before = next.remindSet;
+  reminding.value = true;
+  remindError.value = null;
+  // Optimistic flip (hero + tonight row), rolled back on error.
+  const apply = (value: boolean) => {
+    if (!data.value?.nextShow) return;
+    data.value = {
+      ...data.value,
+      nextShow: { ...data.value.nextShow, remindSet: value },
+      tonight: data.value.tonight.map((t) =>
+        t.profileId === next.profileId ? { ...t, remindSet: value } : t,
+      ),
+    };
+  };
+  apply(!before);
+  try {
+    const res = await remindLoungeShow(next.profileId);
+    apply(res.remindSet);
+    hapticSuccess();
+  } catch (err) {
+    apply(before);
+    if (err instanceof ApiError && err.code === "auth_expired") {
+      emit("authExpired");
+      return;
+    }
+    remindError.value = "Reminder did not go through. Try again.";
+    hapticError();
+  } finally {
+    reminding.value = false;
+  }
+}
 </script>
 
 <template>
@@ -205,6 +288,30 @@ function initial(name: string): string {
       <!-- Tonight board -->
       <section class="lcard">
         <h2 class="lcard-title">TONIGHT</h2>
+        <!-- D119 Countdown Hero (mockup A): only when a showtime is set. -->
+        <div v-if="data.nextShow" class="hero">
+          <span class="avatar hero-avatar">
+            <img v-if="data.nextShow.picUrl" :src="absUrl(data.nextShow.picUrl)" :alt="data.nextShow.name" />
+            <span v-else>{{ initial(data.nextShow.name) }}</span>
+          </span>
+          <div class="hero-name">{{ data.nextShow.name }}</div>
+          <div class="hero-sub">Next show starts in</div>
+          <div class="hero-countdown">{{ countdownText }}</div>
+          <div class="hero-when">
+            {{ showtimeLabel(data.nextShow.showtimeMin) }} ·
+            {{ data.nextShow.kind === "ticket" ? `Ticket Show · ${data.nextShow.ticketTokens} tk` : "Paid Show" }}
+          </div>
+          <button
+            type="button"
+            class="remind-btn"
+            :class="{ set: data.nextShow.remindSet }"
+            :disabled="reminding"
+            @click="toggleRemind"
+          >
+            {{ data.nextShow.remindSet ? "✓ Reminder Set" : "🔔 Remind Me" }}
+          </button>
+          <p v-if="remindError" class="vote-error">{{ remindError }}</p>
+        </div>
         <p v-if="data.tonight.length === 0" class="quiet">No rooms on show right now. Check back tonight.</p>
         <button
           v-for="t in data.tonight"
@@ -225,6 +332,7 @@ function initial(name: string): string {
               <template v-else><span class="live-dot small" aria-hidden="true" />On Show now</template>
             </span>
           </span>
+          <span v-if="t.showtimeMin !== null" class="time-chip">🕘 {{ showtimeLabel(t.showtimeMin) }}</span>
           <span class="enter-pill">Enter ›</span>
         </button>
       </section>
@@ -492,6 +600,91 @@ function initial(name: string): string {
   background: linear-gradient(135deg, #ec4899, #be185d);
   padding: 9px 15px;
   border-radius: 999px;
+}
+
+.hero {
+  text-align: center;
+  padding: 20px 18px 18px;
+  margin-bottom: 14px;
+  border-radius: 20px;
+  background: linear-gradient(150deg, rgba(236, 72, 153, 0.32), rgba(88, 28, 72, 0.55));
+  border: 2px solid #f472b6;
+}
+
+.hero-avatar {
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 8px;
+  font-size: 26px;
+}
+
+.hero-name {
+  font-size: 18px;
+  font-weight: 900;
+  line-height: 1.35;
+}
+
+.hero-sub {
+  margin-top: 2px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.hero-countdown {
+  margin: 4px 0 2px;
+  font-size: 38px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: #fbbf24;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.hero-when {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.remind-btn {
+  width: 100%;
+  min-height: 52px;
+  margin-top: 14px;
+  border: none;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #ec4899, #be185d);
+  color: #fff;
+  font-family: inherit;
+  font-size: 15.5px;
+  font-weight: 900;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 150ms var(--ease-out), opacity 150ms var(--ease-out);
+}
+
+.remind-btn:active {
+  transform: scale(0.98);
+}
+
+.remind-btn.set {
+  background: linear-gradient(135deg, #16a34a, #15803d);
+}
+
+.remind-btn:disabled {
+  opacity: 0.75;
+}
+
+.time-chip {
+  flex: none;
+  font-size: 12px;
+  font-weight: 900;
+  color: #fbbf24;
+  background: rgba(0, 0, 0, 0.55);
+  border: 2px solid rgba(251, 191, 36, 0.65);
+  padding: 4px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
 }
 
 .activity-row {

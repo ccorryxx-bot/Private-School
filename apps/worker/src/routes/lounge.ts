@@ -4,6 +4,7 @@ import { HttpError, json, readJson } from "../lib/http";
 import { ensurePollWinner, loungeDay } from "../lib/lounge";
 import { onShowStatements, onShowViewFromResults } from "../lib/onshow";
 import { profilePicUrl } from "../lib/profile-pic";
+import { nextShowOccurrence, yangonDay } from "../lib/showtime";
 import { debitTokens } from "../lib/wallet";
 
 export { loungeDay } from "../lib/lounge";
@@ -12,8 +13,7 @@ export { loungeDay } from "../lib/lounge";
  * D115 Lounge: the non-video destination behind the bottom nav.
  * Three real-data cards, no invented numbers:
  *  - Tonight: this viewer's On Show rooms (server decision, D62) plus
- *    Ticket Show profiles. There is no schedule field in the schema, so
- *    nothing here claims a start time that does not exist.
+ *    Ticket Show profiles, with admin-set showtimes when they exist (D119).
  *  - Activity: anonymized events from the last 7 days (unlocks, tickets,
  *    tips, new extras). Never a username, tg id or amount, and never the
  *    viewer's own actions — it exists to feel other people, not yourself.
@@ -23,6 +23,9 @@ export { loungeDay } from "../lib/lounge";
  * D116 Super Vote (owner picked B Boost My Pick): 5 tk buys +5 votes for
  * the viewer's pick, max 4/day. Yesterday's winner is pinned into every
  * viewer's On Show set today ("Tonight's Pick") — see lib/lounge.ts.
+ * D119 Showtime: admin-set daily showtimes ride the Tonight board (time
+ * chip + nextShow Countdown Hero) and users can arm a bot reminder for
+ * the next occurrence. No schedule set = no times shown, board unchanged.
  */
 
 export const LOUNGE_ACTIVITY_LIMIT = 8;
@@ -39,6 +42,7 @@ interface ProfileRow {
   name: string;
   pic_key: string | null;
   ticket_tokens: number | null;
+  showtime_min: number | null;
 }
 
 interface ActivityRow {
@@ -54,7 +58,7 @@ interface PollOptionRow extends ProfileRow {
 }
 
 const PROFILES_SQL = `
-  SELECT p.id, p.name, p.pic_key,
+  SELECT p.id, p.name, p.pic_key, p.showtime_min,
          MIN(CASE WHEN v.kind = 'room' THEN v.ticket_tokens END) AS ticket_tokens
     FROM profiles p
     JOIN videos v ON v.profile_id = p.id AND v.is_published = 1 AND v.kind = 'room'
@@ -106,7 +110,7 @@ const ACTIVITY_SQLS: readonly string[] = [
 
 const POLL_OPTIONS_SQL = `
   SELECT o.profile_id AS id, p.name, p.pic_key, o.position,
-         NULL AS ticket_tokens,
+         NULL AS ticket_tokens, NULL AS showtime_min,
          (SELECT COUNT(*) FROM lounge_poll_votes vv
            WHERE vv.day = o.day AND vv.profile_id = o.profile_id)
          + COALESCE((SELECT SUM(b.votes) FROM lounge_poll_boosts b
@@ -169,6 +173,9 @@ export async function handleLounge(req: Request, env: Env, now: number): Promise
     env.DB.prepare(POLL_OPTIONS_SQL).bind(day),
     env.DB.prepare("SELECT profile_id FROM lounge_poll_votes WHERE day = ?1 AND tg_id = ?2").bind(day, tgId),
     env.DB.prepare("SELECT COUNT(*) AS n FROM lounge_poll_boosts WHERE day = ?1 AND tg_id = ?2").bind(day, tgId),
+    env.DB.prepare(
+      "SELECT profile_id, day FROM show_reminders WHERE tg_id = ?1 AND day IN (?2, ?3)",
+    ).bind(tgId, day, yangonDay(now + 24 * 3600)),
     ...onShowStatements(env.DB, tgId, now),
   ]);
 
@@ -183,7 +190,12 @@ export async function handleLounge(req: Request, env: Env, now: number): Promise
   const myVote =
     ((results[base + 1]?.results as { profile_id: string }[] | undefined)?.[0]?.profile_id) ?? null;
   const myBoosts = ((results[base + 2]?.results as { n: number }[] | undefined)?.[0]?.n) ?? 0;
-  const onShow = onShowViewFromResults(results, base + 3);
+  const myReminders = new Set(
+    ((results[base + 3]?.results as { profile_id: string; day: string }[] | undefined) ?? []).map(
+      (r) => `${r.day}:${r.profile_id}`,
+    ),
+  );
+  const onShow = onShowViewFromResults(results, base + 4);
   void user;
 
   // Poll options are On Show pool rooms only: the winner must be pinnable
@@ -197,7 +209,17 @@ export async function handleLounge(req: Request, env: Env, now: number): Promise
   }
 
   const byId = new Map(profiles.map((p) => [p.id, p]));
-  const tonight: unknown[] = [];
+  // D119: showtime fields for one profile; all null/false when unscheduled.
+  const showtimeOf = (p: ProfileRow) => {
+    if (p.showtime_min === null) return { showtimeMin: null, startsAt: null, remindSet: false };
+    const occ = nextShowOccurrence(p.showtime_min, now);
+    return {
+      showtimeMin: p.showtime_min,
+      startsAt: occ.startsAt,
+      remindSet: myReminders.has(`${occ.day}:${p.id}`),
+    };
+  };
+  const tonight: Record<string, unknown>[] = [];
   // A profile with both a paid room and a Ticket Show appears once, as the
   // Ticket Show (the stronger call to action).
   const ticketIds = new Set(profiles.filter((p) => p.ticket_tokens !== null).map((p) => p.id));
@@ -211,6 +233,7 @@ export async function handleLounge(req: Request, env: Env, now: number): Promise
           picUrl: profilePicUrl(p.id, p.pic_key),
           kind: p.id === onShow.pinnedId ? "pick" : "on-show",
           ticketTokens: null,
+          ...showtimeOf(p),
         });
       }
     }
@@ -226,6 +249,7 @@ export async function handleLounge(req: Request, env: Env, now: number): Promise
         picUrl: profilePicUrl(p.id, p.pic_key),
         kind: "pick",
         ticketTokens: p.ticket_tokens,
+        ...showtimeOf(p),
       });
     }
   }
@@ -237,12 +261,32 @@ export async function handleLounge(req: Request, env: Env, now: number): Promise
         picUrl: profilePicUrl(p.id, p.pic_key),
         kind: "ticket",
         ticketTokens: p.ticket_tokens,
+        ...showtimeOf(p),
       });
+    }
+  }
+
+  // D119 Countdown Hero: soonest upcoming scheduled profile (any room,
+  // not only tonight's set); ties keep board order. Null = no schedule.
+  let nextShow: Record<string, unknown> | null = null;
+  for (const p of profiles) {
+    if (p.showtime_min === null) continue;
+    const fields = showtimeOf(p);
+    if (nextShow === null || (fields.startsAt as number) < (nextShow.startsAt as number)) {
+      nextShow = {
+        profileId: p.id,
+        name: p.name,
+        picUrl: profilePicUrl(p.id, p.pic_key),
+        kind: p.ticket_tokens !== null ? "ticket" : "on-show",
+        ticketTokens: p.ticket_tokens,
+        ...fields,
+      };
     }
   }
 
   return json({
     tonight,
+    nextShow,
     activity: activity.map((a) => ({
       kind: a.kind,
       profileId: a.profile_id,
@@ -348,4 +392,50 @@ export async function handleLoungeSuperVote(req: Request, env: Env, now: number)
       mineRow?.my_boosts ?? 0,
     ),
   });
+}
+
+/**
+ * POST /api/lounge/remind { profileId } — toggle the bot reminder for the
+ * profile's next showtime occurrence. An already-sent reminder cannot be
+ * unset (it already arrived); it reports remindSet true until the next
+ * occurrence day rolls over.
+ */
+export async function handleLoungeRemind(req: Request, env: Env, now: number): Promise<Response> {
+  const body = await readJson(req, 1024);
+  const profileId = typeof body.profileId === "string" ? body.profileId : "";
+  if (!profileId || profileId.length > 64) throw new HttpError(400, "bad_profile");
+
+  const { user } = await requireUser(req, env, now);
+  const profile = await env.DB.prepare(
+    "SELECT id, showtime_min FROM profiles WHERE id = ?1 AND is_pre = 0",
+  )
+    .bind(profileId)
+    .first<{ id: string; showtime_min: number | null }>();
+  if (!profile) throw new HttpError(404, "not_found");
+  if (profile.showtime_min === null) throw new HttpError(400, "no_showtime");
+
+  const occ = nextShowOccurrence(profile.showtime_min, now);
+  const existing = await env.DB.prepare(
+    "SELECT sent_at FROM show_reminders WHERE day = ?1 AND tg_id = ?2 AND profile_id = ?3",
+  )
+    .bind(occ.day, user.tg_id, profileId)
+    .first<{ sent_at: number | null }>();
+
+  if (existing && existing.sent_at === null) {
+    await env.DB.prepare(
+      "DELETE FROM show_reminders WHERE day = ?1 AND tg_id = ?2 AND profile_id = ?3 AND sent_at IS NULL",
+    )
+      .bind(occ.day, user.tg_id, profileId)
+      .run();
+    return json({ remindSet: false, startsAt: occ.startsAt });
+  }
+  if (!existing) {
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO show_reminders (day, tg_id, profile_id, created_at, sent_at)
+       VALUES (?1, ?2, ?3, ?4, NULL)`,
+    )
+      .bind(occ.day, user.tg_id, profileId, now)
+      .run();
+  }
+  return json({ remindSet: true, startsAt: occ.startsAt });
 }
