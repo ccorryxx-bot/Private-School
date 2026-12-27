@@ -1,22 +1,25 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import Icon from "./Icon.vue";
 import TokenCoin from "./TokenCoin.vue";
 import { fetchMoreLive, type MoreLiveModel } from "../api";
 import { balanceTokens } from "../lib/tokens";
-import { fallbackGradient, formatViewers, initialOf } from "../lib/moreLive";
+import { MORE_PLAYER_ORIGIN, fallbackGradient, formatViewers, initialOf, morePlayerUrl } from "../lib/moreLive";
 import { hapticSelection, openExternal } from "../telegram";
 
 /**
  * D135 More tab (owner mockup A Live Grid): ~20 third-party live rooms —
  * real preview, username, viewers, LIVE badge — refreshed every minute
- * while open so the faces rotate. Non-commercial alive-feel only: a tap
- * opens the room externally on Stripchat; there is no tip box, no chat
- * and no in-app third-party video here. A failed refresh keeps the last
- * good grid; a failed first load shows an honest retry, never fake models.
+ * while open so the faces rotate. Non-commercial alive-feel only: no tip
+ * box, no chat, no commission. D136: a tap opens the room IN-APP (owner
+ * call — external browser broke the flow) via the platform's official
+ * Player widget iframe, strict to the tapped model, with a visible
+ * "Open on Stripchat" external fallback so nobody is stuck on a blank
+ * frame. A failed refresh keeps the last good grid; a failed first load
+ * shows an honest retry, never fake models.
  */
 defineProps<{ balanceMmk: number }>();
-const emit = defineEmits<{ topup: []; authExpired: [] }>();
+const emit = defineEmits<{ topup: []; authExpired: []; room: [open: boolean] }>();
 
 const REFRESH_MS = 60_000;
 
@@ -63,15 +66,78 @@ onMounted(() => {
   void load();
   timer = window.setInterval(() => void load(), REFRESH_MS);
   document.addEventListener("visibilitychange", onVisibility);
+  window.addEventListener("message", onPlayerMessage);
 });
 onBeforeUnmount(() => {
   if (timer !== null) window.clearInterval(timer);
+  clearStuckTimer();
   document.removeEventListener("visibilitychange", onVisibility);
+  window.removeEventListener("message", onPlayerMessage);
+  if (selected.value) emit("room", false);
 });
+
+// --- D136 in-app room -----------------------------------------------------
+// The room lives inside this component so the grid (models, broken-preview
+// set, scroll) survives the trip; App hides the bottom nav while it is open.
+const selected = ref<MoreLiveModel | null>(null);
+const playerUrl = computed(() => (selected.value ? morePlayerUrl(selected.value.username) : null));
+/** Widget proved itself via postMessage ready/play — not just iframe load. */
+const playerReady = ref(false);
+/** No ready/play within the window: show the trouble note + fallback. */
+const playerStuck = ref(false);
+let stuckTimer: number | null = null;
+let gridScrollY = 0;
+
+function clearStuckTimer(): void {
+  if (stuckTimer !== null) window.clearTimeout(stuckTimer);
+  stuckTimer = null;
+}
 
 function openRoom(model: MoreLiveModel): void {
   hapticSelection();
-  openExternal(model.url);
+  if (!morePlayerUrl(model.username)) {
+    // Username outside the validated charset — never build a player URL
+    // from it; the external room page is the safe path.
+    openExternal(model.url);
+    return;
+  }
+  gridScrollY = window.scrollY;
+  selected.value = model;
+  playerReady.value = false;
+  playerStuck.value = false;
+  emit("room", true);
+  void nextTick(() => window.scrollTo(0, 0));
+  clearStuckTimer();
+  stuckTimer = window.setTimeout(() => {
+    if (!playerReady.value) playerStuck.value = true;
+  }, 12_000);
+}
+
+function closeRoom(): void {
+  hapticSelection();
+  selected.value = null;
+  playerReady.value = false;
+  playerStuck.value = false;
+  clearStuckTimer();
+  emit("room", false);
+  void nextTick(() => window.scrollTo(0, gridScrollY));
+}
+
+function openExternalRoom(): void {
+  if (selected.value) openExternal(selected.value.url);
+}
+
+function onPlayerMessage(event: MessageEvent): void {
+  if (event.origin !== MORE_PLAYER_ORIGIN) return;
+  const data = event.data as { type?: string; playerId?: string; event?: string } | null;
+  if (!data || data.type !== "stripchat-player" || data.playerId !== "more-room") return;
+  if (data.event === "ready" || data.event === "play") {
+    playerReady.value = true;
+    playerStuck.value = false;
+    clearStuckTimer();
+  } else if (data.event === "error" && !playerReady.value) {
+    playerStuck.value = true;
+  }
 }
 
 function onPreviewError(model: MoreLiveModel): void {
@@ -85,6 +151,50 @@ function showPreview(model: MoreLiveModel): boolean {
 
 <template>
   <div class="screen more">
+    <!-- D136 in-app room: official Player widget + external fallback. -->
+    <template v-if="selected">
+      <header class="room-head">
+        <button type="button" class="back-btn" aria-label="Back to live grid" @click="closeRoom">
+          <Icon name="back" :size="22" />
+        </button>
+        <div class="room-title">
+          <span class="room-name">{{ selected.username }}</span>
+          <span class="room-meta">
+            <span class="live-badge room-live"><span class="live-dot" />LIVE</span>
+            <span>◉ {{ formatViewers(selected.viewers) }} watching</span>
+          </span>
+        </div>
+      </header>
+
+      <div class="player-wrap">
+        <iframe
+          v-if="playerUrl"
+          :key="playerUrl"
+          class="player-frame"
+          :src="playerUrl"
+          :title="`${selected.username} live`"
+          allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+          allowfullscreen
+          referrerpolicy="strict-origin-when-cross-origin"
+        />
+        <div v-if="!playerReady && !playerStuck" class="player-loading" aria-busy="true">
+          <span class="player-spinner" />
+          <span>Loading live room…</span>
+        </div>
+      </div>
+
+      <p v-if="playerStuck" class="player-stuck">
+        The live player is taking long to start. It may be blocked here — open the room directly
+        instead.
+      </p>
+
+      <button type="button" class="external-btn" @click="openExternalRoom">
+        Open on Stripchat ↗
+      </button>
+      <p class="more-foot">Back returns to the live grid.</p>
+    </template>
+
+    <template v-else>
     <header class="more-head">
       <div>
         <h1 class="more-title">More · Live Now</h1>
@@ -127,7 +237,7 @@ function showPreview(model: MoreLiveModel): boolean {
           :key="model.username"
           type="button"
           class="card"
-          :aria-label="`Watch ${model.username} live on Stripchat`"
+          :aria-label="`Watch ${model.username} live`"
           @click="openRoom(model)"
         >
           <span class="thumb" :style="{ background: fallbackGradient(model.username) }">
@@ -149,7 +259,8 @@ function showPreview(model: MoreLiveModel): boolean {
           </span>
         </button>
       </div>
-      <p class="more-foot">Tap a model to watch on Stripchat ↗</p>
+      <p class="more-foot">Tap a model to watch live</p>
+    </template>
     </template>
   </div>
 </template>
@@ -352,6 +463,137 @@ function showPreview(model: MoreLiveModel): boolean {
   touch-action: manipulation;
 }
 
+.room-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.back-btn {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: rgba(28, 28, 40, 0.92);
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  color: #fff;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.back-btn:active {
+  transform: scale(0.96);
+}
+
+.room-title {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.room-name {
+  font-size: 22px;
+  font-weight: 800;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.room-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.room-live {
+  position: static;
+}
+
+.player-wrap {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  border-radius: 18px;
+  overflow: hidden;
+  background: #000;
+}
+
+.player-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: none;
+}
+
+.player-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.player-spinner {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 4px solid rgba(255, 255, 255, 0.22);
+  border-top-color: #ff2d78;
+  animation: player-spin 0.9s linear infinite;
+}
+
+.player-stuck {
+  font-size: 15px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.82);
+  margin: 18px 2px 0;
+}
+
+.external-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 54px;
+  margin-top: 20px;
+  padding: 12px 22px;
+  border-radius: var(--radius-pill);
+  background: rgba(28, 28, 40, 0.92);
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  color: #fff;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.external-btn:active {
+  transform: scale(0.98);
+}
+
+@keyframes player-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 @keyframes live-pulse {
   50% {
     opacity: 0.35;
@@ -367,7 +609,8 @@ function showPreview(model: MoreLiveModel): boolean {
 @media (prefers-reduced-motion: reduce) {
   .live-dot,
   .skeleton,
-  .skeleton-line {
+  .skeleton-line,
+  .player-spinner {
     animation: none;
   }
 }

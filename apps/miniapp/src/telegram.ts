@@ -171,7 +171,7 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 /**
- * Open an external page (D135 More room tap). Telegram's openLink leaves
+ * Open an external page (D136 More room fallback). Telegram's openLink leaves
  * the mini app for the system browser / in-app browser; outside Telegram
  * (or on a client without it) fall back to window.open. Verify on device.
  */

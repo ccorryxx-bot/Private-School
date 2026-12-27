@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fallbackGradient, formatViewers, initialOf } from "../src/lib/moreLive";
+import { fallbackGradient, formatViewers, initialOf, morePlayerUrl } from "../src/lib/moreLive";
 
 describe("formatViewers (D135 mockup counts)", () => {
   it("formats like the mockup: raw under 1k, one-decimal k above", () => {
@@ -10,6 +10,21 @@ describe("formatViewers (D135 mockup counts)", () => {
     expect(formatViewers(12400)).toBe("12.4k");
     expect(formatViewers(Number.NaN)).toBe("0");
     expect(formatViewers(-5)).toBe("0");
+  });
+});
+
+describe("morePlayerUrl (D136 in-app room)", () => {
+  it("builds the official Player widget URL, strict to the tapped model", () => {
+    expect(morePlayerUrl("Mika_Chan")).toBe(
+      "https://creative.whitetrafsa.com/widgets/Player?modelName=Mika_Chan&strict=1&playerId=more-room",
+    );
+    expect(morePlayerUrl("a-b_c9")).toContain("modelName=a-b_c9");
+  });
+
+  it("rejects usernames outside the Worker-validated charset", () => {
+    for (const bad of ["", "a b", "a/b", "a?x=1", "a&strict=0", "../etc", "a.b", "é", "x".repeat(65)]) {
+      expect(morePlayerUrl(bad)).toBeNull();
+    }
   });
 });
 

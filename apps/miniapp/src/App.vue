@@ -139,6 +139,8 @@ const topupSheetOpen = ref(false);
 const catalogError = ref<string | null>(null);
 const selected = ref<CatalogVideo | null>(null);
 const sheetOpen = ref(false);
+/** D136: More in-app room open — bottom nav hides like inside other rooms. */
+const moreRoomOpen = ref(false);
 
 /* D99: where the top-up sheet was opened from. Closing it must return to
    exactly that state — the paywall only comes back if it was already up
@@ -954,7 +956,8 @@ function startTopupPolling(): void {
  * payment flows (offshow/player top-up returns) so nothing covers the stage. */
 const showBottomNav = computed(
   () =>
-    screen.value === "profiles" ||
+    !moreRoomOpen.value &&
+    (screen.value === "profiles" ||
     screen.value === "lounge" ||
     screen.value === "myshows" ||
     screen.value === "more" ||
@@ -962,7 +965,7 @@ const showBottomNav = computed(
       (topupReturn === "profiles" ||
         topupReturn === "lounge" ||
         topupReturn === "myshows" ||
-        topupReturn === "more")),
+        topupReturn === "more"))),
 );
 const navActive = computed<NavTab>(() =>
   screen.value === "lounge"
@@ -1148,6 +1151,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     :balance-mmk="balanceMmk"
     @topup="openTopup('more')"
     @auth-expired="goReopen"
+    @room="moreRoomOpen = $event"
   />
 
   <!-- D100/D105: closed room (Off Show, nothing openable): full profile with
