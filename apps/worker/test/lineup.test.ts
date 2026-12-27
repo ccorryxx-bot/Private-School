@@ -405,12 +405,12 @@ describe("rich broadcast (D131)", () => {
     newNames: ["Angel"],
     count: 3,
     bonusPercent: 100,
-    photoUrl: "https://api.example.test/poster/v1",
+    photoUrl: "https://api.example.test/profile-pic/r1?v=a",
     buttons: [[{ text: "🔥 Enter Show", web_app: { url: "https://app.example.test" } }]],
     rooms: [
-      { id: "r1", name: "Bunny", isNew: false, photoUrl: "https://api.example.test/poster/v1" },
+      { id: "r1", name: "Bunny", isNew: false, photoUrl: "https://api.example.test/profile-pic/r1?v=a" },
       { id: "r2", name: "Grey", isNew: false, photoUrl: "https://api.example.test/profile-pic/r2?v=x" },
-      { id: "r3", name: "Angel", isNew: true, photoUrl: "https://api.example.test/poster/v3" },
+      { id: "r3", name: "Angel", isNew: true, photoUrl: null },
     ],
     headlinerHook: "Resting before our next meet\u200b\u200b… Don't miss it",
     miniAppUrl: "https://app.example.test",
@@ -422,9 +422,11 @@ describe("rich broadcast (D131)", () => {
     expect(html).toContain("<h2>🔥 TONIGHT'S LINEUP</h2>");
     expect(html).toContain("3 rooms · One night only · Doors close at midnight");
     expect(html).toContain("<tg-collage>");
-    expect(html).toContain('<img src="https://api.example.test/poster/v1"/>');
+    expect(html).toContain('<img src="https://api.example.test/profile-pic/r1?v=a"/>');
     expect(html).toContain('<img src="https://api.example.test/profile-pic/r2?v=x"/>');
-    expect(html).not.toContain("app.example.test/poster");
+    // D133: profile images only — no video poster/thumbnail anywhere, and a
+    // room without a profile pic (Angel) has no img but keeps its name.
+    expect(html).not.toContain("/poster/");
     expect(html).not.toContain("app.example.test/profile-pic");
     expect(html).toContain("<figcaption>👑 Bunny · Grey · Angel</figcaption>");
     expect(html).toContain("👑 Bunny is back by demand — ✨ Angel joins tonight");
@@ -447,8 +449,8 @@ describe("rich broadcast (D131)", () => {
         headlinerHook: "<script>alert(1)</script> & more",
         miniAppUrl: 'https://app.example.test/?a=1&b="x"',
         rooms: [
-          { id: "r1", name: 'A<B>&"C"', isNew: false, photoUrl: "https://api.example.test/poster/v1" },
-          { id: "r2", name: "Grey", isNew: false, photoUrl: "https://api.example.test/poster/v2" },
+          { id: "r1", name: 'A<B>&"C"', isNew: false, photoUrl: "https://api.example.test/profile-pic/r1?v=a" },
+          { id: "r2", name: "Grey", isNew: false, photoUrl: "https://api.example.test/profile-pic/r2?v=b" },
         ],
       }),
       0,
@@ -461,11 +463,11 @@ describe("rich broadcast (D131)", () => {
 
   it("degrades: 1 photo single img, 0 photos no media, no mini app no button", () => {
     const one = broadcastRichHtml(
-      richMsg({ rooms: [{ id: "r1", name: "Bunny", isNew: false, photoUrl: "https://api.example.test/poster/v1" }] }),
+      richMsg({ rooms: [{ id: "r1", name: "Bunny", isNew: false, photoUrl: "https://api.example.test/profile-pic/r1?v=a" }] }),
       0,
     );
     expect(one).not.toContain("<tg-collage>");
-    expect(one).toContain('<img src="https://api.example.test/poster/v1"/>');
+    expect(one).toContain('<img src="https://api.example.test/profile-pic/r1?v=a"/>');
     const none = broadcastRichHtml(
       richMsg({ rooms: [{ id: "r1", name: "Bunny", isNew: false, photoUrl: null }], miniAppUrl: null }),
       0,
@@ -475,7 +477,7 @@ describe("rich broadcast (D131)", () => {
     expect(none).toContain("TONIGHT'S LINEUP");
   });
 
-  it("buildBroadcastMessage: media on API origin, poster preferred, pic fallback, hook", async () => {
+  it("buildBroadcastMessage: profile images only on API origin, poster ignored, hook", async () => {
     for (const n of [1, 2, 3, 4]) seedRoom(`r${n}`, `v${n}`);
     db.exec("UPDATE settings SET value = '4' WHERE key = 'on_show_count'");
     db.exec("UPDATE videos SET poster_key = 'poster/v1.jpg', title = 'Hook title' WHERE id = 'v1'");
@@ -486,13 +488,24 @@ describe("rich broadcast (D131)", () => {
     );
     expect(msg).not.toBeNull();
     const byId = new Map(msg!.rooms.map((r) => [r.id, r]));
-    expect(byId.get("r1")!.photoUrl).toBe("https://api.example.test/poster/v1");
+    // D133: r1 has a video poster but no profile pic -> NO image at all.
+    expect(byId.get("r1")!.photoUrl).toBeNull();
     expect(byId.get("r2")!.photoUrl).toMatch(/^https:\/\/api\.example\.test\/profile-pic\/r2\?v=/);
     expect(byId.get("r3")!.photoUrl).toBeNull();
     for (const r of msg!.rooms) {
-      if (r.photoUrl) expect(r.photoUrl.startsWith("https://api.example.test/")).toBe(true);
+      if (r.photoUrl) {
+        expect(r.photoUrl.startsWith("https://api.example.test/profile-pic/")).toBe(true);
+        expect(r.photoUrl).not.toContain("/poster/");
+      }
     }
-    expect(msg!.photoUrl === null || msg!.photoUrl.startsWith("https://api.example.test/")).toBe(true);
+    // Headliner (r3 in lineup order) has no profile pic, so the photo
+    // fallback has no image either — never a poster. Hook title text stays.
+    expect(msg!.headlinerId).toBe("r3");
+    expect(msg!.photoUrl).toBeNull();
+    expect(msg!.headlinerHook).toBe("Video v3");
+    const html = broadcastRichHtml(msg!, 0);
+    expect(html).not.toContain("/poster/");
+    expect(html).toContain("Video v3");
     // No API origin -> no media URLs at all (never the mini-app host).
     const noApi = await buildBroadcastMessage(db as unknown as D1Database, NOW, "https://app.example.test");
     expect(noApi!.rooms.every((r) => r.photoUrl === null)).toBe(true);
@@ -503,6 +516,7 @@ describe("rich broadcast (D131)", () => {
     for (const n of [1, 2, 3, 4]) seedRoom(`r${n}`, `v${n}`);
     db.exec("UPDATE settings SET value = '4' WHERE key = 'on_show_count'");
     db.exec("UPDATE videos SET poster_key = 'poster/v1.jpg'");
+    db.exec("UPDATE profiles SET pic_key = 'pic/' || id || '.webp'");
     await login(42);
     const opts = {
       miniAppUrl: "https://app.example.test",
@@ -515,7 +529,7 @@ describe("rich broadcast (D131)", () => {
       .toEqual({ sent: 1, failed: 0 });
     expect(api.rich).toHaveLength(0);
     expect(api.photos).toHaveLength(1);
-    expect(api.photos[0]!.photoUrl.startsWith("https://api.example.test/")).toBe(true);
+    expect(api.photos[0]!.photoUrl).toMatch(/^https:\/\/api\.example\.test\/profile-pic\/r3\?v=/);
     expect(api.sent).toHaveLength(0);
     // Photo also rejected -> text fallback lands.
     const photoFails = {

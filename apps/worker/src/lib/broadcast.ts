@@ -10,11 +10,14 @@
  * the x2 line; payers do not.
  *
  * D131: sent as a Telegram Rich Message (sendRichMessage HTML, owner pick A
- * Collage Lineup): heading, room-photo collage, headliner pullquote, footer,
- * primary web_app button inside the message. Media URLs are built on the API
- * origin (API_PUBLIC_URL) — /poster and /profile-pic live on this worker and
- * 404 on the mini-app host, which is why the old sendPhoto always fell back
- * to text-only. Fallback chain on a definitive Telegram rejection
+ * Collage Lineup): heading, profile-photo collage, headliner pullquote,
+ * footer, primary web_app button inside the message. Media URLs are built on
+ * the API origin (API_PUBLIC_URL) — /profile-pic lives on this worker and
+ * 404s on the mini-app host, which is why the old sendPhoto always fell back
+ * to text-only. D133 (owner correction): broadcast images are PROFILE
+ * images only — never video thumbnails/posters/hover frames; a room with no
+ * profile pic is absent from the collage (its name still lists). Fallback
+ * chain on a definitive Telegram rejection
  * (TgApiError): rich -> photo+caption -> text. Unknown/network errors
  * rethrow so a possibly-sent message is never duplicated.
  *
@@ -105,7 +108,7 @@ export interface BroadcastRoom {
   id: string;
   name: string;
   isNew: boolean;
-  /** API-origin media URL (room poster preferred, profile pic fallback). */
+  /** API-origin PROFILE image URL only (D133), null when the profile has no pic. */
   photoUrl: string | null;
 }
 
@@ -117,7 +120,7 @@ export interface BroadcastMessage {
   newNames: string[];
   count: number;
   bonusPercent: number;
-  /** Headliner photo on the API origin, for the photo+caption fallback. */
+  /** Headliner profile image on the API origin, for the photo+caption fallback. */
   photoUrl: string | null;
   buttons: { text: string; web_app: { url: string } }[][] | undefined;
   /** D131 rich message parts. */
@@ -140,10 +143,12 @@ export async function buildBroadcastMessage(
     db.prepare(`SELECT id, name, pic_key FROM profiles WHERE id IN (${placeholders})`).bind(...view.ids),
     db.prepare("SELECT profile_id, taps, views, pays FROM room_stats WHERE day = ?1")
       .bind(loungeYesterday(now)),
-    // D131: newest room video per lineup profile (poster + headliner hook).
-    // Separate statement merged in JS, never a compound SELECT (D117).
+    // Newest room video TITLE per lineup profile — text hook for the
+    // headliner pullquote only (D133: no video image ever enters the
+    // broadcast). Separate statement merged in JS, never a compound
+    // SELECT (D117).
     db.prepare(
-      `SELECT profile_id, id, title, poster_key FROM videos
+      `SELECT profile_id, title FROM videos
         WHERE profile_id IN (${placeholders}) AND kind = 'room' AND is_published = 1
           AND ticket_tokens IS NULL
         ORDER BY created_at DESC, id DESC`,
@@ -159,11 +164,9 @@ export async function buildBroadcastMessage(
       (s) => [s.profile_id, s],
     ),
   );
-  const newestVideo = new Map<string, { id: string; title: string; poster_key: string | null }>();
-  for (const v of (videosRes?.results ?? []) as {
-    profile_id: string; id: string; title: string; poster_key: string | null;
-  }[]) {
-    if (!newestVideo.has(v.profile_id)) newestVideo.set(v.profile_id, v);
+  const newestTitle = new Map<string, string>();
+  for (const v of (videosRes?.results ?? []) as { profile_id: string; title: string }[]) {
+    if (!newestTitle.has(v.profile_id)) newestTitle.set(v.profile_id, v.title);
   }
   // Media routes live on the API worker. Without an API origin there is no
   // media at all — never build media URLs on the mini-app host (it 404s).
@@ -178,10 +181,8 @@ export async function buildBroadcastMessage(
   const newIdSet = new Set(view.newIds);
   const rooms: BroadcastRoom[] = view.ids.map((id) => {
     const profile = profiles.get(id);
-    const video = newestVideo.get(id);
-    const photoUrl =
-      (video?.poster_key ? mediaUrl(`/poster/${video.id}`) : null) ??
-      mediaUrl(profile ? profilePicUrl(profile.id, profile.pic_key) : null);
+    // D133: profile image only — no poster/thumbnail/hover fallback.
+    const photoUrl = mediaUrl(profile ? profilePicUrl(profile.id, profile.pic_key) : null);
     return { id, name: profile?.name ?? id, isNew: newIdSet.has(id), photoUrl };
   });
   const names = rooms.map((r) => r.name);
@@ -200,7 +201,7 @@ export async function buildBroadcastMessage(
     photoUrl: rooms.find((r) => r.id === headlinerId)?.photoUrl ?? null,
     buttons: miniAppUrl ? [[{ text: "🔥 Enter Show", web_app: { url: miniAppUrl } }]] : undefined,
     rooms,
-    headlinerHook: newestVideo.get(headlinerId)?.title ?? null,
+    headlinerHook: newestTitle.get(headlinerId) ?? null,
     miniAppUrl: miniAppUrl ?? null,
   };
 }
