@@ -50,6 +50,7 @@ import ExtraMediaPanel from "./components/ExtraMediaPanel.vue";
 import PaymentsQueue from "./components/PaymentsQueue.vue";
 import TrackingPanel from "./components/TrackingPanel.vue";
 import UsersPanel from "./components/UsersPanel.vue";
+import TokenPriceAlert from "./components/TokenPriceAlert.vue";
 import {
   ClipboardImageError,
   fitBackground,
@@ -1272,28 +1273,39 @@ function toggleFsOrientation(video: AdminVideo) {
   });
 }
 
+// D128: free -> paid price entry is inline (was window.prompt) so the
+// not-a-300-multiple alert + nearby amount chips can show live.
+const accessPriceId = ref<string | null>(null);
+const accessPriceDraft = ref<number | string>("");
+
 function toggleAccess(video: AdminVideo) {
   if (video.access === "free") {
-    const raw = window.prompt("Paid ပြောင်းမယ် — စျေးနှုန်း (MMK)", video.price > 1 ? String(video.price) : "");
-    if (raw === null) return;
-    const value = toInt(raw);
-    if (value === null || value <= 0) {
-      actionError.value = "စျေးနှုန်း မှန်မှန်ထည့်ပါ";
-      return;
-    }
-    if (video.currency === "MMK" && value % 300 !== 0) {
-      const lo = Math.floor(value / 300) * 300;
-      actionError.value = `MMK စျေးက 300 multiple ဖြစ်ရမယ် — ${lo.toLocaleString()} (${lo / 300} tk) သို့မဟုတ် ${(lo + 300).toLocaleString()} (${lo / 300 + 1} tk) ရွေးပါ`;
-      return;
-    }
-    void runAction(video.id, async () => {
-      await setAccess(video.id, { access: "paid", price: value });
-    });
+    accessPriceId.value = video.id;
+    accessPriceDraft.value = video.price > 1 ? video.price : "";
+    void nextTick(() => document.getElementById(`access-price-${video.id}`)?.focus());
     return;
   }
   if (!window.confirm("Truly Free ပြောင်းမလား?\nAI နဲ့ဖန်တီးထားတာ၊ တကယ့်လူရဲ့ရုပ် မသုံးထားဘူး၊ အသက်မပြည့်ပုံ မပါဘူးဆိုတာ အတည်ပြုပါတယ်။")) return;
   void runAction(video.id, async () => {
     await setAccess(video.id, { access: "free", aiDeclared: true });
+  });
+}
+
+function cancelAccessPrice() {
+  accessPriceId.value = null;
+  accessPriceDraft.value = "";
+}
+
+function saveAccessPrice(video: AdminVideo) {
+  const value = toInt(accessPriceDraft.value);
+  if (value === null || value <= 0) {
+    actionError.value = "စျေးနှုန်း မှန်မှန်ထည့်ပါ";
+    return;
+  }
+  if (video.currency === "MMK" && value % 300 !== 0) return; // alert + chips already showing
+  void runAction(video.id, async () => {
+    await setAccess(video.id, { access: "paid", price: value });
+    cancelAccessPrice();
   });
 }
 
@@ -2219,10 +2231,17 @@ onUnmounted(() => {
               <option v-for="c in CURRENCIES" :key="c" :value="c">{{ c }}</option>
             </select>
           </div>
-          <p v-if="currency === 'MMK' && toInt(price) !== null && (toInt(price) as number) > 0" class="hint">
-            <template v-if="(toInt(price) as number) % 300 === 0">= {{ (toInt(price) as number) / 300 }} tk</template>
-            <template v-else>300 multiple မဟုတ်ဘူး — user screen မှာ token လိုနေသလို ပေါ်နိုင်တယ်</template>
+          <p
+            v-if="currency === 'MMK' && toInt(price) !== null && (toInt(price) as number) > 0 && (toInt(price) as number) % 300 === 0"
+            class="hint"
+          >
+            = {{ (toInt(price) as number) / 300 }} tk
           </p>
+          <TokenPriceAlert
+            v-if="currency === 'MMK'"
+            :value="toInt(price)"
+            @pick="(amount) => (price = amount)"
+          />
         </div>
 
         <div v-if="!isFree && !isTicket" class="field">
@@ -2540,6 +2559,52 @@ onUnmounted(() => {
           >
             Free: {{ video.access === "free" ? "ON" : "OFF" }}
           </button>
+          <div v-if="accessPriceId === video.id" class="access-price-edit">
+            <label :for="`access-price-${video.id}`">Paid ပြောင်းမယ် — စျေးနှုန်း (MMK)</label>
+            <input
+              :id="`access-price-${video.id}`"
+              v-model="accessPriceDraft"
+              class="input"
+              type="number"
+              min="1"
+              step="1"
+              inputmode="numeric"
+              placeholder="5100"
+              :disabled="isBusy(video.id)"
+              @keydown.enter.prevent="saveAccessPrice(video)"
+              @keydown.esc.prevent="cancelAccessPrice()"
+            />
+            <p
+              v-if="video.currency === 'MMK' && toInt(accessPriceDraft) !== null && (toInt(accessPriceDraft) as number) > 0 && (toInt(accessPriceDraft) as number) % 300 === 0"
+              class="hint"
+            >
+              = {{ (toInt(accessPriceDraft) as number) / 300 }} tk
+            </p>
+            <TokenPriceAlert
+              v-if="video.currency === 'MMK'"
+              :value="toInt(accessPriceDraft)"
+              @pick="(amount) => (accessPriceDraft = amount)"
+            />
+            <div class="row-actions">
+              <button
+                type="button"
+                class="btn btn-primary btn-small"
+                :disabled="isBusy(video.id)"
+                @click="saveAccessPrice(video)"
+              >
+                <span v-if="isBusy(video.id)" class="spinner" aria-hidden="true"></span>
+                Paid ပြောင်းမယ်
+              </button>
+              <button
+                type="button"
+                class="btn btn-secondary btn-small"
+                :disabled="isBusy(video.id)"
+                @click="cancelAccessPrice()"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
           <button
             type="button"
             class="btn btn-secondary btn-small"

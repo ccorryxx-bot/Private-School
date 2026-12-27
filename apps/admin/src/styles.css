@@ -525,6 +525,14 @@ select.input {
   }
 }
 
+.access-price-edit {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
 .title-edit {
   min-width: 0;
 }
