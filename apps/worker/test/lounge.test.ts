@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { handle } from "../src";
-import { loungeDay } from "../src/routes/lounge";
+import { loungeDay } from "../src/lib/lounge";
 import { buildInitData, makeEnv, SqliteD1, userFields } from "./helpers";
 
 const NOW = 1_800_000_000;
@@ -63,6 +63,7 @@ interface LoungeBody {
     myVote: string | null;
     totalVotes: number;
     goal: number;
+    superVote: { tokens: number; votes: number; maxPerDay: number; myBoosts: number };
   };
 }
 
@@ -97,7 +98,7 @@ describe("lounge API (real SQL)", () => {
     expect(kinds).toContainEqual(["p1", "on-show"]);
     expect(kinds).toContainEqual(["p2", "on-show"]);
 
-    expect(body.poll.options.map((o) => o.profileId)).toEqual(["p1", "p2", "p3"]);
+    expect(body.poll.options.map((o) => o.profileId)).toEqual(["p1", "p2"]);
     expect(body.poll.options.every((o) => o.votes === 0 && o.percent === 0)).toBe(true);
     expect(body.poll.myVote).toBeNull();
     expect(body.poll.totalVotes).toBe(0);
@@ -164,6 +165,97 @@ describe("lounge API (real SQL)", () => {
     profile("p0", "NewGirl", 0);
     video("v0", "p0");
     body = await lounge(tokenA);
-    expect(body.poll.options.map((o) => o.profileId)).toEqual(["p1", "p2", "p3"]);
+    expect(body.poll.options.map((o) => o.profileId)).toEqual(["p1", "p2"]);
+  });
+
+  it("super vote debits 5 tk for +5 votes and writes the ledger row", async () => {
+    const token = await login(42);
+    db.exec("UPDATE users SET balance_mmk = 30000 WHERE tg_id = 42");
+    await lounge(token);
+    await handle(req("POST", "/api/lounge/poll/vote", token, { profileId: "p1" }), makeEnv(db), NOW);
+
+    const res = await handle(
+      req("POST", "/api/lounge/poll/super-vote", token, { profileId: "p1" }),
+      makeEnv(db),
+      NOW,
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as LoungeBody & { balanceMmk: number };
+    expect(body.balanceMmk).toBe(30000 - 5 * 300);
+    expect(body.poll.options.find((o) => o.profileId === "p1")).toMatchObject({ votes: 6, percent: 100 });
+    expect(body.poll.superVote).toEqual({ tokens: 5, votes: 5, maxPerDay: 4, myBoosts: 1 });
+    const ledger = db.row<{ kind: string; amount_mmk: number; balance_after_mmk: number }>(
+      "SELECT kind, amount_mmk, balance_after_mmk FROM wallet_entries WHERE tg_id = 42",
+    );
+    expect(ledger).toEqual({ kind: "super_vote", amount_mmk: -1500, balance_after_mmk: 28500 });
+
+    // Bought votes stay on p1 even when the free vote moves to p2.
+    await handle(req("POST", "/api/lounge/poll/vote", token, { profileId: "p2" }), makeEnv(db), NOW);
+    const after = await lounge(token);
+    expect(after.poll.options.find((o) => o.profileId === "p1")?.votes).toBe(5);
+    expect(after.poll.options.find((o) => o.profileId === "p2")?.votes).toBe(1);
+  });
+
+  it("super vote: insufficient balance charges nothing, cap is 4 per day", async () => {
+    const token = await login(42);
+    await lounge(token);
+
+    const broke = await handle(
+      req("POST", "/api/lounge/poll/super-vote", token, { profileId: "p1" }),
+      makeEnv(db),
+      NOW,
+    );
+    expect(broke.status).toBe(409);
+    expect(((await broke.json()) as { error: string }).error).toBe("insufficient_balance");
+    expect(db.row<{ n: number }>("SELECT COUNT(*) AS n FROM lounge_poll_boosts")?.n).toBe(0);
+
+    db.exec("UPDATE users SET balance_mmk = 30000 WHERE tg_id = 42");
+    for (let i = 0; i < 4; i++) {
+      const ok = await handle(
+        req("POST", "/api/lounge/poll/super-vote", token, { profileId: "p1" }),
+        makeEnv(db),
+        NOW,
+      );
+      expect(ok.status).toBe(200);
+    }
+    const fifth = await handle(
+      req("POST", "/api/lounge/poll/super-vote", token, { profileId: "p1" }),
+      makeEnv(db),
+      NOW,
+    );
+    expect(fifth.status).toBe(409);
+    expect(((await fifth.json()) as { error: string }).error).toBe("boost_limit");
+    expect(db.row<{ balance_mmk: number }>("SELECT balance_mmk FROM users WHERE tg_id = 42")?.balance_mmk).toBe(
+      30000 - 4 * 1500,
+    );
+    expect(db.row<{ n: number }>("SELECT COUNT(*) AS n FROM lounge_poll_boosts")?.n).toBe(4);
+  });
+
+  it("yesterday's winner is pinned as Tonight's Pick today", async () => {
+    const token = await login(42);
+    await login(43);
+    const yesterday = loungeDay(NOW - 86400);
+    // Yesterday: p1 got the only free vote, p2 got a +5 boost -> p2 wins.
+    db.exec(
+      `INSERT INTO lounge_poll_options (day, profile_id, position) VALUES
+         ('${yesterday}', 'p1', 0), ('${yesterday}', 'p2', 1), ('${yesterday}', 'p3', 2)`,
+    );
+    db.exec(
+      `INSERT INTO lounge_poll_votes (day, tg_id, profile_id, created_at, updated_at)
+       VALUES ('${yesterday}', 43, 'p1', ${NOW - 90000}, ${NOW - 90000})`,
+    );
+    db.exec(
+      `INSERT INTO lounge_poll_boosts (day, tg_id, profile_id, votes, tokens, created_at)
+       VALUES ('${yesterday}', 43, 'p2', 5, 5, ${NOW - 89000})`,
+    );
+
+    const body = await lounge(token);
+    expect(body.tonight[0]).toMatchObject({ profileId: "p2", kind: "pick" });
+    expect(
+      db.row<{ profile_id: string; total_votes: number }>(
+        "SELECT profile_id, total_votes FROM lounge_poll_winners WHERE day = ?",
+        yesterday,
+      ),
+    ).toEqual({ profile_id: "p2", total_votes: 5 });
   });
 });

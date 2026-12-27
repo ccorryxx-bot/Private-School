@@ -12,7 +12,7 @@ import {
 } from "./routes/comments";
 import { handleCreateTopup, handleTip, handleTopupState, handleWallet, TOPUP_STATE_ROUTE_RE } from "./routes/wallet";
 import { handleFirstAccess, handleLoveNote } from "./routes/offshow";
-import { handleLounge, handleLoungePollVote } from "./routes/lounge";
+import { handleLounge, handleLoungePollVote, handleLoungeSuperVote } from "./routes/lounge";
 import {
   EXTRA_LIST_ROUTE_RE,
   EXTRA_PHOTO_FULL_ROUTE_RE,
@@ -70,6 +70,7 @@ const routes: Record<string, Handler> = {
   "POST /api/love-note": handleLoveNote,
   "GET /api/lounge": handleLounge,
   "POST /api/lounge/poll/vote": handleLoungePollVote,
+  "POST /api/lounge/poll/super-vote": handleLoungeSuperVote,
   "GET /api/wallet": handleWallet,
   "POST /api/stars/orders": handleCreateStarOrder,
   "POST /api/progress": handleProgress,

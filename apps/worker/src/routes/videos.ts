@@ -138,7 +138,7 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
     ...entitlementStateStatements(env.DB, tgId),
     paymentInfoStatement(env.DB),
     watermarkDefaultStatement(env.DB),
-    ...onShowStatements(env.DB, tgId),
+    ...onShowStatements(env.DB, tgId, now),
   ]);
   const [videosRes, profilesRes, firstAccessRes, closedRes, openRes, paymentRes, wmRes] = results;
   const firstAccessIds = new Set(

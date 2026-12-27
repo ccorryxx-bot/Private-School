@@ -165,6 +165,8 @@ const pendingTopupId = ref<number | null>(null);
 let topupReturn: "player" | "profiles" | "offshow" | "lounge" = "profiles";
 /** D115: where Back from a room lands — Rooms home, or Lounge if entered from there. */
 let roomReturn: "profiles" | "lounge" = "profiles";
+/** D116: boost confirm to reopen after a paid Top Up return to Lounge. */
+const loungeBoostResume = ref<string | null>(null);
 
 /** Transient "declined" alert: auto-hides after 5 s (admin reject or 10-minute auto-cancel). */
 const TOAST_MS = 5000;
@@ -618,6 +620,7 @@ function exitTopup(): void {
   } else if (topupReturn === "player" && selected.value) {
     screen.value = "player";
   } else if (topupReturn === "lounge") {
+    loungeBoostResume.value = null;
     screen.value = "lounge";
     void refreshCatalogQuiet();
   } else {
@@ -825,6 +828,7 @@ const navActive = computed<NavTab>(() =>
 );
 
 function onNavSelect(tab: NavTab): void {
+  if (screen.value === "topup") loungeBoostResume.value = null;
   if (tab === "rooms") {
     if (screen.value !== "profiles") {
       stopTopupPolling();
@@ -940,8 +944,12 @@ bot ကနေပြန်ဖွင့်ပါ</p>
   <LoungeView
     v-else-if="screen === 'lounge'"
     :balance-mmk="balanceMmk"
+    :resume-boost="loungeBoostResume"
     @open-profile="openLoungeProfile"
     @topup="openTopup('lounge')"
+    @topup-boost="loungeBoostResume = $event; openTopup('lounge')"
+    @balance="balanceMmk = $event"
+    @boost-resumed="loungeBoostResume = null"
     @auth-expired="goReopen"
   />
 

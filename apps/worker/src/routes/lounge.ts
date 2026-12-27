@@ -1,8 +1,12 @@
 import type { Env } from "../env";
 import { requireUser, requireUserBatch } from "../lib/guard";
 import { HttpError, json, readJson } from "../lib/http";
+import { ensurePollWinner, loungeDay } from "../lib/lounge";
 import { onShowStatements, onShowViewFromResults } from "../lib/onshow";
 import { profilePicUrl } from "../lib/profile-pic";
+import { debitTokens } from "../lib/wallet";
+
+export { loungeDay } from "../lib/lounge";
 
 /**
  * D115 Lounge: the non-video destination behind the bottom nav.
@@ -16,6 +20,9 @@ import { profilePicUrl } from "../lib/profile-pic";
  *  - Daily Poll: one Asia/Yangon day, options snapshotted on first load,
  *    one changeable vote per user. Percentages are real votes only;
  *    a quiet day honestly shows 0%.
+ * D116 Super Vote (owner picked B Boost My Pick): 5 tk buys +5 votes for
+ * the viewer's pick, max 4/day. Yesterday's winner is pinned into every
+ * viewer's On Show set today ("Tonight's Pick") — see lib/lounge.ts.
  */
 
 export const LOUNGE_ACTIVITY_LIMIT = 8;
@@ -23,11 +30,9 @@ export const LOUNGE_ACTIVITY_WINDOW_SEC = 7 * 24 * 60 * 60;
 export const LOUNGE_POLL_OPTIONS_MAX = 4;
 export const LOUNGE_POLL_GOAL = 100;
 export const LOUNGE_POLL_QUESTION = "Who should open first tonight?";
-
-/** Asia/Yangon calendar day (UTC+6:30, no DST) for an epoch-second instant. */
-export function loungeDay(now: number): string {
-  return new Date((now + 6.5 * 3600) * 1000).toISOString().slice(0, 10);
-}
+export const SUPER_VOTE_TOKENS = 5;
+export const SUPER_VOTE_VOTES = 5;
+export const SUPER_VOTE_MAX_PER_DAY = 4;
 
 interface ProfileRow {
   id: string;
@@ -76,6 +81,10 @@ const ACTIVITY_SQL = `
       JOIN profiles p ON p.id = ph.profile_id
      WHERE u.created_at > ?2 AND u.tg_id != ?1 AND u.tokens > 0
     UNION ALL
+    SELECT 'boost', p.id, p.name, b.created_at
+      FROM lounge_poll_boosts b JOIN profiles p ON p.id = b.profile_id
+     WHERE b.created_at > ?2 AND b.tg_id != ?1
+    UNION ALL
     SELECT 'new-extra', p.id, p.name, MAX(ph.created_at)
       FROM extra_photos ph JOIN profiles p ON p.id = ph.profile_id
      WHERE ph.is_published = 1 AND ph.created_at > ?2
@@ -93,13 +102,15 @@ const POLL_OPTIONS_SQL = `
   SELECT o.profile_id AS id, p.name, p.pic_key, o.position,
          NULL AS ticket_tokens,
          (SELECT COUNT(*) FROM lounge_poll_votes vv
-           WHERE vv.day = o.day AND vv.profile_id = o.profile_id) AS votes
+           WHERE vv.day = o.day AND vv.profile_id = o.profile_id)
+         + COALESCE((SELECT SUM(b.votes) FROM lounge_poll_boosts b
+                      WHERE b.day = o.day AND b.profile_id = o.profile_id), 0) AS votes
     FROM lounge_poll_options o
     JOIN profiles p ON p.id = o.profile_id
    WHERE o.day = ?1
    ORDER BY o.position`;
 
-function pollDto(day: string, rows: PollOptionRow[], myVote: string | null) {
+function pollDto(day: string, rows: PollOptionRow[], myVote: string | null, myBoosts = 0) {
   const totalVotes = rows.reduce((sum, r) => sum + r.votes, 0);
   return {
     day,
@@ -114,6 +125,12 @@ function pollDto(day: string, rows: PollOptionRow[], myVote: string | null) {
     myVote,
     totalVotes,
     goal: LOUNGE_POLL_GOAL,
+    superVote: {
+      tokens: SUPER_VOTE_TOKENS,
+      votes: SUPER_VOTE_VOTES,
+      maxPerDay: SUPER_VOTE_MAX_PER_DAY,
+      myBoosts,
+    },
   };
 }
 
@@ -135,12 +152,16 @@ async function ensurePollOptions(env: Env, day: string, profiles: ProfileRow[]):
 /** GET /api/lounge — Tonight board, anonymized activity, today's poll. */
 export async function handleLounge(req: Request, env: Env, now: number): Promise<Response> {
   const day = loungeDay(now);
+  // Settle yesterday's poll so Tonight can show the pinned winner even for
+  // a viewer whose session predates Yangon midnight.
+  await ensurePollWinner(env.DB, now);
   const { user, results } = await requireUserBatch(req, env, now, (tgId) => [
     env.DB.prepare(PROFILES_SQL),
     env.DB.prepare(ACTIVITY_SQL).bind(tgId, now - LOUNGE_ACTIVITY_WINDOW_SEC, LOUNGE_ACTIVITY_LIMIT),
     env.DB.prepare(POLL_OPTIONS_SQL).bind(day),
     env.DB.prepare("SELECT profile_id FROM lounge_poll_votes WHERE day = ?1 AND tg_id = ?2").bind(day, tgId),
-    ...onShowStatements(env.DB, tgId),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM lounge_poll_boosts WHERE day = ?1 AND tg_id = ?2").bind(day, tgId),
+    ...onShowStatements(env.DB, tgId, now),
   ]);
 
   const profiles = (results[0]?.results as ProfileRow[] | undefined) ?? [];
@@ -148,10 +169,19 @@ export async function handleLounge(req: Request, env: Env, now: number): Promise
   let pollRows = (results[2]?.results as PollOptionRow[] | undefined) ?? [];
   const myVote =
     ((results[3]?.results as { profile_id: string }[] | undefined)?.[0]?.profile_id) ?? null;
-  const onShow = onShowViewFromResults(results, 4);
+  const myBoosts = ((results[4]?.results as { n: number }[] | undefined)?.[0]?.n) ?? 0;
+  const onShow = onShowViewFromResults(results, 5);
   void user;
 
-  if (pollRows.length === 0) pollRows = await ensurePollOptions(env, day, profiles);
+  // Poll options are On Show pool rooms only: the winner must be pinnable
+  // into tomorrow's set, which a Ticket-Show-only profile never is.
+  if (pollRows.length === 0) {
+    pollRows = await ensurePollOptions(
+      env,
+      day,
+      profiles.filter((p) => onShow.pool.includes(p.id)),
+    );
+  }
 
   const byId = new Map(profiles.map((p) => [p.id, p]));
   const tonight: unknown[] = [];
@@ -166,14 +196,28 @@ export async function handleLounge(req: Request, env: Env, now: number): Promise
           profileId: p.id,
           name: p.name,
           picUrl: profilePicUrl(p.id, p.pic_key),
-          kind: "on-show",
+          kind: p.id === onShow.pinnedId ? "pick" : "on-show",
           ticketTokens: null,
         });
       }
     }
   }
+  // A pinned winner outside today's set (e.g. snapshotted before the pool
+  // filter, or On Show switched off) still shows as Tonight's Pick.
+  if (onShow.pinnedId && !tonight.some((t) => (t as { profileId: string }).profileId === onShow.pinnedId)) {
+    const p = byId.get(onShow.pinnedId);
+    if (p) {
+      tonight.unshift({
+        profileId: p.id,
+        name: p.name,
+        picUrl: profilePicUrl(p.id, p.pic_key),
+        kind: "pick",
+        ticketTokens: p.ticket_tokens,
+      });
+    }
+  }
   for (const p of profiles) {
-    if (p.ticket_tokens !== null) {
+    if (p.ticket_tokens !== null && p.id !== onShow.pinnedId) {
       tonight.push({
         profileId: p.id,
         name: p.name,
@@ -192,7 +236,7 @@ export async function handleLounge(req: Request, env: Env, now: number): Promise
       profileName: a.profile_name,
       createdAt: a.created_at,
     })),
-    poll: pollDto(day, pollRows, myVote),
+    poll: pollDto(day, pollRows, myVote, myBoosts),
   });
 }
 
@@ -223,6 +267,72 @@ export async function handleLoungePollVote(req: Request, env: Env, now: number):
     .bind(day, user.tg_id, profileId, now)
     .run();
 
-  const res = await env.DB.prepare(POLL_OPTIONS_SQL).bind(day).all<PollOptionRow>();
-  return json({ poll: pollDto(day, res.results ?? [], profileId) });
+  const [res, boosts] = await env.DB.batch([
+    env.DB.prepare(POLL_OPTIONS_SQL).bind(day),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM lounge_poll_boosts WHERE day = ?1 AND tg_id = ?2").bind(day, user.tg_id),
+  ]);
+  const myBoosts = ((boosts?.results as { n: number }[] | undefined)?.[0]?.n) ?? 0;
+  return json({ poll: pollDto(day, (res?.results as PollOptionRow[] | undefined) ?? [], profileId, myBoosts) });
+}
+
+/**
+ * POST /api/lounge/poll/super-vote { profileId } — 5 tk for +5 votes.
+ * Claim-first like First Access: the boost row is inserted under the daily
+ * cap before the debit, and released again if the balance cannot cover it,
+ * so a double tap or a race can neither over-charge nor break the cap.
+ */
+export async function handleLoungeSuperVote(req: Request, env: Env, now: number): Promise<Response> {
+  const body = await readJson(req, 1024);
+  const profileId = typeof body.profileId === "string" ? body.profileId : "";
+  if (!profileId || profileId.length > 64) throw new HttpError(400, "bad_profile");
+
+  const { user } = await requireUser(req, env, now);
+  const day = loungeDay(now);
+
+  const option = await env.DB.prepare(
+    "SELECT profile_id FROM lounge_poll_options WHERE day = ?1 AND profile_id = ?2",
+  )
+    .bind(day, profileId)
+    .first<{ profile_id: string }>();
+  if (!option) throw new HttpError(400, "bad_option");
+
+  const claim = await env.DB.prepare(
+    `INSERT INTO lounge_poll_boosts (day, tg_id, profile_id, votes, tokens, created_at)
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6
+      WHERE (SELECT COUNT(*) FROM lounge_poll_boosts WHERE day = ?1 AND tg_id = ?2) < ?7
+     RETURNING id`,
+  )
+    .bind(day, user.tg_id, profileId, SUPER_VOTE_VOTES, SUPER_VOTE_TOKENS, now, SUPER_VOTE_MAX_PER_DAY)
+    .first<{ id: number }>();
+  if (!claim) throw new HttpError(409, "boost_limit");
+
+  const result = await debitTokens(env.DB, {
+    tgId: user.tg_id,
+    tokens: SUPER_VOTE_TOKENS,
+    now,
+    kind: "super_vote",
+    record: async () => claim.id,
+  });
+  if (!result.ok) {
+    await env.DB.prepare("DELETE FROM lounge_poll_boosts WHERE id = ?1").bind(claim.id).run();
+    return json({ error: result.reason, balanceMmk: result.balanceMmk }, 409);
+  }
+
+  const [res, mine] = await env.DB.batch([
+    env.DB.prepare(POLL_OPTIONS_SQL).bind(day),
+    env.DB.prepare(
+      `SELECT (SELECT profile_id FROM lounge_poll_votes WHERE day = ?1 AND tg_id = ?2) AS my_vote,
+              (SELECT COUNT(*) FROM lounge_poll_boosts WHERE day = ?1 AND tg_id = ?2) AS my_boosts`,
+    ).bind(day, user.tg_id),
+  ]);
+  const mineRow = ((mine?.results as { my_vote: string | null; my_boosts: number }[] | undefined)?.[0]) ?? null;
+  return json({
+    balanceMmk: result.balanceMmk,
+    poll: pollDto(
+      day,
+      (res?.results as PollOptionRow[] | undefined) ?? [],
+      mineRow?.my_vote ?? null,
+      mineRow?.my_boosts ?? 0,
+    ),
+  });
 }

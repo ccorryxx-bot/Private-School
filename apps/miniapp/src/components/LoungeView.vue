@@ -5,6 +5,7 @@ import Icon from "./Icon.vue";
 import {
   absUrl,
   fetchLounge,
+  superVoteLoungePoll,
   voteLoungePoll,
   ApiError,
   type LoungeActivity,
@@ -18,10 +19,13 @@ import { hapticError, hapticSuccess } from "../telegram";
  * English copy (owner call). Every number here is real server data —
  * a quiet day shows 0% and an empty activity card, never invented life.
  */
-const props = defineProps<{ balanceMmk: number }>();
+const props = defineProps<{ balanceMmk: number; resumeBoost?: string | null }>();
 const emit = defineEmits<{
   openProfile: [profileId: string];
   topup: [];
+  topupBoost: [profileId: string];
+  balance: [balanceMmk: number];
+  boostResumed: [];
   authExpired: [];
 }>();
 
@@ -30,12 +34,21 @@ const loading = ref(true);
 const error = ref<string | null>(null);
 const voting = ref<string | null>(null);
 const voteError = ref<string | null>(null);
+/** D116 Super Vote confirm sheet (B Boost My Pick). */
+const boostConfirmOpen = ref(false);
+const boosting = ref(false);
+const boostError = ref<string | null>(null);
 
 async function load(): Promise<void> {
   loading.value = true;
   error.value = null;
   try {
     data.value = await fetchLounge();
+    // Paid return from Top Up: reopen the boost confirm, never auto-debit.
+    if (props.resumeBoost && data.value.poll.myVote === props.resumeBoost) {
+      boostConfirmOpen.value = true;
+      emit("boostResumed");
+    }
   } catch (err) {
     if (err instanceof ApiError && err.code === "auth_expired") {
       emit("authExpired");
@@ -72,6 +85,59 @@ async function vote(profileId: string): Promise<void> {
   }
 }
 
+const myPick = computed(
+  () => data.value?.poll.options.find((o) => o.profileId === data.value?.poll.myVote) ?? null,
+);
+const boostLeft = computed(() => {
+  const sv = data.value?.poll.superVote;
+  return sv ? Math.max(0, sv.maxPerDay - sv.myBoosts) : 0;
+});
+const canAffordBoost = computed(
+  () => props.balanceMmk >= (data.value?.poll.superVote.tokens ?? 5) * 300,
+);
+
+function openBoostConfirm(): void {
+  if (!data.value) return;
+  if (!myPick.value) {
+    voteError.value = "Pick one first, then boost your pick.";
+    hapticError();
+    return;
+  }
+  if (boostLeft.value <= 0) return;
+  boostError.value = null;
+  boostConfirmOpen.value = true;
+}
+
+async function confirmBoost(): Promise<void> {
+  if (!data.value || !myPick.value || boosting.value) return;
+  boosting.value = true;
+  boostError.value = null;
+  try {
+    const res = await superVoteLoungePoll(myPick.value.profileId);
+    data.value = { ...data.value, poll: res.poll };
+    emit("balance", res.balanceMmk);
+    boostConfirmOpen.value = false;
+    hapticSuccess();
+  } catch (err) {
+    if (err instanceof ApiError && err.code === "auth_expired") {
+      emit("authExpired");
+      return;
+    }
+    if (err instanceof ApiError && err.code === "insufficient_balance") {
+      if (typeof err.balanceMmk === "number") emit("balance", err.balanceMmk);
+      boostError.value = "Not enough tokens.";
+    } else if (err instanceof ApiError && err.code === "boost_limit") {
+      boostError.value = "Boost limit reached for today.";
+      void load();
+    } else {
+      boostError.value = "Boost did not go through. Try again.";
+    }
+    hapticError();
+  } finally {
+    boosting.value = false;
+  }
+}
+
 function activityText(a: LoungeActivity): string {
   switch (a.kind) {
     case "ticket":
@@ -80,6 +146,8 @@ function activityText(a: LoungeActivity): string {
       return `Someone sent a tip to ${a.profileName}`;
     case "extra-unlock":
       return `Someone unlocked extras from ${a.profileName}`;
+    case "boost":
+      return `Someone boosted ${a.profileName} in today's poll`;
     case "new-extra":
       return `New extras from ${a.profileName}`;
     default:
@@ -153,6 +221,7 @@ function initial(name: string): string {
             <span class="tonight-name">{{ t.name }}</span>
             <span class="tonight-kind">
               <template v-if="t.kind === 'ticket'">Ticket Show · {{ t.ticketTokens }} tk</template>
+              <template v-else-if="t.kind === 'pick'">★ Tonight's Pick · On Show now</template>
               <template v-else><span class="live-dot small" aria-hidden="true" />On Show now</template>
             </span>
           </span>
@@ -174,6 +243,7 @@ function initial(name: string): string {
       <section v-if="data.poll.options.length > 0" class="lcard">
         <h2 class="lcard-title">DAILY POLL</h2>
         <p class="poll-question">{{ data.poll.question }}</p>
+        <p class="poll-sub">Winner opens first tomorrow</p>
         <button
           v-for="o in data.poll.options"
           :key="o.profileId"
@@ -190,6 +260,19 @@ function initial(name: string): string {
           </span>
           <span class="poll-pct">{{ voting === o.profileId ? "…" : `${o.percent}%` }}</span>
         </button>
+        <button
+          type="button"
+          class="boost-btn"
+          :class="{ dim: !myPick || boostLeft <= 0 }"
+          @click="openBoostConfirm"
+        >
+          <template v-if="boostLeft <= 0">Boost limit reached today · {{ data.poll.superVote.maxPerDay }}/{{ data.poll.superVote.maxPerDay }}</template>
+          <template v-else-if="myPick">⚡ Boost {{ myPick.name }} · +{{ data.poll.superVote.votes }} votes · {{ data.poll.superVote.tokens }} tk</template>
+          <template v-else>⚡ Vote first, then boost your pick</template>
+        </button>
+        <p v-if="data.poll.superVote.myBoosts > 0" class="boost-used">
+          You boosted {{ data.poll.superVote.myBoosts }}/{{ data.poll.superVote.maxPerDay }} today
+        </p>
         <p v-if="voteError" class="vote-error">{{ voteError }}</p>
         <p class="goal-text">
           Collective Goal · {{ data.poll.totalVotes }}/{{ data.poll.goal }} votes tonight
@@ -199,6 +282,48 @@ function initial(name: string): string {
         </div>
       </section>
     </template>
+
+    <!-- D116 Super Vote confirm sheet -->
+    <div v-if="boostConfirmOpen && data && myPick" class="sheet-backdrop" @click.self="boostConfirmOpen = false">
+      <div class="sheet" role="dialog" aria-modal="true" aria-label="Super Vote">
+        <div class="sheet-grab" aria-hidden="true" />
+        <h2 class="sheet-title">⚡ Super Vote</h2>
+        <p class="sheet-text">
+          Boost <b>{{ myPick.name }}</b> by <b>+{{ data.poll.superVote.votes }} votes</b> in today's poll.
+          Winner opens first tomorrow.
+        </p>
+        <div class="sheet-row">
+          <span>Price</span><b>{{ data.poll.superVote.tokens }} tk</b>
+        </div>
+        <div class="sheet-row">
+          <span>Your balance</span><b>{{ balanceTokens(props.balanceMmk) }} tk</b>
+        </div>
+        <div class="sheet-row">
+          <span>Boosts left today</span><b>{{ boostLeft }}/{{ data.poll.superVote.maxPerDay }}</b>
+        </div>
+        <p v-if="boostError" class="vote-error">{{ boostError }}</p>
+        <button
+          v-if="canAffordBoost"
+          type="button"
+          class="boost-btn sheet-cta"
+          :disabled="boosting"
+          @click="confirmBoost"
+        >
+          {{ boosting ? "Boosting…" : `Boost ${myPick.name} · ${data.poll.superVote.tokens} tk` }}
+        </button>
+        <button
+          v-else
+          type="button"
+          class="boost-btn sheet-cta"
+          @click="boostConfirmOpen = false; emit('topupBoost', myPick.profileId)"
+        >
+          Not enough tokens · Go to Top Up
+        </button>
+        <button type="button" class="sheet-cancel" :disabled="boosting" @click="boostConfirmOpen = false">
+          Cancel
+        </button>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -501,6 +626,128 @@ function initial(name: string): string {
   font-size: 15px;
   font-weight: 800;
   cursor: pointer;
+}
+
+.poll-sub {
+  margin: -8px 0 14px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #f9a8d4;
+}
+
+.boost-btn {
+  width: 100%;
+  min-height: 56px;
+  margin-top: 4px;
+  border: none;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #ec4899, #be185d);
+  color: #fff;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 900;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 150ms var(--ease-out), opacity 150ms var(--ease-out);
+}
+
+.boost-btn:active {
+  transform: scale(0.98);
+}
+
+.boost-btn.dim {
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.boost-btn:disabled {
+  opacity: 0.7;
+}
+
+.boost-used {
+  margin: 10px 0 0;
+  text-align: center;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.68);
+}
+
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(0, 0, 0, 0.62);
+  display: flex;
+  align-items: flex-end;
+}
+
+.sheet {
+  width: 100%;
+  padding: 12px 20px calc(20px + env(safe-area-inset-bottom, 0px));
+  border-radius: 28px 28px 0 0;
+  background: #17181f;
+  border-top: 2px solid rgba(244, 114, 182, 0.55);
+  animation: sheet-up 220ms var(--ease-out);
+}
+
+.sheet-grab {
+  width: 44px;
+  height: 5px;
+  margin: 0 auto 16px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.sheet-title {
+  margin: 0 0 8px;
+  font-size: 22px;
+  font-weight: 900;
+}
+
+.sheet-text {
+  margin: 0 0 16px;
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.65;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.sheet-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-top: 2px solid rgba(255, 255, 255, 0.08);
+  font-size: 15px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.sheet-row b {
+  color: #fff;
+}
+
+.sheet-cta {
+  margin-top: 16px;
+}
+
+.sheet-cancel {
+  width: 100%;
+  min-height: 50px;
+  margin-top: 8px;
+  border: none;
+  background: none;
+  color: rgba(255, 255, 255, 0.72);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(28px);
+    opacity: 0;
+  }
 }
 
 @keyframes live-pulse {

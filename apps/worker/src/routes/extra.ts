@@ -65,7 +65,7 @@ export async function extraVisibleFor(
   now: number,
 ): Promise<boolean> {
   if (isAdmin(tgId)) return true;
-  const view = await loadOnShowView(env.DB, tgId);
+  const view = await loadOnShowView(env.DB, tgId, now);
   await persistOnShowView(env.DB, tgId, view, now);
   return isRoomClosed(view, profileId);
 }

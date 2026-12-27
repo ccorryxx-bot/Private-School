@@ -105,7 +105,7 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
     ),
     freeLockStatement(env.DB, tgId, videoId),
     // On Show (D62): same round trip, so a closed room costs no extra trip.
-    ...onShowStatements(env.DB, tgId),
+    ...onShowStatements(env.DB, tgId, now),
   ]);
   if (!VIDEO_ID_RE.test(videoId)) throw new HttpError(404, "not_found");
 

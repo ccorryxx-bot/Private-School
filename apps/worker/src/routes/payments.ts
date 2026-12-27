@@ -60,7 +60,7 @@ export async function handlePay(req: Request, env: Env, now: number): Promise<Re
 
   // Closed room (D62): nothing can be bought from a room that is not On Show for this user.
   if (video.profile_id && video.ticket_tokens === null) {
-    const onShow = await loadOnShowView(env.DB, user.tg_id);
+    const onShow = await loadOnShowView(env.DB, user.tg_id, now);
     await persistOnShowView(env.DB, user.tg_id, onShow, now);
     if (isRoomClosedForUser(onShow, video.profile_id, user.tg_id)) throw new HttpError(403, "show_over");
   }

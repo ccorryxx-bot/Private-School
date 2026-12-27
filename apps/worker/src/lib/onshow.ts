@@ -11,6 +11,7 @@
  */
 
 import { isAdmin } from "../config";
+import { ensurePollWinner, loungeYesterday } from "./lounge";
 
 export const ON_SHOW_DEFAULT_COUNT = 2;
 export const ON_SHOW_MAX_COUNT = 50;
@@ -36,14 +37,16 @@ export interface OnShowView {
   pool: string[];
   /** Rooms On Show for this user. Empty when disabled. */
   ids: string[];
+  /** D116: yesterday's Daily Poll winner, pinned first for every viewer. */
+  pinnedId: string | null;
   /** True when `stored` differs from what the database holds and should be saved. */
   changed: boolean;
   stored: OnShowStored;
 }
 
-export const ON_SHOW_STATEMENT_COUNT = 3;
+export const ON_SHOW_STATEMENT_COUNT = 4;
 
-export function onShowStatements(db: D1Database, tgId: number): D1PreparedStatement[] {
+export function onShowStatements(db: D1Database, tgId: number, now: number): D1PreparedStatement[] {
   return [
     db.prepare("SELECT key, value FROM settings WHERE key IN ('on_show_enabled', 'on_show_count')"),
     db.prepare(
@@ -52,6 +55,8 @@ export function onShowStatements(db: D1Database, tgId: number): D1PreparedStatem
         WHERE v.is_published = 1 AND v.kind = 'room' AND v.access = 'paid' AND v.ticket_tokens IS NULL`,
     ),
     db.prepare("SELECT current, seen, last FROM user_on_show WHERE tg_id = ?1").bind(tgId),
+    // D116: yesterday's poll winner is pinned into today's set.
+    db.prepare("SELECT profile_id FROM lounge_poll_winners WHERE day = ?1").bind(loungeYesterday(now)),
   ];
 }
 
@@ -132,6 +137,7 @@ function baseView(
     count: settings.count,
     pool,
     ids: [],
+    pinnedId: null,
     changed: false,
     stored: parseStored(storedRow),
   };
@@ -140,19 +146,28 @@ function baseView(
 /**
  * The user's current set. A missing or stale row (first visit, a room appeared or vanished,
  * the owner changed the count) is repaired by keeping the still-valid rooms and topping up.
+ * D116: yesterday's poll winner (pinnedId, when it is in the pool) always
+ * holds the first slot — that is the promise a Super Vote pays for.
  */
 export function buildOnShowView(
   settingsRows: { key: string; value: string }[],
   poolRows: { id: string }[],
   storedRow: { current: string; seen: string; last: string } | null | undefined,
   rnd: () => number = Math.random,
+  pinnedId: string | null = null,
 ): OnShowView {
   const view = baseView(settingsRows, poolRows, storedRow);
   if (!view.enabled || view.pool.length === 0) return view;
+  const pinned = pinnedId && view.pool.includes(pinnedId) ? pinnedId : null;
 
   const n = Math.min(view.count, view.pool.length);
-  const keep = [...new Set(view.stored.current.filter((id) => view.pool.includes(id)))].slice(0, n);
-  if (storedRow && keep.length === n) return { ...view, ids: keep };
+  const keep = [
+    ...(pinned ? [pinned] : []),
+    ...[...new Set(view.stored.current.filter((id) => view.pool.includes(id) && id !== pinned))],
+  ].slice(0, n);
+  if (storedRow && keep.length === n && (!pinned || view.stored.current[0] === pinned)) {
+    return { ...view, ids: keep, pinnedId: pinned };
+  }
 
   const topped = pickOnShow(
     view.pool.filter((id) => !keep.includes(id)),
@@ -164,32 +179,43 @@ export function buildOnShowView(
   return {
     ...view,
     ids,
+    pinnedId: pinned,
     changed: true,
     stored: { current: ids, seen: topped.state.seen, last: storedRow ? view.stored.last : ids },
   };
 }
 
-/** A new visit: pick a fresh set for the user. */
+/** A new visit: pick a fresh set for the user (poll winner pinned first, D116). */
 export function rotateOnShowView(
   settingsRows: { key: string; value: string }[],
   poolRows: { id: string }[],
   storedRow: { current: string; seen: string; last: string } | null | undefined,
   rnd: () => number = Math.random,
+  pinnedId: string | null = null,
 ): OnShowView {
   const view = baseView(settingsRows, poolRows, storedRow);
   if (!view.enabled || view.pool.length === 0) return view;
-  const picked = pickOnShow(view.pool, { seen: view.stored.seen, last: view.stored.last }, view.count, rnd);
+  const pinned = pinnedId && view.pool.includes(pinnedId) ? pinnedId : null;
+  const rest = pinned ? view.pool.filter((id) => id !== pinned) : view.pool;
+  const picked = pickOnShow(
+    rest,
+    { seen: view.stored.seen, last: view.stored.last },
+    Math.max(0, view.count - (pinned ? 1 : 0)),
+    rnd,
+  );
+  const ids = [...(pinned ? [pinned] : []), ...picked.picked];
   return {
     ...view,
-    ids: picked.picked,
+    ids,
+    pinnedId: pinned,
     changed: true,
-    stored: { current: picked.picked, seen: picked.state.seen, last: picked.state.last },
+    stored: { current: ids, seen: picked.state.seen, last: ids },
   };
 }
 
 type BatchResult = { results?: unknown[] } | undefined;
 
-/** Builds the view from the three results of onShowStatements(), starting at `offset`. */
+/** Builds the view from the four results of onShowStatements(), starting at `offset`. */
 export function onShowViewFromResults(
   results: BatchResult[],
   offset: number,
@@ -198,7 +224,9 @@ export function onShowViewFromResults(
   const settings = (results[offset]?.results ?? []) as { key: string; value: string }[];
   const pool = (results[offset + 1]?.results ?? []) as { id: string }[];
   const row = ((results[offset + 2]?.results ?? []) as { current: string; seen: string; last: string }[])[0] ?? null;
-  return buildOnShowView(settings, pool, row, rnd);
+  const pinned =
+    ((results[offset + 3]?.results as { profile_id: string }[] | undefined)?.[0]?.profile_id) ?? null;
+  return buildOnShowView(settings, pool, row, rnd, pinned);
 }
 
 export function saveOnShowStatement(
@@ -223,18 +251,24 @@ export async function persistOnShowView(db: D1Database, tgId: number, view: OnSh
   await saveOnShowStatement(db, tgId, view.stored, now).run();
 }
 
-export async function loadOnShowView(db: D1Database, tgId: number): Promise<OnShowView> {
-  const results = await db.batch(onShowStatements(db, tgId));
+export async function loadOnShowView(db: D1Database, tgId: number, now: number): Promise<OnShowView> {
+  const results = await db.batch(onShowStatements(db, tgId, now));
   return onShowViewFromResults(results as BatchResult[], 0);
 }
 
 /** Login = a new visit: rotate this user's On Show rooms. */
 export async function rotateOnShow(db: D1Database, tgId: number, now: number): Promise<string[]> {
-  const [settingsRes, poolRes, rowRes] = (await db.batch(onShowStatements(db, tgId))) as BatchResult[];
+  // D116: settle yesterday's poll before picking, so the winner pins today.
+  await ensurePollWinner(db, now);
+  const [settingsRes, poolRes, rowRes, winnerRes] = (await db.batch(
+    onShowStatements(db, tgId, now),
+  )) as BatchResult[];
   const view = rotateOnShowView(
     (settingsRes?.results ?? []) as { key: string; value: string }[],
     (poolRes?.results ?? []) as { id: string }[],
     ((rowRes?.results ?? []) as { current: string; seen: string; last: string }[])[0] ?? null,
+    Math.random,
+    ((winnerRes?.results as { profile_id: string }[] | undefined)?.[0]?.profile_id) ?? null,
   );
   await persistOnShowView(db, tgId, view, now);
   return view.ids;

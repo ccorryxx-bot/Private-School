@@ -620,12 +620,12 @@ export interface LoungeTonight {
   profileId: string;
   name: string;
   picUrl: string | null;
-  kind: "on-show" | "ticket";
+  kind: "on-show" | "ticket" | "pick";
   ticketTokens: number | null;
 }
 
 export interface LoungeActivity {
-  kind: "unlock" | "ticket" | "tip" | "extra-unlock" | "new-extra";
+  kind: "unlock" | "ticket" | "tip" | "extra-unlock" | "new-extra" | "boost";
   profileId: string;
   profileName: string;
   createdAt: number;
@@ -646,6 +646,8 @@ export interface LoungePoll {
   myVote: string | null;
   totalVotes: number;
   goal: number;
+  /** D116 Super Vote terms + how many boosts the viewer used today. */
+  superVote: { tokens: number; votes: number; maxPerDay: number; myBoosts: number };
 }
 
 export interface LoungeData {
@@ -660,6 +662,16 @@ export function fetchLounge(): Promise<LoungeData> {
 
 export function voteLoungePoll(profileId: string): Promise<{ poll: LoungePoll }> {
   return apiJson("/api/lounge/poll/vote", {
+    method: "POST",
+    body: JSON.stringify({ profileId }),
+  });
+}
+
+/** D116: 5 tk for +5 votes on the viewer's pick. 409 insufficient_balance / boost_limit. */
+export function superVoteLoungePoll(
+  profileId: string,
+): Promise<{ poll: LoungePoll; balanceMmk: number }> {
+  return apiJson("/api/lounge/poll/super-vote", {
     method: "POST",
     body: JSON.stringify({ profileId }),
   });
