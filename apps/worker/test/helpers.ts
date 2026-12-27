@@ -166,7 +166,7 @@ export class FakeTgApi implements TgApi {
   async createStarsInvoice(_t: string, _d: string, payload: string) { return `https://t.me/$${payload}`; }
   async answerPreCheckoutQuery(_id: string, ok: boolean) { this.checkouts.push(ok); }
   async refundStarPayment(_u: number, chargeId: string) { this.refunds.push(chargeId); }
-  sent: { chatId: number; text: string; opts?: SendOptions }[] = [];
+  sent: { chatId: number; text: string; opts?: SendOptions; messageId?: number }[] = [];
   edits: { chatId: number; messageId: number; text: string }[] = [];
   answers: { id: string; text?: string }[] = [];
   webhookCalls: { url: string; secret: string }[] = [];
@@ -187,7 +187,11 @@ export class FakeTgApi implements TgApi {
     if (!this.me) throw new TgApiError("getMe", "Unauthorized", 401);
     return this.me;
   }
+  /** D132: per-chat deleteMessage failure injection. */
+  deleteErrorFor = new Map<number, Error>();
   async deleteMessage(chatId: number, messageId: number) {
+    const err = this.deleteErrorFor.get(chatId);
+    if (err) throw err;
     if (this.failDelete) throw new Error("cannot delete");
     this.deleted.push({ chatId, messageId });
   }
@@ -198,23 +202,31 @@ export class FakeTgApi implements TgApi {
   async setChatMenuButton(url: string, text: string) {
     this.menuButtons.push({ url, text });
   }
+  /** D132: fake Telegram message ids, recorded on every send. */
+  nextMessageId = 1000;
   async sendMessage(chatId: number, text: string, opts?: SendOptions) {
     if (this.sendFailsWithCode !== null) throw new TgApiError("sendMessage", "failed", this.sendFailsWithCode);
     if (this.blockedUsers.has(chatId)) throw new Error("blocked");
-    this.sent.push({ chatId, text, opts });
+    const messageId = this.nextMessageId++;
+    this.sent.push({ chatId, text, opts, messageId });
+    return messageId;
   }
-  rich: { chatId: number; html: string; opts?: SendOptions }[] = [];
+  rich: { chatId: number; html: string; opts?: SendOptions; messageId?: number }[] = [];
   /** When set, sendRichMessage throws this (TgApiError = definitive rejection). */
   richFailsWith: Error | null = null;
   async sendRichMessage(chatId: number, html: string, opts?: SendOptions) {
     if (this.richFailsWith) throw this.richFailsWith;
     if (this.blockedUsers.has(chatId)) throw new Error("blocked");
-    this.rich.push({ chatId, html, opts });
+    const messageId = this.nextMessageId++;
+    this.rich.push({ chatId, html, opts, messageId });
+    return messageId;
   }
-  photos: { chatId: number; photoUrl: string; caption: string; opts?: SendOptions }[] = [];
+  photos: { chatId: number; photoUrl: string; caption: string; opts?: SendOptions; messageId?: number }[] = [];
   async sendPhoto(chatId: number, photoUrl: string, caption: string, opts?: SendOptions) {
     if (this.blockedUsers.has(chatId)) throw new Error("blocked");
-    this.photos.push({ chatId, photoUrl, caption, opts });
+    const messageId = this.nextMessageId++;
+    this.photos.push({ chatId, photoUrl, caption, opts, messageId });
+    return messageId;
   }
   async editMessageText(chatId: number, messageId: number, text: string) {
     this.edits.push({ chatId, messageId, text });

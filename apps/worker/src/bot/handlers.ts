@@ -289,7 +289,9 @@ export async function handleUpdate(
   const cmd = (rawCmd.split("@")[0] ?? "").toLowerCase();
   const chatId = msg.chat.id;
   const fromId = msg.from.id;
-  const reply = (text: string) => api.sendMessage(chatId, text);
+  const reply = async (text: string): Promise<void> => {
+    await api.sendMessage(chatId, text);
+  };
 
   // Public commands
   if (cmd === "/start") {
@@ -309,7 +311,8 @@ export async function handleUpdate(
   if (!isAdmin(fromId)) return;
   if (cmd === "/drm_check" && env.MINI_APP_URL) {
     const url = new URL("/drm-check.html", env.MINI_APP_URL).toString();
-    return deps.api.sendMessage(fromId, "DRM check", { buttons: [[{ text: "Open", web_app: { url } }]] });
+    await deps.api.sendMessage(fromId, "DRM check", { buttons: [[{ text: "Open", web_app: { url } }]] });
+    return;
   }
 
   switch (cmd) {

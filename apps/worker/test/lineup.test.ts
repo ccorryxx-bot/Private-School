@@ -6,7 +6,9 @@ import {
   broadcastCaption,
   broadcastRichHtml,
   buildBroadcastMessage,
+  deletePreviousBroadcasts,
   dispatchBroadcast,
+  inBroadcastDeleteWindow,
   inBroadcastWindow,
   sendTestBroadcast,
   type BroadcastMessage,
@@ -284,6 +286,19 @@ describe("broadcast", () => {
     expect(log?.sent_count).toBe(2);
     expect(log?.failed_count).toBe(1);
     expect(log?.finished_at).not.toBeNull();
+    // D132: sent rows record the Telegram message_id for tomorrow's delete;
+    // the failed row keeps NULL.
+    const sendRows = db.all<{ tg_id: number; status: string; message_id: number | null }>(
+      `SELECT tg_id, status, message_id FROM broadcast_sends WHERE day = '${DAY}' ORDER BY tg_id`,
+    );
+    expect(sendRows.map((r) => [r.tg_id, r.status])).toEqual([
+      [42, "sent"],
+      [43, "sent"],
+      [44, "failed"],
+    ]);
+    expect(sendRows[0]!.message_id).toBe(api.rich.find((m) => m.chatId === 42)!.messageId);
+    expect(sendRows[1]!.message_id).toBe(api.rich.find((m) => m.chatId === 43)!.messageId);
+    expect(sendRows[2]!.message_id).toBeNull();
   });
 });
 
@@ -308,6 +323,76 @@ describe("test broadcast (D127)", () => {
 
   it("endpoint requires admin auth", async () => {
     expect((await call("POST", "/admin/lineup/broadcast/test", null, {})).status).toBe(401);
+  });
+});
+
+describe("broadcast auto-delete (D132)", () => {
+  const seedSend = (
+    day: string, tgId: number, status: string, messageId: number | null, deletedAt: number | null = null,
+  ) => {
+    db.exec(`INSERT OR IGNORE INTO users (tg_id, first_seen_at, is_banned, first_bot_id) VALUES (${tgId}, 1, 0, 0)`);
+    db.exec(
+      `INSERT INTO broadcast_sends (day, tg_id, status, created_at, message_id, deleted_at)
+       VALUES ('${day}', ${tgId}, '${status}', ${NOW - 86400}, ${messageId ?? "NULL"}, ${deletedAt ?? "NULL"})`,
+    );
+  };
+  const row = (tgId: number) =>
+    db.row<{ deleted_at: number | null; delete_error: string | null }>(
+      `SELECT deleted_at, delete_error FROM broadcast_sends WHERE tg_id = ${tgId}`,
+    )!;
+
+  it("delete window starts 18:50 Yangon", () => {
+    const at = (utc: string) => Math.floor(Date.parse(utc) / 1000);
+    expect(inBroadcastDeleteWindow(at("2027-01-15T12:19:00Z"))).toBe(false); // 18:49 YGN
+    expect(inBroadcastDeleteWindow(at("2027-01-15T12:20:00Z"))).toBe(true); // 18:50 YGN
+    expect(inBroadcastDeleteWindow(at("2027-01-15T12:30:00Z"))).toBe(true); // 19:00, sweep leftovers
+  });
+
+  it("deletes only prior-day sent rows with a message_id; permanent vs transient errors", async () => {
+    seedSend(YDAY, 51, "sent", 501); // deleted
+    seedSend(YDAY, 52, "sent", 502); // permanent: message already gone
+    seedSend(YDAY, 53, "sent", 503); // transient: network
+    seedSend(DAY, 54, "sent", 504); // today: never touched
+    seedSend(YDAY, 55, "failed", 505); // failed send: nothing to delete
+    seedSend(YDAY, 56, "sent", null); // pre-D132 send: no id recorded
+    seedSend(YDAY, 57, "sent", 507, NOW - 60); // already deleted
+    seedSend("2027-01-13", 58, "sent", 508); // older leftover: swept too
+    api.deleteErrorFor.set(
+      52,
+      new TgApiError("deleteMessage", "Bad Request: message to delete not found", 400),
+    );
+    api.deleteErrorFor.set(53, new Error("network down"));
+
+    const r = await deletePreviousBroadcasts(db as unknown as D1Database, api, DAY, NOW);
+    expect(r).toEqual({ deleted: 2, failed: 2, remaining: 1 });
+    expect(api.deleted).toEqual(
+      expect.arrayContaining([
+        { chatId: 51, messageId: 501 },
+        { chatId: 58, messageId: 508 },
+      ]),
+    );
+    expect(api.deleted).toHaveLength(2);
+    expect(row(51)).toEqual({ deleted_at: NOW, delete_error: null });
+    expect(row(52).deleted_at).toBe(NOW); // permanent: done, never retried
+    expect(row(52).delete_error).toContain("message to delete not found");
+    expect(row(53).deleted_at).toBeNull(); // transient: retry next tick
+    expect(row(53).delete_error).toContain("network down");
+    expect(row(54)).toEqual({ deleted_at: null, delete_error: null });
+  });
+
+  it("429 stops the batch immediately, rest waits for the next tick", async () => {
+    for (let id = 61; id <= 85; id++) seedSend(YDAY, id, "sent", 600 + id);
+    let attempts = 0;
+    const limited = {
+      deleteMessage: async () => {
+        attempts++;
+        throw new TgApiError("deleteMessage", "Too Many Requests: retry after 30", 429);
+      },
+    };
+    const r = await deletePreviousBroadcasts(db as unknown as D1Database, limited, DAY, NOW);
+    expect(attempts).toBe(10); // one concurrency chunk, then stop
+    expect(r.deleted).toBe(0);
+    expect(r.remaining).toBe(25);
   });
 });
 

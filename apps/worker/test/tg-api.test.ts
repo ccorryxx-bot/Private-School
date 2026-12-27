@@ -24,6 +24,29 @@ describe("createTgApi.sendRichMessage (D131)", () => {
   });
 });
 
+describe("createTgApi message_id + deleteMessage (D132)", () => {
+  it("send* return result.message_id; deleteMessage posts chat_id + message_id", async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    const fetchWithId = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), body: JSON.parse(String(init?.body)) as Record<string, unknown> });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 777 } }), { status: 200 });
+    }) as typeof fetch;
+    const api = createTgApi("123:abc", fetchWithId);
+    expect(await api.sendRichMessage(42, "<h2>Hi</h2>")).toBe(777);
+    expect(await api.sendPhoto(42, "https://api.example.test/poster/v1", "cap")).toBe(777);
+    expect(await api.sendMessage(42, "hi")).toBe(777);
+    await api.deleteMessage(42, 777);
+    expect(calls[3]?.url).toContain("/deleteMessage");
+    expect(calls[3]?.body).toEqual({ chat_id: 42, message_id: 777 });
+  });
+
+  it("returns null when the result carries no message_id", async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    const api = createTgApi("123:abc", fakeFetch(calls));
+    expect(await api.sendMessage(42, "hi")).toBeNull();
+  });
+});
+
 describe("createTgApi.sendMessage", () => {
   it("leaves messages to both admins unprotected", async () => {
     const calls: { url: string; body: Record<string, unknown> }[] = [];

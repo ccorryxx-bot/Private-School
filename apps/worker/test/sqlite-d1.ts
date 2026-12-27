@@ -71,4 +71,8 @@ export class SqliteD1 {
   row<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): T | null {
     return (this.raw.prepare(sql).get(...args) ?? null) as T | null;
   }
+
+  all<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): T[] {
+    return this.raw.prepare(sql).all(...args) as T[];
+  }
 }

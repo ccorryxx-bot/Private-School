@@ -14,10 +14,11 @@ export interface SendOptions {
 }
 
 export interface TgApi {
-  sendMessage(chatId: number, text: string, opts?: SendOptions): Promise<void>;
-  sendPhoto(chatId: number, photoUrl: string, caption: string, opts?: SendOptions): Promise<void>;
+  /** Returns the sent Telegram message_id (null when the API omits it). D132 records it for auto-delete. */
+  sendMessage(chatId: number, text: string, opts?: SendOptions): Promise<number | null>;
+  sendPhoto(chatId: number, photoUrl: string, caption: string, opts?: SendOptions): Promise<number | null>;
   /** D131: Telegram Rich Message (Bot API 10.1+ sendRichMessage, HTML mode). */
-  sendRichMessage(chatId: number, html: string, opts?: SendOptions): Promise<void>;
+  sendRichMessage(chatId: number, html: string, opts?: SendOptions): Promise<number | null>;
   editMessageText(chatId: number, messageId: number, text: string): Promise<void>;
   answerCallbackQuery(callbackId: string, text?: string): Promise<void>;
   setWebhook(url: string, secretToken: string): Promise<void>;
@@ -67,7 +68,7 @@ export function createTgApi(token: string, doFetch: typeof fetch = fetch): TgApi
 
   return {
     async sendMessage(chatId, text, opts) {
-      await call("sendMessage", {
+      const sent = await call<{ message_id?: number }>("sendMessage", {
         chat_id: chatId,
         text,
         // Bot API protect_content: recipients cannot forward or save this message.
@@ -76,23 +77,26 @@ export function createTgApi(token: string, doFetch: typeof fetch = fetch): TgApi
         protect_content: PROTECT_CONTENT && !isAdmin(chatId),
         ...(opts?.buttons ? { reply_markup: { inline_keyboard: opts.buttons } } : {}),
       });
+      return sent?.message_id ?? null;
     },
     async sendPhoto(chatId, photoUrl, caption, opts) {
-      await call("sendPhoto", {
+      const sent = await call<{ message_id?: number }>("sendPhoto", {
         chat_id: chatId,
         photo: photoUrl,
         caption,
         protect_content: PROTECT_CONTENT && !isAdmin(chatId),
         ...(opts?.buttons ? { reply_markup: { inline_keyboard: opts.buttons } } : {}),
       });
+      return sent?.message_id ?? null;
     },
     async sendRichMessage(chatId, html, opts) {
-      await call("sendRichMessage", {
+      const sent = await call<{ message_id?: number }>("sendRichMessage", {
         chat_id: chatId,
         rich_message: { html },
         protect_content: PROTECT_CONTENT && !isAdmin(chatId),
         ...(opts?.buttons ? { reply_markup: { inline_keyboard: opts.buttons } } : {}),
       });
+      return sent?.message_id ?? null;
     },
     async editMessageText(chatId, messageId, text) {
       await call("editMessageText", { chat_id: chatId, message_id: messageId, text });
@@ -179,6 +183,7 @@ export function createRouterRelayApi(router: Pick<Fetcher, "fetch">, secret: str
         text,
         ...(opts?.buttons ? { reply_markup: { inline_keyboard: opts.buttons } } : {}),
       });
+      return null; // relay does not pass the sent message_id back
     },
     async editMessageText(chatId, messageId, text) {
       await call("editMessageText", { chat_id: chatId, message_id: messageId, text });

@@ -16,9 +16,14 @@ import { handleLounge, handleLoungeCheckin, handleLoungePollVote, handleLoungeRe
 import { handlePassBuy } from "./routes/pass";
 import { createTgApi } from "./bot/tg-api";
 import { dispatchShowReminders } from "./lib/showtime";
-import { dispatchBroadcast, inBroadcastWindow } from "./lib/broadcast";
+import {
+  deletePreviousBroadcasts,
+  dispatchBroadcast,
+  inBroadcastDeleteWindow,
+  inBroadcastWindow,
+} from "./lib/broadcast";
 import { loadOnShowView } from "./lib/onshow";
-import { ensurePollWinner } from "./lib/lounge";
+import { ensurePollWinner, loungeDay } from "./lib/lounge";
 import { mainBotId } from "./lib/bots";
 import {
   EXTRA_LIST_ROUTE_RE,
@@ -247,6 +252,29 @@ export default {
       const now = Math.floor(Date.now() / 1000);
       await ensurePollWinner(env.DB, now);
       await loadOnShowView(env.DB, 0, now);
+      // D132: from 18:50 Yangon (10 min before the broadcast) delete
+      // yesterday's broadcast messages. Runs before the dispatch check so
+      // the old message is gone before the new one lands; day<today guard
+      // makes later ticks harmless leftover sweeps.
+      if (inBroadcastDeleteWindow(now)) {
+        try {
+          const del = await deletePreviousBroadcasts(
+            env.DB,
+            createTgApi(env.BOT_TOKEN),
+            loungeDay(now),
+            now,
+          );
+          if (del.deleted > 0 || del.failed > 0) {
+            console.log("broadcast_delete", JSON.stringify(del));
+          }
+        } catch (err) {
+          // A deletion failure must never block the 19:00 broadcast below.
+          console.error(
+            "broadcast_delete_error",
+            err instanceof Error ? err.message.slice(0, 200) : "unknown",
+          );
+        }
+      }
       if (inBroadcastWindow(now)) {
         const b = await dispatchBroadcast(env.DB, createTgApi(env.BOT_TOKEN), now, {
           miniAppUrl: env.MINI_APP_URL,

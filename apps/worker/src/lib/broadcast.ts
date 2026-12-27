@@ -17,6 +17,11 @@
  * to text-only. Fallback chain on a definitive Telegram rejection
  * (TgApiError): rich -> photo+caption -> text. Unknown/network errors
  * rethrow so a possibly-sent message is never duplicated.
+ *
+ * D132: yesterday's broadcast auto-deletes 10 minutes before the next one
+ * (owner rule): sends record their Telegram message_id, and from 18:50
+ * Yangon the cron deletes every prior-day sent message still on record.
+ * The admin test broadcast is never recorded, so it is never deleted.
  */
 
 import { TgApiError, type TgApi } from "../bot/tg-api";
@@ -28,6 +33,9 @@ import { profilePicUrl } from "./profile-pic";
 
 export const BROADCAST_CAP_PER_RUN = 100;
 const CONCURRENCY = 5;
+/** D132: prior-day messages deleted per cron tick; the sweep resumes next tick. */
+export const BROADCAST_DELETE_CAP_PER_RUN = 300;
+const DELETE_CONCURRENCY = 10;
 
 export interface BroadcastResult {
   status: "sent" | "resumed" | "already_done" | "skipped_disabled" | "skipped_empty";
@@ -48,6 +56,16 @@ export function yangonMinutes(now: number): number {
 export function inBroadcastWindow(now: number): boolean {
   const m = yangonMinutes(now);
   return m >= 19 * 60 && m < 21 * 60;
+}
+
+/**
+ * D132 delete window: from 18:50 Yangon (10 min before the 19:00 broadcast).
+ * No upper bound — the day<today guard in deletePreviousBroadcasts means
+ * running later in the evening only sweeps leftovers and can never touch
+ * today's sends.
+ */
+export function inBroadcastDeleteWindow(now: number): boolean {
+  return yangonMinutes(now) >= 18 * 60 + 50;
 }
 
 function dayOfYear(day: string): number {
@@ -253,10 +271,9 @@ async function sendBroadcastTo(
   tgId: number,
   msg: BroadcastMessage,
   bonusPercent: number,
-): Promise<void> {
+): Promise<number | null> {
   try {
-    await api.sendRichMessage(tgId, broadcastRichHtml(msg, bonusPercent));
-    return;
+    return await api.sendRichMessage(tgId, broadcastRichHtml(msg, bonusPercent));
   } catch (err) {
     // Only a definitive Telegram rejection (nothing was sent) may fall back.
     // A network/unknown error might mean the rich message landed — rethrow
@@ -273,13 +290,12 @@ async function sendBroadcastTo(
   });
   if (msg.photoUrl) {
     try {
-      await api.sendPhoto(tgId, msg.photoUrl, caption, { buttons: msg.buttons });
-      return;
+      return await api.sendPhoto(tgId, msg.photoUrl, caption, { buttons: msg.buttons });
     } catch {
       // Photo fetch can fail (pic route/domain); text still lands.
     }
   }
-  await api.sendMessage(tgId, caption, { buttons: msg.buttons });
+  return api.sendMessage(tgId, caption, { buttons: msg.buttons });
 }
 
 /**
@@ -309,9 +325,101 @@ export async function sendTestBroadcast(
   return { sent, failed };
 }
 
+export interface BroadcastDeleteResult {
+  deleted: number;
+  /** Permanent failures marked done + transient failures left for retry. */
+  failed: number;
+  /** Prior-day rows still awaiting deletion after this run. */
+  remaining: number;
+}
+
+// Telegram rejections that will never succeed on retry: the message or chat
+// is gone, or the bot can no longer act there. Marked done with the error.
+const PERMANENT_DELETE_ERRORS = [
+  "message to delete not found",
+  "chat not found",
+  "bot was blocked",
+  "message can't be deleted",
+  "message cannot be deleted",
+];
+
+/**
+ * D132: delete every prior-day broadcast message still on record (today's
+ * sends are never touched). Bounded per run; cron ticks continue the sweep.
+ * Permanent Telegram errors mark the row done; transient errors leave
+ * deleted_at NULL for the next tick; a 429 stops the batch immediately so
+ * we never hammer a rate limit.
+ */
+export async function deletePreviousBroadcasts(
+  db: D1Database,
+  api: Pick<TgApi, "deleteMessage">,
+  today: string,
+  now: number,
+  cap: number = BROADCAST_DELETE_CAP_PER_RUN,
+): Promise<BroadcastDeleteResult> {
+  const rows = (
+    await db
+      .prepare(
+        `SELECT day, tg_id, message_id FROM broadcast_sends
+          WHERE day < ?1 AND status = 'sent' AND message_id IS NOT NULL AND deleted_at IS NULL
+          ORDER BY day, tg_id
+          LIMIT ?2`,
+      )
+      .bind(today, cap)
+      .all<{ day: string; tg_id: number; message_id: number }>()
+  ).results;
+
+  let deleted = 0;
+  let failed = 0;
+  let rateLimited = false;
+  for (let i = 0; i < rows.length && !rateLimited; i += DELETE_CONCURRENCY) {
+    await Promise.all(
+      rows.slice(i, i + DELETE_CONCURRENCY).map(async (row) => {
+        try {
+          await api.deleteMessage(row.tg_id, row.message_id);
+          deleted++;
+          await db
+            .prepare(
+              "UPDATE broadcast_sends SET deleted_at = ?3, delete_error = NULL WHERE day = ?1 AND tg_id = ?2",
+            )
+            .bind(row.day, row.tg_id, now)
+            .run();
+        } catch (err) {
+          failed++;
+          const description =
+            err instanceof TgApiError ? err.description : err instanceof Error ? err.message : "unknown";
+          if (err instanceof TgApiError && (err.code === 429 || /too many requests/i.test(description))) {
+            rateLimited = true;
+          }
+          const permanent =
+            err instanceof TgApiError &&
+            PERMANENT_DELETE_ERRORS.some((p) => description.toLowerCase().includes(p));
+          await db
+            .prepare(
+              permanent
+                ? "UPDATE broadcast_sends SET deleted_at = ?3, delete_error = ?4 WHERE day = ?1 AND tg_id = ?2"
+                : "UPDATE broadcast_sends SET delete_error = ?4 WHERE day = ?1 AND tg_id = ?2",
+            )
+            .bind(row.day, row.tg_id, now, description.slice(0, 200))
+            .run();
+        }
+      }),
+    );
+  }
+
+  const remainingRow = await db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM broadcast_sends
+        WHERE day < ?1 AND status = 'sent' AND message_id IS NOT NULL AND deleted_at IS NULL`,
+    )
+    .bind(today)
+    .first<{ n: number }>();
+  return { deleted, failed, remaining: remainingRow?.n ?? 0 };
+}
+
 export async function dispatchBroadcast(
   db: D1Database,
-  api: Pick<TgApi, "sendMessage" | "sendPhoto" | "sendRichMessage">,
+  api: Pick<TgApi, "sendMessage" | "sendPhoto" | "sendRichMessage" | "deleteMessage">,
   now: number,
   opts: { miniAppUrl?: string; apiBaseUrl?: string; mainBotId: number; force?: boolean; cap?: number },
 ): Promise<BroadcastResult> {
@@ -322,6 +430,22 @@ export async function dispatchBroadcast(
   }
   if (view.ids.length === 0) {
     return { status: "skipped_empty", day, claimed: 0, sent: 0, failed: 0, remaining: 0 };
+  }
+
+  // D132 safety net: this dispatch IS the next broadcast (cron 19:00 or a
+  // manual Broadcast Now), so yesterday's message goes right before it.
+  // Same-day resume ticks no-op via the day<today guard. A deletion failure
+  // must never block the broadcast itself.
+  try {
+    const del = await deletePreviousBroadcasts(db, api, day, now);
+    if (del.deleted > 0 || del.failed > 0) {
+      console.log("broadcast_delete", JSON.stringify(del));
+    }
+  } catch (err) {
+    console.error(
+      "broadcast_delete_error",
+      err instanceof Error ? err.message.slice(0, 200) : "unknown",
+    );
   }
 
   if (opts.force) {
@@ -382,7 +506,7 @@ export async function dispatchBroadcast(
         if ((c.meta?.changes ?? 0) !== 1) return;
         claimed++;
         try {
-          await sendBroadcastTo(
+          const messageId = await sendBroadcastTo(
             api,
             u.tg_id,
             msg,
@@ -390,8 +514,10 @@ export async function dispatchBroadcast(
           );
           sent++;
           await db
-            .prepare("UPDATE broadcast_sends SET status = 'sent' WHERE day = ?1 AND tg_id = ?2")
-            .bind(day, u.tg_id)
+            .prepare(
+              "UPDATE broadcast_sends SET status = 'sent', message_id = ?3 WHERE day = ?1 AND tg_id = ?2",
+            )
+            .bind(day, u.tg_id, messageId)
             .run();
         } catch {
           failed++;
