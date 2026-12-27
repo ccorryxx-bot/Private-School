@@ -243,6 +243,21 @@ const blurExtraPx = computed(() => {
 /** A short stage (inline 16:9) gets the tight wall: fewer rows, smaller avatar. */
 const wallTight = computed(() => (stageSize.value?.h ?? 999) < 300);
 
+/**
+ * D118 Golden Premiere sparkle field: deterministic pseudo-random layout
+ * (same every entrance, no Math.random re-render churn). Positions and
+ * timings ride CSS vars into the sparkle-rise keyframes.
+ */
+const wallSparkles = Array.from({ length: 20 }, (_, i) => ({
+  left: `${6 + ((i * 47) % 88)}%`,
+  size: `${11 + ((i * 13) % 15)}px`,
+  delay: `${200 + ((i * 97) % 700)}ms`,
+  duration: `${1500 + ((i * 173) % 900)}ms`,
+  drift: `${((i * 61) % 90) - 45}px`,
+  rise: `${190 + ((i * 89) % 170)}px`,
+  gold: i % 3 !== 2,
+}));
+
 /** The rendered video frame inside the stage (stage px); null until both sizes are known.
  *  Shared by the glass logo and the side-alternating watermark. */
 const videoFrame = computed<Rect | null>(() => {
@@ -2132,6 +2147,28 @@ onBeforeUnmount(() => {
            buy state and handlers stay in App.vue (props/emits only here). -->
       <Transition name="wall">
       <div v-if="showWall" class="wall-backdrop">
+        <!-- D118 Golden Premiere fx: gold rings + sparkle rain behind the wall.
+             Decorative only; clicks pass through and the wall stays tappable
+             for the whole entrance. -->
+        <div v-if="!isPending" class="wall-fx" aria-hidden="true">
+          <span class="wall-ring" />
+          <span class="wall-ring ring-2" />
+          <span class="wall-ring ring-3" />
+          <span
+            v-for="(sp, i) in wallSparkles"
+            :key="i"
+            class="wall-sparkle"
+            :class="{ pink: !sp.gold }"
+            :style="{
+              left: sp.left,
+              fontSize: sp.size,
+              animationDelay: sp.delay,
+              animationDuration: sp.duration,
+              '--drift': sp.drift,
+              '--rise': sp.rise,
+            }"
+          >✦</span>
+        </div>
         <div class="wall-col">
           <template v-if="isPending">
             <div class="state-icon-pill wall-icon"><Icon name="lock" :size="36" /></div>
@@ -2148,6 +2185,7 @@ onBeforeUnmount(() => {
               invites you to a paid show
             </p>
             <div class="wall-card-wrap">
+              <span class="wall-halo" aria-hidden="true" />
               <div class="wall-avatar">
                 <img
                   v-if="profilePicUrl"
@@ -2885,6 +2923,8 @@ onBeforeUnmount(() => {
 }
 
 .wall-card {
+  position: relative;
+  overflow: hidden;
   width: 100%;
   margin-top: -12px;
   padding: 18px 14px 10px;
@@ -2996,6 +3036,11 @@ onBeforeUnmount(() => {
   width: 44px;
   height: 44px;
 }
+.wall-tight .wall-halo {
+  width: 56px;
+  height: 56px;
+  margin-bottom: -50px;
+}
 .wall-tight .wall-avatar-letter {
   font-size: 20px;
 }
@@ -3011,25 +3056,196 @@ onBeforeUnmount(() => {
   display: none;
 }
 
-.wall-enter-active,
+/* D118 Golden Premiere entrance (owner pick I over Curtain/Slide/Spotlight
+   and the calm set): gold rings expand, sparkles rain up, the wall rises
+   with a 3D tilt and overshoot, the avatar halo spins in, a light sweep
+   crosses the card, and the Watch For button lands with a gold glow.
+   Transform/opacity only; the wall is tappable throughout. */
+.wall-fx {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.wall-ring {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  width: 130px;
+  height: 130px;
+  margin: -65px 0 0 -65px;
+  border-radius: 50%;
+  border: 3px solid #fbbf24;
+  box-shadow: 0 0 28px rgba(251, 191, 36, 0.65);
+  opacity: 0;
+  animation: wall-ring-expand 1250ms cubic-bezier(0.15, 0.7, 0.3, 1) both;
+}
+
+.wall-ring.ring-2 {
+  animation-delay: 260ms;
+}
+
+.wall-ring.ring-3 {
+  animation-delay: 520ms;
+}
+
+@keyframes wall-ring-expand {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.35);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(3.1);
+  }
+}
+
+.wall-sparkle {
+  position: absolute;
+  bottom: 16%;
+  color: #fbbf24;
+  text-shadow: 0 0 12px currentColor;
+  opacity: 0;
+  animation-name: wall-sparkle-rise;
+  animation-timing-function: cubic-bezier(0.2, 0.7, 0.3, 1);
+  animation-fill-mode: both;
+}
+
+.wall-sparkle.pink {
+  color: #f472b6;
+}
+
+@keyframes wall-sparkle-rise {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.5) rotate(0deg);
+  }
+  18% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--drift), calc(-1 * var(--rise))) scale(1.15) rotate(40deg);
+  }
+}
+
+.wall-halo {
+  position: relative;
+  z-index: 1;
+  width: 72px;
+  height: 72px;
+  margin-bottom: -64px;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, #ec4899, #fbbf24, #a855f7, #ec4899);
+  animation: wall-halo-spin 1250ms cubic-bezier(0.2, 0.8, 0.3, 1) 450ms both;
+}
+
+@keyframes wall-halo-spin {
+  0% {
+    transform: rotate(0deg) scale(0.5);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  75% {
+    transform: rotate(540deg) scale(1.08);
+  }
+  100% {
+    transform: rotate(720deg) scale(1);
+    opacity: 1;
+  }
+}
+
+.wall-card::after {
+  content: "";
+  position: absolute;
+  top: -40%;
+  bottom: -40%;
+  left: -90px;
+  width: 64px;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.5), transparent);
+  transform: rotate(18deg);
+  pointer-events: none;
+  animation: wall-shine-sweep 850ms ease-in-out 900ms both;
+}
+
+@keyframes wall-shine-sweep {
+  from {
+    left: -90px;
+  }
+  to {
+    left: 115%;
+  }
+}
+
+.wall-enter-active {
+  transition: opacity 650ms var(--ease-out);
+}
+
 .wall-leave-active {
   transition: opacity 250ms var(--ease-out);
 }
+
 .wall-enter-active .wall-col {
-  transition: transform 250ms var(--ease-out);
+  animation: wall-premiere-rise 980ms cubic-bezier(0.2, 1.15, 0.3, 1) 280ms both;
+  transform-origin: 50% 80%;
 }
+
+@keyframes wall-premiere-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(90px) rotateX(24deg) scale(0.94);
+  }
+  66% {
+    opacity: 1;
+    transform: translateY(-10px) rotateX(-4deg) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) rotateX(0deg) scale(1);
+  }
+}
+
+.wall-enter-active .wall-get-btn {
+  animation: wall-btn-glow 900ms ease-out 1150ms both;
+}
+
+@keyframes wall-btn-glow {
+  0% {
+    box-shadow: 0 0 0 0 rgba(251, 191, 36, 0);
+  }
+  45% {
+    box-shadow:
+      0 0 0 6px rgba(251, 191, 36, 0.5),
+      0 0 42px rgba(251, 191, 36, 0.85);
+  }
+  100% {
+    box-shadow: 0 0 20px rgba(236, 72, 153, 0.55);
+  }
+}
+
 .wall-enter-from,
 .wall-leave-to {
   opacity: 0;
 }
-.wall-enter-from .wall-col {
-  transform: translateY(14px);
-}
+
 @media (prefers-reduced-motion: reduce) {
   .wall-enter-active,
-  .wall-leave-active,
-  .wall-enter-active .wall-col {
+  .wall-leave-active {
     transition: none;
+  }
+  .wall-enter-active .wall-col,
+  .wall-enter-active .wall-get-btn,
+  .wall-ring,
+  .wall-sparkle,
+  .wall-halo,
+  .wall-card::after {
+    animation: none;
+  }
+  .wall-fx {
+    display: none;
   }
 }
 
