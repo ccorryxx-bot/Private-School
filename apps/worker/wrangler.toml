@@ -47,10 +47,8 @@ MANUAL_PAY_ENABLED = "true"
 # Primary custom domain (workers.dev does not load on Myanmar networks). Its origin is
 # allowed by CORS automatically; the backup app domains are listed in ALLOWED_ORIGIN.
 MINI_APP_URL = "https://private.cdnhelp.bid"
-# Public origin of this API worker. Broadcast media URLs (/poster, /profile-pic)
-# must be built on this host: those routes live on the API worker, and the
-# mini-app host above 404s them (D131 — sendPhoto silently fell back to text).
-API_PUBLIC_URL = "https://private-school-api.ccorryxx.workers.dev"
+# D134: the broadcast Secret Eye image is a static asset on the mini-app
+# host above (/broadcast-eye.jpg); no API-origin media var is needed.
 # Payment-method info (KBZPay/WavePay) lives in the DB `settings` table,
 # edited from the admin dashboard — retiring the old PAYMENT_INFO var.
 # R2 S3 endpoint for presigned multipart uploads (browser -> R2 direct).

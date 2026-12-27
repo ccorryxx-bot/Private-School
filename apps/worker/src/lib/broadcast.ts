@@ -9,17 +9,16 @@
  * Copy is segmented: never-payers who are still first-bonus eligible get
  * the x2 line; payers do not.
  *
- * D131: sent as a Telegram Rich Message (sendRichMessage HTML, owner pick A
- * Collage Lineup): heading, profile-photo collage, headliner pullquote,
- * footer, primary web_app button inside the message. Media URLs are built on
- * the API origin (API_PUBLIC_URL) — /profile-pic lives on this worker and
- * 404s on the mini-app host, which is why the old sendPhoto always fell back
- * to text-only. D133 (owner correction): broadcast images are PROFILE
- * images only — never video thumbnails/posters/hover frames; a room with no
- * profile pic is absent from the collage (its name still lists). Fallback
- * chain on a definitive Telegram rejection
- * (TgApiError): rich -> photo+caption -> text. Unknown/network errors
- * rethrow so a possibly-sent message is never duplicated.
+ * D131: sent as a Telegram Rich Message (sendRichMessage HTML) with a
+ * primary web_app button inside the message. D134 (owner direction,
+ * superseding the D131 collage / D133 profile-image approach): the
+ * broadcast NEVER uses real images — no profile pics, no thumbnails/
+ * posters/hover frames. Every broadcast carries ONE fixed minimal Secret
+ * Eye image (white solid eye-toggle slash on black, owner pick B2), a
+ * static asset on the mini-app host at /broadcast-eye.jpg. Fallback chain
+ * on a definitive Telegram rejection (TgApiError): rich -> eye photo +
+ * caption -> text. Unknown/network errors rethrow so a possibly-sent
+ * message is never duplicated.
  *
  * D132: yesterday's broadcast auto-deletes 10 minutes before the next one
  * (owner rule): sends record their Telegram message_id, and from 18:50
@@ -32,7 +31,6 @@ import { getFirstBonusPercent } from "./first-bonus";
 import { roomScore } from "./lineup";
 import { loungeDay, loungeYesterday } from "./lounge";
 import { loadOnShowView } from "./onshow";
-import { profilePicUrl } from "./profile-pic";
 
 export const BROADCAST_CAP_PER_RUN = 100;
 const CONCURRENCY = 5;
@@ -104,28 +102,19 @@ interface AudienceRow {
   bonus_eligible: number;
 }
 
-export interface BroadcastRoom {
-  id: string;
-  name: string;
-  isNew: boolean;
-  /** API-origin PROFILE image URL only (D133), null when the profile has no pic. */
-  photoUrl: string | null;
-}
-
 export interface BroadcastMessage {
   day: string;
+  /** Lineup names in lineup order (caption + rich names line). */
   names: string[];
   headlinerName: string;
-  headlinerId: string;
+  /** Lineup names except the headliner, in lineup order. */
+  otherNames: string[];
   newNames: string[];
   count: number;
   bonusPercent: number;
-  /** Headliner profile image on the API origin, for the photo+caption fallback. */
-  photoUrl: string | null;
+  /** D134 fixed Secret Eye image on the mini-app host; null without a mini-app URL. */
+  eyeImageUrl: string | null;
   buttons: { text: string; web_app: { url: string } }[][] | undefined;
-  /** D131 rich message parts. */
-  rooms: BroadcastRoom[];
-  headlinerHook: string | null;
   miniAppUrl: string | null;
 }
 
@@ -134,74 +123,41 @@ export async function buildBroadcastMessage(
   db: D1Database,
   now: number,
   miniAppUrl?: string,
-  apiBaseUrl?: string,
 ): Promise<BroadcastMessage | null> {
   const view = await loadOnShowView(db, 0, now);
   if (!view.enabled || view.ids.length === 0) return null;
   const placeholders = view.ids.map((_, i) => `?${i + 1}`).join(",");
-  const [profilesRes, statsRes, videosRes] = await db.batch([
-    db.prepare(`SELECT id, name, pic_key FROM profiles WHERE id IN (${placeholders})`).bind(...view.ids),
+  const [profilesRes, statsRes] = await db.batch([
+    db.prepare(`SELECT id, name FROM profiles WHERE id IN (${placeholders})`).bind(...view.ids),
     db.prepare("SELECT profile_id, taps, views, pays FROM room_stats WHERE day = ?1")
       .bind(loungeYesterday(now)),
-    // Newest room video TITLE per lineup profile — text hook for the
-    // headliner pullquote only (D133: no video image ever enters the
-    // broadcast). Separate statement merged in JS, never a compound
-    // SELECT (D117).
-    db.prepare(
-      `SELECT profile_id, title FROM videos
-        WHERE profile_id IN (${placeholders}) AND kind = 'room' AND is_published = 1
-          AND ticket_tokens IS NULL
-        ORDER BY created_at DESC, id DESC`,
-    ).bind(...view.ids),
   ]);
   const profiles = new Map(
-    ((profilesRes?.results ?? []) as { id: string; name: string; pic_key: string | null }[]).map(
-      (p) => [p.id, p],
-    ),
+    ((profilesRes?.results ?? []) as { id: string; name: string }[]).map((p) => [p.id, p]),
   );
   const stats = new Map(
     ((statsRes?.results ?? []) as { profile_id: string; taps: number; views: number; pays: number }[]).map(
       (s) => [s.profile_id, s],
     ),
   );
-  const newestTitle = new Map<string, string>();
-  for (const v of (videosRes?.results ?? []) as { profile_id: string; title: string }[]) {
-    if (!newestTitle.has(v.profile_id)) newestTitle.set(v.profile_id, v.title);
-  }
-  // Media routes live on the API worker. Without an API origin there is no
-  // media at all — never build media URLs on the mini-app host (it 404s).
-  const mediaUrl = (path: string | null): string | null => {
-    if (!path || !apiBaseUrl) return null;
-    try {
-      return new URL(path, apiBaseUrl.endsWith("/") ? apiBaseUrl : `${apiBaseUrl}/`).toString();
-    } catch {
-      return null;
-    }
-  };
-  const newIdSet = new Set(view.newIds);
-  const rooms: BroadcastRoom[] = view.ids.map((id) => {
-    const profile = profiles.get(id);
-    // D133: profile image only — no poster/thumbnail/hover fallback.
-    const photoUrl = mediaUrl(profile ? profilePicUrl(profile.id, profile.pic_key) : null);
-    return { id, name: profile?.name ?? id, isNew: newIdSet.has(id), photoUrl };
-  });
-  const names = rooms.map((r) => r.name);
+  const nameOf = (id: string) => profiles.get(id)?.name ?? id;
   const headlinerId = [...view.ids].sort(
     (a, b) => roomScore(stats.get(b)) - roomScore(stats.get(a)),
   )[0]!;
-  const headliner = profiles.get(headlinerId);
   return {
     day: loungeDay(now),
-    names,
-    headlinerName: headliner?.name ?? names[0]!,
-    headlinerId,
-    newNames: view.newIds.map((id) => profiles.get(id)?.name ?? id),
+    names: view.ids.map(nameOf),
+    headlinerName: nameOf(headlinerId),
+    otherNames: view.ids.filter((id) => id !== headlinerId).map(nameOf),
+    newNames: view.newIds.map(nameOf),
     count: view.ids.length,
     bonusPercent: await getFirstBonusPercent(db),
-    photoUrl: rooms.find((r) => r.id === headlinerId)?.photoUrl ?? null,
+    // D134: one fixed Secret Eye static asset on the mini-app host. No real
+    // profile/thumbnail image ever enters the broadcast.
+    eyeImageUrl: miniAppUrl
+      ? `${miniAppUrl.replace(/\/+$/, "")}/broadcast-eye.jpg`
+      : null,
     buttons: miniAppUrl ? [[{ text: "🔥 Enter Show", web_app: { url: miniAppUrl } }]] : undefined,
-    rooms,
-    headlinerHook: newestTitle.get(headlinerId) ?? null,
     miniAppUrl: miniAppUrl ?? null,
   };
 }
@@ -221,43 +177,23 @@ function escAttr(value: string): string {
   return escText(value).replace(/"/g, "&quot;");
 }
 
-/**
- * D131 Rich Message HTML, owner pick A Collage Lineup. Collage images carry
- * no per-photo name labels in Telegram, so the figcaption carries the names
- * (headliner crowned first, then the rest in lineup order).
- */
+/** D134 Rich Message HTML, owner pick B2 Secret Eye (minimal black/white). */
 export function broadcastRichHtml(msg: BroadcastMessage, bonusPercent: number): string {
-  const photos = msg.rooms.filter((r) => r.photoUrl !== null);
-  const parts: string[] = [
-    "<h2>🔥 TONIGHT'S LINEUP</h2>",
-    `<p><i>${msg.count} room${msg.count === 1 ? "" : "s"} · One night only · Doors close at midnight</i></p>`,
-  ];
-  if (photos.length >= 2) {
-    const imgs = photos.map((r) => `<img src="${escAttr(r.photoUrl!)}"/>`).join("");
-    const others = msg.rooms.filter((r) => r.id !== msg.headlinerId).map((r) => escText(r.name));
-    const caption = [`👑 ${escText(msg.headlinerName)}`, ...others].join(" · ");
-    parts.push(`<tg-collage>${imgs}<figcaption>${caption}</figcaption></tg-collage>`);
-  } else if (photos.length === 1) {
-    parts.push(`<img src="${escAttr(photos[0]!.photoUrl!)}"/>`);
+  const parts: string[] = [];
+  if (msg.eyeImageUrl) {
+    parts.push(`<img src="${escAttr(msg.eyeImageUrl)}"/>`);
   }
-  const headlines = [
-    `👑 ${escText(msg.headlinerName)} is back by demand`,
-    "🔥 Tonight's Lineup is LIVE",
-    `⏰ ${msg.count} rooms. One night. ${escText(msg.headlinerName)} opens the show…`,
-  ];
-  let headline = headlines[dayOfYear(msg.day) % headlines.length]!;
+  parts.push("<h2>🔥 TONIGHT'S LINEUP</h2>");
+  const namesLine = [`👑 ${escText(msg.headlinerName)}`, ...msg.otherNames.map(escText)].join(" · ");
+  parts.push(`<p><b>${namesLine}</b></p>`);
   if (msg.newNames.length) {
-    headline += ` — ✨ ${msg.newNames.map(escText).join(", ")} joins tonight`;
+    parts.push(`<p>✨ ${msg.newNames.map(escText).join(", ")} joins tonight</p>`);
   }
-  const hook = msg.headlinerHook?.replace(ZERO_WIDTH, "").trim();
-  const hookLine = hook
-    ? `<br/><i>“${escText(hook.length > 90 ? `${hook.slice(0, 89)}…` : hook)}”</i>`
-    : "";
-  parts.push(`<aside><b>${headline}</b>${hookLine}</aside>`);
-  parts.push("<hr/>");
-  parts.push("<footer>⏰ Lineup rotates tomorrow — tonight's rooms won't wait.</footer>");
+  parts.push(
+    `<aside>🤫 <b>What happens inside, stays inside.</b><br/><i>${msg.count} room${msg.count === 1 ? "" : "s"} · One night only · Doors close at midnight</i></aside>`,
+  );
   if (bonusPercent > 0) {
-    parts.push(`<p><b>🎁 First top-up: +${bonusPercent}% bonus tokens — one time only.</b></p>`);
+    parts.push(`<p><b>🎁 First top-up: +${bonusPercent}% bonus tokens (one time)</b></p>`);
   }
   if (msg.miniAppUrl) {
     parts.push(
@@ -289,11 +225,11 @@ async function sendBroadcastTo(
     count: msg.count,
     bonusPercent,
   });
-  if (msg.photoUrl) {
+  if (msg.eyeImageUrl) {
     try {
-      return await api.sendPhoto(tgId, msg.photoUrl, caption, { buttons: msg.buttons });
+      return await api.sendPhoto(tgId, msg.eyeImageUrl, caption, { buttons: msg.buttons });
     } catch {
-      // Photo fetch can fail (pic route/domain); text still lands.
+      // Eye image fetch can fail (asset route/domain); text still lands.
     }
   }
   return api.sendMessage(tgId, caption, { buttons: msg.buttons });
@@ -307,9 +243,9 @@ export async function sendTestBroadcast(
   db: D1Database,
   api: Pick<TgApi, "sendMessage" | "sendPhoto" | "sendRichMessage">,
   now: number,
-  opts: { miniAppUrl?: string; apiBaseUrl?: string; adminIds: readonly number[] },
+  opts: { miniAppUrl?: string; adminIds: readonly number[] },
 ): Promise<{ sent: number; failed: number }> {
-  const msg = await buildBroadcastMessage(db, now, opts.miniAppUrl, opts.apiBaseUrl);
+  const msg = await buildBroadcastMessage(db, now, opts.miniAppUrl);
   if (!msg) return { sent: 0, failed: opts.adminIds.length };
   let sent = 0;
   let failed = 0;
@@ -422,7 +358,7 @@ export async function dispatchBroadcast(
   db: D1Database,
   api: Pick<TgApi, "sendMessage" | "sendPhoto" | "sendRichMessage" | "deleteMessage">,
   now: number,
-  opts: { miniAppUrl?: string; apiBaseUrl?: string; mainBotId: number; force?: boolean; cap?: number },
+  opts: { miniAppUrl?: string; mainBotId: number; force?: boolean; cap?: number },
 ): Promise<BroadcastResult> {
   const day = loungeDay(now);
   const view = await loadOnShowView(db, 0, now);
@@ -470,7 +406,7 @@ export async function dispatchBroadcast(
     }
   }
 
-  const msg = (await buildBroadcastMessage(db, now, opts.miniAppUrl, opts.apiBaseUrl))!;
+  const msg = (await buildBroadcastMessage(db, now, opts.miniAppUrl))!;
   const cap = opts.cap ?? BROADCAST_CAP_PER_RUN;
   const audience = (
     await db

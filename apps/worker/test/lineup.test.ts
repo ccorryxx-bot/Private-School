@@ -258,7 +258,6 @@ describe("broadcast", () => {
     )!.first_bot_id;
     const opts = {
       miniAppUrl: "https://app.example.test",
-      apiBaseUrl: "https://api.example.test",
       mainBotId,
       cap: 2,
     };
@@ -309,7 +308,6 @@ describe("test broadcast (D127)", () => {
     await login(42);
     const r = await sendTestBroadcast(db as unknown as D1Database, api, NOW, {
       miniAppUrl: "https://app.example.test",
-      apiBaseUrl: "https://api.example.test",
       adminIds: ADMIN_IDS,
     });
     expect(r).toEqual({ sent: ADMIN_IDS.length, failed: 0 });
@@ -396,140 +394,107 @@ describe("broadcast auto-delete (D132)", () => {
   });
 });
 
-describe("rich broadcast (D131)", () => {
+describe("rich broadcast (D134 Secret Eye)", () => {
   const richMsg = (over: Partial<BroadcastMessage> = {}): BroadcastMessage => ({
-    day: "2027-01-16", // dayOfYear 15 -> headline (a) back by demand
+    day: "2027-01-16",
     names: ["Bunny", "Grey", "Angel"],
     headlinerName: "Bunny",
-    headlinerId: "r1",
+    otherNames: ["Grey", "Angel"],
     newNames: ["Angel"],
     count: 3,
     bonusPercent: 100,
-    photoUrl: "https://api.example.test/profile-pic/r1?v=a",
+    eyeImageUrl: "https://app.example.test/broadcast-eye.jpg",
     buttons: [[{ text: "🔥 Enter Show", web_app: { url: "https://app.example.test" } }]],
-    rooms: [
-      { id: "r1", name: "Bunny", isNew: false, photoUrl: "https://api.example.test/profile-pic/r1?v=a" },
-      { id: "r2", name: "Grey", isNew: false, photoUrl: "https://api.example.test/profile-pic/r2?v=x" },
-      { id: "r3", name: "Angel", isNew: true, photoUrl: null },
-    ],
-    headlinerHook: "Resting before our next meet\u200b\u200b… Don't miss it",
     miniAppUrl: "https://app.example.test",
     ...over,
   });
 
-  it("collage layout: heading, API-host imgs, figcaption names, pullquote, bonus, button", () => {
+  it("eye layout: fixed eye img, heading, names, secret pullquote, bonus, button", () => {
     const html = broadcastRichHtml(richMsg(), 100);
+    expect(html).toContain('<img src="https://app.example.test/broadcast-eye.jpg"/>');
     expect(html).toContain("<h2>🔥 TONIGHT'S LINEUP</h2>");
+    expect(html).toContain("<p><b>👑 Bunny · Grey · Angel</b></p>");
+    expect(html).toContain("<p>✨ Angel joins tonight</p>");
+    expect(html).toContain("🤫 <b>What happens inside, stays inside.</b>");
     expect(html).toContain("3 rooms · One night only · Doors close at midnight");
-    expect(html).toContain("<tg-collage>");
-    expect(html).toContain('<img src="https://api.example.test/profile-pic/r1?v=a"/>');
-    expect(html).toContain('<img src="https://api.example.test/profile-pic/r2?v=x"/>');
-    // D133: profile images only — no video poster/thumbnail anywhere, and a
-    // room without a profile pic (Angel) has no img but keeps its name.
-    expect(html).not.toContain("/poster/");
-    expect(html).not.toContain("app.example.test/profile-pic");
-    expect(html).toContain("<figcaption>👑 Bunny · Grey · Angel</figcaption>");
-    expect(html).toContain("👑 Bunny is back by demand — ✨ Angel joins tonight");
-    expect(html).toContain("Resting before our next meet… Don't miss it");
-    expect(html).not.toContain("\u200b");
-    expect(html).toContain("<hr/>");
-    expect(html).toContain("Lineup rotates tomorrow");
-    expect(html).toContain("🎁 First top-up: +100% bonus tokens — one time only.");
+    expect(html).toContain("🎁 First top-up: +100% bonus tokens (one time)");
     expect(html).toContain(
       '<tg-button-row align="center"><tg-button type="web_app" style="primary" url="https://app.example.test">🔥 Enter Show</tg-button></tg-button-row>',
     );
+    // D134: no real image ever — no profile pic, poster, or collage.
+    expect(html).not.toContain("/profile-pic/");
+    expect(html).not.toContain("/poster/");
+    expect(html).not.toContain("tg-collage");
     expect(broadcastRichHtml(richMsg(), 0)).not.toContain("First top-up");
+    expect(broadcastRichHtml(richMsg({ newNames: [] }), 0)).not.toContain("joins tonight");
   });
 
-  it("escapes admin-entered names/titles and attribute quotes", () => {
+  it("escapes admin-entered names and attribute quotes", () => {
     const html = broadcastRichHtml(
       richMsg({
         headlinerName: 'A<B>&"C"',
+        otherNames: ["Grey<script>"],
         newNames: [],
-        headlinerHook: "<script>alert(1)</script> & more",
         miniAppUrl: 'https://app.example.test/?a=1&b="x"',
-        rooms: [
-          { id: "r1", name: 'A<B>&"C"', isNew: false, photoUrl: "https://api.example.test/profile-pic/r1?v=a" },
-          { id: "r2", name: "Grey", isNew: false, photoUrl: "https://api.example.test/profile-pic/r2?v=b" },
-        ],
+        eyeImageUrl: 'https://app.example.test/broadcast-eye.jpg?a=1&b="x"',
       }),
       0,
     );
-    expect(html).toContain('👑 A&lt;B&gt;&amp;"C" is back by demand');
-    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt; &amp; more");
+    expect(html).toContain('👑 A&lt;B&gt;&amp;"C" · Grey&lt;script&gt;');
     expect(html).not.toContain("<script>");
     expect(html).toContain('url="https://app.example.test/?a=1&amp;b=&quot;x&quot;"');
+    expect(html).toContain('src="https://app.example.test/broadcast-eye.jpg?a=1&amp;b=&quot;x&quot;"');
   });
 
-  it("degrades: 1 photo single img, 0 photos no media, no mini app no button", () => {
-    const one = broadcastRichHtml(
-      richMsg({ rooms: [{ id: "r1", name: "Bunny", isNew: false, photoUrl: "https://api.example.test/profile-pic/r1?v=a" }] }),
-      0,
-    );
-    expect(one).not.toContain("<tg-collage>");
-    expect(one).toContain('<img src="https://api.example.test/profile-pic/r1?v=a"/>');
-    const none = broadcastRichHtml(
-      richMsg({ rooms: [{ id: "r1", name: "Bunny", isNew: false, photoUrl: null }], miniAppUrl: null }),
-      0,
-    );
-    expect(none).not.toContain("<img");
-    expect(none).not.toContain("<tg-button");
-    expect(none).toContain("TONIGHT'S LINEUP");
+  it("degrades: no mini app URL -> no img, no button, text still complete", () => {
+    const html = broadcastRichHtml(richMsg({ eyeImageUrl: null, miniAppUrl: null }), 0);
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain("<tg-button");
+    expect(html).toContain("TONIGHT'S LINEUP");
+    expect(html).toContain("What happens inside, stays inside.");
   });
 
-  it("buildBroadcastMessage: profile images only on API origin, poster ignored, hook", async () => {
+  it("buildBroadcastMessage: fixed eye image, real pics/posters never used", async () => {
     for (const n of [1, 2, 3, 4]) seedRoom(`r${n}`, `v${n}`);
     db.exec("UPDATE settings SET value = '4' WHERE key = 'on_show_count'");
+    // Real images exist in the data — none may enter the broadcast.
     db.exec("UPDATE videos SET poster_key = 'poster/v1.jpg', title = 'Hook title' WHERE id = 'v1'");
-    db.exec("UPDATE profiles SET pic_key = 'pic/r2.webp' WHERE id = 'r2'");
+    db.exec("UPDATE profiles SET pic_key = 'pic/' || id || '.webp'");
     await login(42);
-    const msg = await buildBroadcastMessage(
-      db as unknown as D1Database, NOW, "https://app.example.test", "https://api.example.test",
-    );
+    const msg = await buildBroadcastMessage(db as unknown as D1Database, NOW, "https://app.example.test");
     expect(msg).not.toBeNull();
-    const byId = new Map(msg!.rooms.map((r) => [r.id, r]));
-    // D133: r1 has a video poster but no profile pic -> NO image at all.
-    expect(byId.get("r1")!.photoUrl).toBeNull();
-    expect(byId.get("r2")!.photoUrl).toMatch(/^https:\/\/api\.example\.test\/profile-pic\/r2\?v=/);
-    expect(byId.get("r3")!.photoUrl).toBeNull();
-    for (const r of msg!.rooms) {
-      if (r.photoUrl) {
-        expect(r.photoUrl.startsWith("https://api.example.test/profile-pic/")).toBe(true);
-        expect(r.photoUrl).not.toContain("/poster/");
-      }
-    }
-    // Headliner (r3 in lineup order) has no profile pic, so the photo
-    // fallback has no image either — never a poster. Hook title text stays.
-    expect(msg!.headlinerId).toBe("r3");
-    expect(msg!.photoUrl).toBeNull();
-    expect(msg!.headlinerHook).toBe("Video v3");
+    expect(msg!.eyeImageUrl).toBe("https://app.example.test/broadcast-eye.jpg");
+    expect(msg!.count).toBe(4);
+    expect(msg!.names).toHaveLength(4);
+    expect(msg!.otherNames).toHaveLength(3);
+    expect(msg!.otherNames).not.toContain(msg!.headlinerName);
     const html = broadcastRichHtml(msg!, 0);
+    expect(html).toContain("broadcast-eye.jpg");
+    expect(html).not.toContain("/profile-pic/");
     expect(html).not.toContain("/poster/");
-    expect(html).toContain("Video v3");
-    // No API origin -> no media URLs at all (never the mini-app host).
-    const noApi = await buildBroadcastMessage(db as unknown as D1Database, NOW, "https://app.example.test");
-    expect(noApi!.rooms.every((r) => r.photoUrl === null)).toBe(true);
-    expect(noApi!.photoUrl).toBeNull();
+    expect(html).not.toContain("tg-collage");
+    // No mini-app URL -> no eye image, no button.
+    const noApp = await buildBroadcastMessage(db as unknown as D1Database, NOW);
+    expect(noApp!.eyeImageUrl).toBeNull();
+    expect(noApp!.buttons).toBeUndefined();
   });
 
-  it("fallback only on TgApiError: rich -> photo -> text; network error rethrows", async () => {
+  it("fallback only on TgApiError: rich -> eye photo -> text; network error rethrows", async () => {
     for (const n of [1, 2, 3, 4]) seedRoom(`r${n}`, `v${n}`);
     db.exec("UPDATE settings SET value = '4' WHERE key = 'on_show_count'");
-    db.exec("UPDATE videos SET poster_key = 'poster/v1.jpg'");
     db.exec("UPDATE profiles SET pic_key = 'pic/' || id || '.webp'");
     await login(42);
     const opts = {
       miniAppUrl: "https://app.example.test",
-      apiBaseUrl: "https://api.example.test",
       adminIds: [42],
     };
-    // Definitive rejection -> photo fallback lands.
+    // Definitive rejection -> eye photo fallback lands.
     api.richFailsWith = new TgApiError("sendRichMessage", "Bad Request: rich unsupported", 400);
     expect(await sendTestBroadcast(db as unknown as D1Database, api, NOW, opts))
       .toEqual({ sent: 1, failed: 0 });
     expect(api.rich).toHaveLength(0);
     expect(api.photos).toHaveLength(1);
-    expect(api.photos[0]!.photoUrl).toMatch(/^https:\/\/api\.example\.test\/profile-pic\/r3\?v=/);
+    expect(api.photos[0]!.photoUrl).toBe("https://app.example.test/broadcast-eye.jpg");
     expect(api.sent).toHaveLength(0);
     // Photo also rejected -> text fallback lands.
     const photoFails = {

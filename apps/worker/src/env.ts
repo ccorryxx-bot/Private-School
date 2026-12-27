@@ -22,9 +22,6 @@ export interface Env {
   SETUP_ENABLED?: string;
   /** HTTPS url of the mini app. Adds an Open button to /start when set. */
   MINI_APP_URL?: string;
-  /** Public origin of THIS API worker. Media routes (/poster, /profile-pic) live here;
-   *  MINI_APP_URL is the app host and 404s them (D131 broadcast photo bug). */
-  API_PUBLIC_URL?: string;
   /** Bearer token the local processor script presents to /admin/jobs/* (secret). */
   PROCESSOR_TOKEN?: string;
   /** Fine-grained PAT (secret) used to fire the process-videos workflow_dispatch

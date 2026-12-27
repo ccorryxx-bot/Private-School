@@ -1482,7 +1482,6 @@ async function handleLineupBroadcast(req: Request, env: Env, now: number): Promi
   const body = await readJson(req).catch(() => ({}) as Record<string, unknown>);
   const result = await dispatchBroadcast(env.DB, createTgApi(env.BOT_TOKEN), now, {
     miniAppUrl: env.MINI_APP_URL,
-    apiBaseUrl: env.API_PUBLIC_URL,
     mainBotId: mainBotId(env),
     force: body.force === true,
   });
@@ -1494,7 +1493,6 @@ async function handleLineupBroadcastTest(req: Request, env: Env, now: number): P
   await requireAdmin(req, env, now);
   const result = await sendTestBroadcast(env.DB, createTgApi(env.BOT_TOKEN), now, {
     miniAppUrl: env.MINI_APP_URL,
-    apiBaseUrl: env.API_PUBLIC_URL,
     adminIds: ADMIN_IDS,
   });
   return json(result);
