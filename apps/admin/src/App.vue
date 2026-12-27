@@ -197,6 +197,8 @@ function humanError(err: unknown): string {
         return "Orientation တန်ဖိုး မမှန်ဘူး (auto / landscape)";
       case "bad_price":
         return "စျေးနှုန်း မှန်မှန်ထည့်ပါ";
+      case "price_not_token_multiple":
+        return "MMK စျေးနှုန်းက 300 ရဲ့ multiple ဖြစ်ရမယ် (1 token = 300 MMK) — အနီးဆုံး token စျေးကို ပြောင်းထည့်ပါ";
       case "bad_token_price":
         return "Token amount မှန်မှန်ထည့်ပါ (video 1–1000, photo 0–1000)";
       case "consent_declaration_required":
@@ -282,6 +284,11 @@ function validateForm(): string {
   if (isAi.value && !aiDeclared.value) return "AI content အတည်ပြုချက် အမှန်ခြစ်ပါ";
   const p = toInt(price.value);
   if (!isTicket.value && !isFree.value && (p === null || p <= 0)) return "စျေးနှုန်း မှန်မှန်ထည့်ပါ (0 ထက် ကြီးတဲ့ integer)";
+  if (!isTicket.value && !isFree.value && currency.value === "MMK" && p !== null && p % 300 !== 0) {
+    const lo = Math.floor(p / 300) * 300;
+    const hi = lo + 300;
+    return `MMK စျေးက 300 multiple ဖြစ်ရမယ် — ${lo.toLocaleString()} (${lo / 300} tk) သို့မဟုတ် ${hi.toLocaleString()} (${hi / 300} tk) ရွေးပါ`;
+  }
   const pv = toInt(previewSec.value);
   if (!isTicket.value && !isFree.value && (pv === null || pv < 0 || pv > PREVIEW_MAX)) return "Preview စက္ကန့် မှန်မှန်ထည့်ပါ (0–86400)";
   if (clipStartInvalid.value) return "Clip စတင်ချိန် မှန်မှန်ထည့်ပါ (ဥပမာ 85 သို့ 1:25)";
@@ -1023,6 +1030,11 @@ function toggleAccess(video: AdminVideo) {
       actionError.value = "စျေးနှုန်း မှန်မှန်ထည့်ပါ";
       return;
     }
+    if (video.currency === "MMK" && value % 300 !== 0) {
+      const lo = Math.floor(value / 300) * 300;
+      actionError.value = `MMK စျေးက 300 multiple ဖြစ်ရမယ် — ${lo.toLocaleString()} (${lo / 300} tk) သို့မဟုတ် ${(lo + 300).toLocaleString()} (${lo / 300 + 1} tk) ရွေးပါ`;
+      return;
+    }
     void runAction(video.id, async () => {
       await setAccess(video.id, { access: "paid", price: value });
     });
@@ -1701,13 +1713,17 @@ onUnmounted(() => {
               min="1"
               step="1"
               inputmode="numeric"
-              placeholder="5000"
+              placeholder="5100"
               :disabled="uploading"
             />
             <select v-model="currency" class="input" :disabled="uploading" aria-label="Currency">
               <option v-for="c in CURRENCIES" :key="c" :value="c">{{ c }}</option>
             </select>
           </div>
+          <p v-if="currency === 'MMK' && toInt(price) !== null && (toInt(price) as number) > 0" class="hint">
+            <template v-if="(toInt(price) as number) % 300 === 0">= {{ (toInt(price) as number) / 300 }} tk</template>
+            <template v-else>300 multiple မဟုတ်ဘူး — user screen မှာ token လိုနေသလို ပေါ်နိုင်တယ်</template>
+          </p>
         </div>
 
         <div v-if="!isFree && !isTicket" class="field">

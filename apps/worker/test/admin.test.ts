@@ -165,7 +165,7 @@ async function createVideo(overrides: Record<string, unknown> = {}, now = NOW): 
   const res = await call("POST", "/admin/videos", {
     ...admin(),
     now,
-    json: { title: "Test clip", price: 5000, preview_sec: 30, ...overrides },
+    json: { title: "Test clip", price: 5100, preview_sec: 30, ...overrides },
   });
   expect(res.status).toBe(201);
   const body = (await res.json()) as { video: { id: string } };
@@ -410,12 +410,33 @@ describe("video creation", () => {
     expect(db.row<{ n: number }>("SELECT COUNT(*) AS n FROM videos")?.n).toBe(0);
   });
 
+  it("rejects an MMK price that is not a whole-token multiple (D114)", async () => {
+    // 5,000 MMK would display as 17 tk against a 16 tk balance display.
+    const res = await call("POST", "/admin/videos", {
+      ...admin(),
+      json: { title: "x", price: 5000, preview_sec: 30 },
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "price_not_token_multiple" });
+    // Whole-token MMK and non-MMK prices pass.
+    const okMmk = await call("POST", "/admin/videos", {
+      ...admin(),
+      json: { title: "x", price: 5100, preview_sec: 30 },
+    });
+    expect(okMmk.status).toBe(201);
+    const okUsd = await call("POST", "/admin/videos", {
+      ...admin(),
+      json: { title: "y", price: 5, preview_sec: 30, currency: "USD" },
+    });
+    expect(okUsd.status).toBe(201);
+  });
+
   it("accepts an explicit id once and rejects the duplicate", async () => {
     const id = await createVideo({ id: "my-clip" });
     expect(id).toBe("my-clip");
     const dup = await call("POST", "/admin/videos", {
       ...admin(),
-      json: { id: "my-clip", title: "Again", price: 100, preview_sec: 15 },
+      json: { id: "my-clip", title: "Again", price: 300, preview_sec: 15 },
     });
     expect(dup.status).toBe(409);
   });
@@ -423,7 +444,7 @@ describe("video creation", () => {
   it("requires admin auth (processor token is not enough)", async () => {
     const res = await call("POST", "/admin/videos", {
       processor: PROCESSOR,
-      json: { title: "x", price: 100, preview_sec: 15 },
+      json: { title: "x", price: 300, preview_sec: 15 },
     });
     expect(res.status).toBe(401);
   });
@@ -971,11 +992,11 @@ describe("rename video", () => {
     call("PATCH", `/admin/videos/${id}/title`, { ...auth, json: { title } });
 
   it("renames a draft at any time, trims it, and keeps the id", async () => {
-    const videoId = await createVideo({ title: "Old name", price: 5000 });
+    const videoId = await createVideo({ title: "Old name", price: 5100 });
     const res = await rename(videoId, "  New name  ");
     expect(res.status).toBe(200);
     const body = (await res.json()) as { video: { id: string; title: string; price: number } };
-    expect(body.video).toMatchObject({ id: videoId, title: "New name", price: 5000 });
+    expect(body.video).toMatchObject({ id: videoId, title: "New name", price: 5100 });
 
     const list = (await (await call("GET", "/admin/videos", admin())).json()) as {
       videos: { id: string; title: string }[];
@@ -1035,7 +1056,7 @@ describe("fullscreen orientation (0020)", () => {
   });
 
   it("sets landscape on a draft, survives a list reload, and goes back to auto", async () => {
-    const videoId = await createVideo({ title: "Wide one", price: 5000 });
+    const videoId = await createVideo({ title: "Wide one", price: 5100 });
     const res = await setOrientation(videoId, "landscape");
     expect(res.status).toBe(200);
     const body = (await res.json()) as { video: { id: string; title: string; fsOrientation: string } };
@@ -1089,7 +1110,7 @@ describe("fullscreen orientation (0020)", () => {
 
 describe("thumbnail clip pick (0018)", () => {
   async function create(extra: Record<string, unknown>) {
-    return call("POST", "/admin/videos", { ...admin(), json: { title: "Clip test", price: 5000, preview_sec: 30, ...extra } });
+    return call("POST", "/admin/videos", { ...admin(), json: { title: "Clip test", price: 5100, preview_sec: 30, ...extra } });
   }
 
   it("stores a clip pick on create, defaults the length to 4 s, and leaves it null when absent", async () => {
@@ -1191,7 +1212,7 @@ describe("On Show settings (0019)", () => {
 
 describe("videos list", () => {
   it("shows each video with its latest job status", async () => {
-    const videoId = await createVideo({ title: "Listed clip", price: 7000 });
+    const videoId = await createVideo({ title: "Listed clip", price: 7200 });
     await uploadViaMultipart(videoId);
 
     const res = await call("GET", "/admin/videos", admin());

@@ -35,7 +35,7 @@ import {
   WATERMARK_URL,
   type WatermarkConfig,
 } from "../lib/watermark";
-import { decideTopup, listPendingTopups, TOPUP_EXPIRY_SEC, type PendingTopupRow } from "../lib/wallet";
+import { decideTopup, listPendingTopups, TOKEN_MMK, TOPUP_EXPIRY_SEC, type PendingTopupRow } from "../lib/wallet";
 import type { Deps } from "./telegram";
 import { isContentLabel, PROFILE_ID_RE, type ContentLabel } from "./videos";
 
@@ -406,6 +406,13 @@ async function handleCreateVideo(req: Request, env: Env, now: number): Promise<R
   const currencyRaw = stringValue(body, "currency");
   const currency = (currencyRaw?.trim().toUpperCase() || "MMK") as string;
   if (!CURRENCY_RE.test(currency)) throw new HttpError(400, "bad_currency");
+  // D114: an MMK price that is not a whole-token multiple displays as
+  // ceil(price/300) tk while the balance displays floor(balance/300) tk, so a
+  // user holding exactly the price sees themselves 1 tk short. Reject it here;
+  // the dashboard suggests the nearest token price instead.
+  if (!free && tickets === null && currency === "MMK" && price % TOKEN_MMK !== 0) {
+    throw new HttpError(400, "price_not_token_multiple");
+  }
 
   const requestedId = stringValue(body, "id")?.trim();
   // Optional profile link (D15). Absent/null = unassigned, shown under
@@ -1137,6 +1144,9 @@ async function handlePatchAccess(
   } else {
     const price = intValue(body, "price");
     if (price === null || price <= 0) throw new HttpError(400, "bad_price");
+    if (video.currency === "MMK" && price % TOKEN_MMK !== 0) {
+      throw new HttpError(400, "price_not_token_multiple");
+    }
     await env.DB.prepare("UPDATE videos SET access = 'paid', price = ?1 WHERE id = ?2").bind(price, videoId).run();
   }
 
