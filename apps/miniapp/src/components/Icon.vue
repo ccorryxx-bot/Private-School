@@ -18,6 +18,7 @@ const PATHS: Record<string, string> = {
   refresh: `<path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 3v4.5h-4.5"/>`,
   muted: `<path d="M4 9.5v5h3.5L13 19V5L7.5 9.5H4z"/><path d="M16 9.8l4.5 4.5M20.5 9.8l-4.5 4.5"/>${NOTCH}`,
   eye: `<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>${NOTCH}`,
+  home: `<path d="M4.5 11L12 4l7.5 7"/><path d="M6.5 9.5V20h11V9.5"/><path d="M10 20v-5h4v5"/>${NOTCH}`,
   ticket: `<path d="M3.5 8.5A1.5 1.5 0 0 1 5 7h14a1.5 1.5 0 0 1 1.5 1.5v1.7a2.8 2.8 0 0 0 0 3.6v1.7A1.5 1.5 0 0 1 19 17H5a1.5 1.5 0 0 1-1.5-1.5v-1.7a2.8 2.8 0 0 0 0-3.6z"/><path d="M14.5 7.5v2M14.5 11v2M14.5 14.5v2"/>${NOTCH}`,
   wallet: `<rect x="3.5" y="6" width="17" height="12.5" rx="2.5"/><path d="M3.5 9.5h17"/><path d="M16.5 14.2h.01"/>${NOTCH}`,
   star: `<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>${NOTCH}`,

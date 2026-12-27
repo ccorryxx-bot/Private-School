@@ -8,6 +8,8 @@ import PlayerView from "./components/PlayerView.vue";
 import TipSheet from "./components/TipSheet.vue";
 import TopupSheet from "./components/TopupSheet.vue";
 import ProfilesHome from "./components/ProfilesHome.vue";
+import BottomNav, { type NavTab } from "./components/BottomNav.vue";
+import LoungeView from "./components/LoungeView.vue";
 import { SOCIAL_PROOF_CONFIG, resolveOnShowIds, setServerOnShowEnabled } from "./socialSeed";
 import AgeGate from "./components/AgeGate.vue";
 import AppButton from "./components/AppButton.vue";
@@ -61,6 +63,7 @@ type Screen =
   | "reopen"
   | "age"
   | "profiles"
+  | "lounge"
   | "room-closed"
   | "player"
   | "topup"
@@ -159,7 +162,9 @@ const topupTxn = ref("");
 const topupLoading = ref(false);
 const topupError = ref<string | null>(null);
 const pendingTopupId = ref<number | null>(null);
-let topupReturn: "player" | "profiles" | "offshow" = "profiles";
+let topupReturn: "player" | "profiles" | "offshow" | "lounge" = "profiles";
+/** D115: where Back from a room lands — Rooms home, or Lounge if entered from there. */
+let roomReturn: "profiles" | "lounge" = "profiles";
 
 /** Transient "declined" alert: auto-hides after 5 s (admin reject or 10-minute auto-cancel). */
 const TOAST_MS = 5000;
@@ -264,9 +269,10 @@ const profileVideos = computed<CatalogVideo[]>(() => {
   return videos.value.filter((v) => v.profileId === sel.id);
 });
 
-/** D87: no catalog page. Back always lands on profiles home. */
+/** D87: no catalog page. Back lands on Rooms home (or Lounge, D115, if the
+ * room was entered from the Tonight board). */
 function videosScreen(): Screen {
-  return "profiles";
+  return roomReturn;
 }
 
 async function refreshCatalogQuiet(): Promise<void> {
@@ -415,6 +421,7 @@ function onFreeEnded(): void {
 /** D87: profile click goes straight into the room (player). The room video is
  * the first openable one; a room with nothing openable shows the Last Show card. */
 function openProfile(profile: ProfileGroup): void {
+  roomReturn = screen.value === "lounge" ? "lounge" : "profiles";
   selectedProfile.value = profile;
   extrasTab.value = "videos";
   pendingExtra.value = null;
@@ -610,8 +617,11 @@ function exitTopup(): void {
     screen.value = "room-closed";
   } else if (topupReturn === "player" && selected.value) {
     screen.value = "player";
+  } else if (topupReturn === "lounge") {
+    screen.value = "lounge";
+    void refreshCatalogQuiet();
   } else {
-    screen.value = videosScreen();
+    screen.value = "profiles";
     void refreshCatalogQuiet();
   }
 }
@@ -659,7 +669,7 @@ function onTopupSheetPaid(balance: number): void {
 }
 
 /** Top Up layer (balance button): editable amount, credits the wallet when confirmed. */
-async function openTopup(from: "profiles" | "offshow"): Promise<void> {
+async function openTopup(from: "profiles" | "offshow" | "lounge"): Promise<void> {
   topupReturn = from;
   topupError.value = null;
   hideToast();
@@ -764,8 +774,10 @@ async function onPaid(st: PaidState): Promise<void> {
   } else if (topupReturn === "player" && selected.value) {
     screen.value = "player";
     sheetOpen.value = selected.value.state !== "active";
+  } else if (topupReturn === "lounge") {
+    screen.value = "lounge";
   } else {
-    screen.value = videosScreen();
+    screen.value = "profiles";
   }
 }
 
@@ -800,12 +812,53 @@ function startTopupPolling(): void {
   }, 4000);
 }
 
+/** D115 bottom nav: top-level destinations only. Hidden inside rooms and
+ * payment flows (offshow/player top-up returns) so nothing covers the stage. */
+const showBottomNav = computed(
+  () =>
+    screen.value === "profiles" ||
+    screen.value === "lounge" ||
+    (screen.value === "topup" && (topupReturn === "profiles" || topupReturn === "lounge")),
+);
+const navActive = computed<NavTab>(() =>
+  screen.value === "lounge" ? "lounge" : screen.value === "topup" ? "tokens" : "rooms",
+);
+
+function onNavSelect(tab: NavTab): void {
+  if (tab === "rooms") {
+    if (screen.value !== "profiles") {
+      stopTopupPolling();
+      sheetOpen.value = false;
+      selectedProfile.value = null;
+      screen.value = "profiles";
+      void refreshCatalogQuiet();
+    }
+  } else if (tab === "lounge") {
+    stopTopupPolling();
+    sheetOpen.value = false;
+    screen.value = "lounge";
+    void refreshCatalogQuiet();
+  } else if (screen.value !== "topup") {
+    void openTopup(screen.value === "lounge" ? "lounge" : "profiles");
+  }
+}
+
+/** Lounge Tonight row: enter that profile's room through the normal path. */
+async function openLoungeProfile(profileId: string): Promise<void> {
+  let profile = profiles.value.find((p) => p.id === profileId);
+  if (!profile) {
+    await refreshCatalogQuiet();
+    profile = profiles.value.find((p) => p.id === profileId);
+  }
+  if (profile) openProfile(profile);
+}
+
 function backToProfiles(): void {
   stopPolling();
   stopTopupPolling();
   sheetOpen.value = false;
   selectedProfile.value = null;
-  screen.value = "profiles";
+  screen.value = roomReturn;
   void refreshCatalogQuiet();
 }
 
@@ -881,6 +934,15 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     :balance-mmk="balanceMmk"
     @open="openProfile"
     @topup="openTopup('profiles')"
+  />
+
+  <!-- D115 Lounge: Tonight board, Activity, Daily Poll -->
+  <LoungeView
+    v-else-if="screen === 'lounge'"
+    :balance-mmk="balanceMmk"
+    @open-profile="openLoungeProfile"
+    @topup="openTopup('lounge')"
+    @auth-expired="goReopen"
   />
 
   <!-- D100/D105: closed room (Off Show, nothing openable): full profile with
@@ -1062,6 +1124,9 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       </div>
     </div>
   </div>
+
+  <!-- D115 bottom nav: Rooms / Lounge / Tokens -->
+  <BottomNav v-if="showBottomNav" :active="navActive" @select="onNavSelect" />
 
   <!-- age gate overlay (every load; stays mounted through its reveal) -->
   <AgeGate

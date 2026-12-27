@@ -615,6 +615,56 @@ export function postComment(videoId: string, text: string): Promise<{ comment: C
   });
 }
 
+/** D115 Lounge: Tonight board, anonymized activity, Daily Poll. */
+export interface LoungeTonight {
+  profileId: string;
+  name: string;
+  picUrl: string | null;
+  kind: "on-show" | "ticket";
+  ticketTokens: number | null;
+}
+
+export interface LoungeActivity {
+  kind: "unlock" | "ticket" | "tip" | "extra-unlock" | "new-extra";
+  profileId: string;
+  profileName: string;
+  createdAt: number;
+}
+
+export interface LoungePollOption {
+  profileId: string;
+  name: string;
+  picUrl: string | null;
+  votes: number;
+  percent: number;
+}
+
+export interface LoungePoll {
+  day: string;
+  question: string;
+  options: LoungePollOption[];
+  myVote: string | null;
+  totalVotes: number;
+  goal: number;
+}
+
+export interface LoungeData {
+  tonight: LoungeTonight[];
+  activity: LoungeActivity[];
+  poll: LoungePoll;
+}
+
+export function fetchLounge(): Promise<LoungeData> {
+  return apiJson("/api/lounge");
+}
+
+export function voteLoungePoll(profileId: string): Promise<{ poll: LoungePoll }> {
+  return apiJson("/api/lounge/poll/vote", {
+    method: "POST",
+    body: JSON.stringify({ profileId }),
+  });
+}
+
 /** Fire-and-forget resume-position save. keepalive lets it survive unmount. */
 export function saveProgress(videoId: string, positionSec: number): void {
   const headers: Record<string, string> = {
