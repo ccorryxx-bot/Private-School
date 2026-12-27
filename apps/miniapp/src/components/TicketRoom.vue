@@ -16,9 +16,11 @@ import {
   postComment,
   type CatalogVideo,
   type CommentItem,
+  type LeaderboardEntry,
 } from "../api";
 import { COMMENT_MAX_LEN, ENTRY_STAGE_SEC, SOCIAL_PROOF_CONFIG, maskName } from "../socialSeed";
 import ActivityTicker from "./ActivityTicker.vue";
+import TopFansPanel from "./TopFansPanel.vue";
 
 const props = defineProps<{
   video: CatalogVideo;
@@ -46,6 +48,7 @@ let clockTimer: number | undefined;
 
 /* ---------- Live Lounge comments (same flow as the paid-show room) ---------- */
 const comments = ref<CommentItem[]>([]);
+const topFans = ref<LeaderboardEntry[]>([]);
 const draft = ref("");
 const posting = ref(false);
 const commentError = ref("");
@@ -73,6 +76,7 @@ async function loadComments(): Promise<void> {
   try {
     const res = await fetchComments(props.video.id);
     comments.value = res.comments;
+    topFans.value = res.topFans ?? [];
   } catch {
     // Older worker without the comments route: creator broadcasts still fill the feed.
   }
@@ -177,6 +181,8 @@ onBeforeUnmount(() => {
         <p v-if="error" class="error" role="alert">{{ error }}</p>
       </div>
     </section>
+
+    <TopFansPanel v-if="topFans.length > 0" :entries="topFans" />
 
     <ActivityTicker
       v-if="SOCIAL_PROOF_CONFIG.enabled && SOCIAL_PROOF_CONFIG.showTicker"

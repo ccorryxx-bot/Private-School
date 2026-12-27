@@ -17,6 +17,7 @@ import WatermarkOverlay from "./WatermarkOverlay.vue";
 import ShowTicket from "./ShowTicket.vue";
 import TokenCoin from "./TokenCoin.vue";
 import ActivityTicker from "./ActivityTicker.vue";
+import TopFansPanel from "./TopFansPanel.vue";
 import ThumbClip from "./ThumbClip.vue";
 import MoreLikeThis from "./MoreLikeThis.vue";
 import { hapticImpact } from "../telegram";
@@ -38,6 +39,7 @@ import {
   saveProgress,
   type CatalogVideo,
   type CommentItem,
+  type LeaderboardEntry,
   type PlayInfo,
 } from "../api";
 import {
@@ -689,6 +691,8 @@ const broadcastStage = computed(() =>
 
 /* ---------- Public feed comments (Worker-enforced identity + validation) ---------- */
 const comments = ref<CommentItem[]>([]);
+/** D122 Top Fans for this profile (rides the comments payload). */
+const topFans = ref<LeaderboardEntry[]>([]);
 const draft = ref("");
 const posting = ref(false);
 const commentError = ref("");
@@ -722,6 +726,7 @@ async function loadComments(): Promise<void> {
   try {
     const res = await fetchComments(props.video.id);
     comments.value = res.comments;
+    topFans.value = res.topFans ?? [];
   } catch {
     // Older worker without the comments route: creator broadcasts still fill the feed.
   }
@@ -1418,7 +1423,8 @@ async function unlock(): Promise<void> {
   emit("unlocked");
 }
 
-defineExpose({ unlock });
+/** App calls refreshTopFans after a successful tip in this room. */
+defineExpose({ unlock, refreshTopFans: loadComments });
 
 function saveNow(force = false): void {
   let t = visibleTime();
@@ -2304,6 +2310,10 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+
+    <!-- D122 Top Fans above the public comments; hidden when nobody tipped
+         this week or in fullscreen (stage owns the screen there). -->
+    <TopFansPanel v-if="topFans.length > 0 && !anyFullscreen" :entries="topFans" />
 
     <ActivityTicker
       v-if="SOCIAL_PROOF_CONFIG.enabled && SOCIAL_PROOF_CONFIG.showTicker"

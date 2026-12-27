@@ -2,6 +2,7 @@ import type { Env } from "../env";
 import { requireUserBatch } from "../lib/guard";
 import { HttpError, json, readJson } from "../lib/http";
 import { VIDEO_ID_RE } from "./stream";
+import { topFansDto, topFansStatement, type TipperRow } from "../lib/leaderboard";
 
 export const COMMENTS_ROUTE_RE = /^\/api\/videos\/([^/]+)\/comments$/;
 export const COMMENT_MAX_LEN = 120;
@@ -45,7 +46,7 @@ function toDto(row: CommentRow, viewerId: number): CommentDto {
   };
 }
 
-/** GET /api/videos/:id/comments — latest 50 comments, oldest first. */
+/** GET /api/videos/:id/comments — latest 50 comments, oldest first, + D122 Top Fans. */
 export async function handleListComments(req: Request, env: Env, now: number): Promise<Response> {
   const videoId = COMMENTS_ROUTE_RE.exec(new URL(req.url).pathname)?.[1] ?? "";
   const { user, results } = await requireUserBatch(req, env, now, () => [
@@ -58,6 +59,8 @@ export async function handleListComments(req: Request, env: Env, now: number): P
         ORDER BY c.id DESC
         LIMIT ?2`,
     ).bind(videoId, COMMENT_LIST_LIMIT),
+    // D122 Top Fans ride the comments payload (no extra round trip).
+    topFansStatement(env.DB, videoId, now),
   ]);
 
   if (!VIDEO_ID_RE.test(videoId)) throw new HttpError(404, "not_found");
@@ -66,7 +69,11 @@ export async function handleListComments(req: Request, env: Env, now: number): P
 
   const rows = (results[1]?.results as CommentRow[] | undefined) ?? [];
   rows.reverse();
-  return json({ comments: rows.map((row) => toDto(row, user.tg_id)) });
+  const topFans = topFansDto(
+    (results[2]?.results as TipperRow[] | undefined) ?? [],
+    user.tg_id,
+  );
+  return json({ comments: rows.map((row) => toDto(row, user.tg_id)), topFans });
 }
 
 /** POST /api/videos/:id/comments { text } — verified author, 120-char limit, 8/min per user. */

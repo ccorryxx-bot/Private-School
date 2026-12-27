@@ -602,6 +602,20 @@ export function fetchPlay(videoId: string): Promise<PlayInfo> {
   return apiJson(`/api/videos/${encodeURIComponent(videoId)}/play`, { method: "POST" });
 }
 
+/** D122 leaderboard row; name is masked server-side, own row is "You". */
+export interface LeaderboardEntry {
+  rank: number;
+  name: string;
+  tokens: number;
+  isMe: boolean;
+}
+
+/** D122 global Top Tippers this Yangon week + the viewer's rank. */
+export interface LoungeLeaderboard {
+  top: LeaderboardEntry[];
+  me: { rank: number; tokens: number; toNext: number | null } | null;
+}
+
 export interface CommentItem {
   id: number;
   username: string;
@@ -610,8 +624,10 @@ export interface CommentItem {
   mine: boolean;
 }
 
-/** GET /api/videos/:id/comments — latest 50 real comments, oldest first. */
-export function fetchComments(videoId: string): Promise<{ comments: CommentItem[] }> {
+/** GET /api/videos/:id/comments — latest 50 real comments, oldest first, + D122 Top Fans. */
+export function fetchComments(
+  videoId: string,
+): Promise<{ comments: CommentItem[]; topFans: LeaderboardEntry[] }> {
   return apiJson(`/api/videos/${encodeURIComponent(videoId)}/comments`);
 }
 
@@ -693,6 +709,8 @@ export interface LoungeData {
   pass: PassInfo;
   /** D121 Daily Check-in streak card state. */
   checkin: LoungeCheckin;
+  /** D122 Top Tippers leaderboard card state (empty top = hide card). */
+  leaderboard: LoungeLeaderboard;
   activity: LoungeActivity[];
   poll: LoungePoll;
 }

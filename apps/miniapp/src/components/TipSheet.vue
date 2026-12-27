@@ -41,6 +41,8 @@ const emit = defineEmits<{
   close: [];
   balance: [balanceMmk: number];
   topup: [];
+  /** D122: a tip landed; the room refreshes its Top Fans panel. */
+  tipped: [];
 }>();
 
 const PRESETS = [20, 50, 100, 200, 300, 500];
@@ -86,6 +88,7 @@ async function sendTip(): Promise<void> {
   try {
     const res = await submitTip(amount.value, props.profileId ?? null);
     emit("balance", res.balanceMmk);
+    emit("tipped");
     sent.value = true;
     hapticSuccess();
     window.setTimeout(() => emit("close"), 900);

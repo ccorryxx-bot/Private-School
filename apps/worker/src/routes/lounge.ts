@@ -7,6 +7,7 @@ import { profilePicUrl } from "../lib/profile-pic";
 import { nextShowOccurrence, yangonDay } from "../lib/showtime";
 import { debitTokens } from "../lib/wallet";
 import { parsePassPrice, passDto, passPriceStatement } from "../lib/all-access";
+import { leaderboardDto, leaderboardStatement, type TipperRow } from "../lib/leaderboard";
 import {
   checkinRewardsStatement,
   checkinRowsStatement,
@@ -38,6 +39,8 @@ export { loungeDay } from "../lib/lounge";
  * the next occurrence. No schedule set = no times shown, board unchanged.
  * D121 Daily Check-in: 7-day streak card above the poll; Day 4+ rewards
  * are gated for users who have never topped up (see lib/checkin.ts).
+ * D122 Leaderboard: global Top Tippers this Yangon week (real tips,
+ * masked names) + the viewer's rank; empty week = empty board.
  */
 
 export const LOUNGE_ACTIVITY_LIMIT = 8;
@@ -198,6 +201,7 @@ export async function handleLounge(req: Request, env: Env, now: number): Promise
     checkinRewardsStatement(env.DB),
     hasToppedUpStatement(env.DB, tgId),
     ...onShowStatements(env.DB, tgId, now),
+    leaderboardStatement(env.DB, now),
   ]);
 
   const profiles = (results[0]?.results as ProfileRow[] | undefined) ?? [];
@@ -228,6 +232,11 @@ export async function handleLounge(req: Request, env: Env, now: number): Promise
     now,
   );
   const onShow = onShowViewFromResults(results, base + 8);
+  // D122: appended after the four On Show statements so their offsets hold.
+  const leaderboard = leaderboardDto(
+    (results[base + 12]?.results as TipperRow[] | undefined) ?? [],
+    user.tg_id,
+  );
 
   // Poll options are On Show pool rooms only: the winner must be pinnable
   // into tomorrow's set, which a Ticket-Show-only profile never is.
@@ -320,6 +329,7 @@ export async function handleLounge(req: Request, env: Env, now: number): Promise
     nextShow,
     pass: passDto(passPrice, user.pass_until, now),
     checkin,
+    leaderboard,
     activity: activity.map((a) => ({
       kind: a.kind,
       profileId: a.profile_id,

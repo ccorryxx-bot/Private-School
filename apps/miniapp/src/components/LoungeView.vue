@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import TokenCoin from "./TokenCoin.vue";
 import Icon from "./Icon.vue";
+import LeaderboardRows from "./LeaderboardRows.vue";
 import {
   absUrl,
   claimLoungeCheckin,
@@ -22,6 +23,8 @@ import { hapticError, hapticSuccess } from "../telegram";
  * D119: Countdown Hero (owner mockup A) on top of Tonight when an
  * admin-set showtime exists, with a bot-reminder toggle.
  * D121: Daily Check-in streak card (owner mockup A) above the poll;
+ * D122: Top Tippers leaderboard card (owner mockup B), hidden on an
+ * empty week; names arrive masked from the Worker.
  * Day 4+ rewards are gated until the first top-up.
  * English copy (owner call). Every number here is real server data —
  * a quiet day shows 0% and an empty activity card, never invented life.
@@ -277,6 +280,15 @@ async function toggleRemind(): Promise<void> {
 }
 
 /** D121 Daily Check-in claim (optimistic, rolled back on error). */
+/** D122 leaderboard footer: own rank pressure, or the invite to join. */
+const leaderboardFooter = computed(() => {
+  const lb = data.value?.leaderboard;
+  if (!lb || lb.top.length === 0) return "";
+  if (!lb.me) return "Tip in any room to join the board 💸";
+  if (lb.me.rank === 1) return "You are #1 👑 — defend your crown";
+  return `You are #${lb.me.rank} — ${lb.me.toNext} tk to reach #${lb.me.rank - 1}`;
+});
+
 const claiming = ref(false);
 const claimError = ref<string | null>(null);
 
@@ -422,6 +434,13 @@ async function claimCheckin(): Promise<void> {
           <span class="activity-text">{{ activityText(a) }}</span>
           <time>{{ ago(a.createdAt) }}</time>
         </div>
+      </section>
+
+      <!-- D122 Top Tippers leaderboard (mockup B); empty week hides it. -->
+      <section v-if="(data.leaderboard?.top.length ?? 0) > 0" class="lcard">
+        <h2 class="lcard-title">🏆 TOP TIPPERS THIS WEEK</h2>
+        <LeaderboardRows :entries="data.leaderboard.top" />
+        <p class="lb-footer">{{ leaderboardFooter }}</p>
       </section>
 
       <!-- D121 Daily Check-in streak (mockup A) -->
@@ -760,6 +779,14 @@ async function claimCheckin(): Promise<void> {
   font-size: 13px;
   font-weight: 900;
   letter-spacing: 0.12em;
+  color: #f9a8d4;
+}
+
+.lb-footer {
+  margin: 6px 0 0;
+  text-align: center;
+  font-size: 13.5px;
+  font-weight: 800;
   color: #f9a8d4;
 }
 

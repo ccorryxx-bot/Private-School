@@ -269,7 +269,10 @@ function showDeclinedToast(): void {
 }
 let topupTimer: number | null = null;
 
-const playerRef = ref<{ unlock: () => Promise<void> } | null>(null);
+const playerRef = ref<{
+  unlock: () => Promise<void>;
+  refreshTopFans: () => Promise<void>;
+} | null>(null);
 
 let pollTimer: number | null = null;
 
@@ -1149,6 +1152,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       :manual-pay="manualPay"
       @close="tipOpen = false"
       @balance="balanceMmk = $event"
+      @tipped="playerRef?.refreshTopFans()"
     />
 
     <!-- waiting for admin -->
