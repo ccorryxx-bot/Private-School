@@ -8,6 +8,7 @@ import {
   fetchVideoPosterObjectUrl,
   getMe,
   getOnShowSettings,
+  getCheckinSettings,
   getPassSettings,
   getPaymentSettings,
   listProfiles,
@@ -24,6 +25,7 @@ import {
   retryJob,
   setPublished,
   updateOnShowSettings,
+  updateCheckinSettings,
   updatePassSettings,
   updatePaymentSettings,
   uploadFileMultipart,
@@ -369,6 +371,7 @@ async function loadMe() {
     await loadPaymentSettings();
     await loadOnShowSettings();
     await loadPassSettings();
+    await loadCheckinSettings();
   } catch (err) {
     if (handle401(err)) return;
     meState.value = "error";
@@ -508,6 +511,48 @@ async function savePassSettings() {
     if (!handle401(err)) passErr.value = humanError(err);
   } finally {
     passBusy.value = false;
+  }
+}
+
+// ----- Daily Check-in streak rewards (D121) -----
+const checkinSaved = ref<number[] | null>(null);
+const checkinDraft = ref<number[]>([1, 1, 2, 2, 3, 3, 7]);
+const checkinBusy = ref(false);
+const checkinErr = ref("");
+const checkinMsg = ref("");
+const checkinValid = computed(
+  () =>
+    checkinDraft.value.length === 7 &&
+    checkinDraft.value.every((n) => Number.isInteger(n) && n >= 0 && n <= 100),
+);
+const checkinDirty = computed(
+  () =>
+    checkinSaved.value !== null &&
+    checkinSaved.value.some((n, i) => n !== checkinDraft.value[i]),
+);
+
+async function loadCheckinSettings() {
+  try {
+    checkinSaved.value = (await getCheckinSettings()).checkin.rewards;
+    checkinDraft.value = [...checkinSaved.value];
+  } catch (err) {
+    if (!handle401(err)) checkinErr.value = humanError(err);
+  }
+}
+
+async function saveCheckinSettings() {
+  if (checkinBusy.value || !checkinValid.value) return;
+  checkinBusy.value = true;
+  checkinErr.value = "";
+  checkinMsg.value = "";
+  try {
+    checkinSaved.value = (await updateCheckinSettings([...checkinDraft.value])).checkin.rewards;
+    checkinDraft.value = [...checkinSaved.value];
+    checkinMsg.value = "သိမ်းပြီးပြီ — နောက် claim တွေ ဒီ reward နဲ့ ရမယ်";
+  } catch (err) {
+    if (!handle401(err)) checkinErr.value = humanError(err);
+  } finally {
+    checkinBusy.value = false;
   }
 }
 
@@ -1575,6 +1620,49 @@ onUnmounted(() => {
           @click="savePassSettings"
         >
           <span v-if="passBusy" class="spinner" aria-hidden="true"></span>
+          သိမ်းမယ်
+        </button>
+      </div>
+
+      <!-- Daily Check-in streak rewards (D121): Day 1..7 tokens, 7-day cycle -->
+      <h2 class="section-title">🔥 Daily Check-in</h2>
+      <div class="card">
+        <div class="field">
+          <label>နေ့အလိုက် reward (token) — Day 1 ကနေ Day 7၊ ပြီးရင် cycle ပြန်စ</label>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap">
+            <label
+              v-for="i in 7"
+              :key="i"
+              style="display: flex; flex-direction: column; gap: 4px; font-size: 12px"
+            >
+              Day {{ i }}
+              <input
+                v-model.number="checkinDraft[i - 1]"
+                class="input"
+                style="width: 64px"
+                type="number"
+                min="0"
+                max="100"
+                step="1"
+                inputmode="numeric"
+                :disabled="checkinBusy"
+              />
+            </label>
+          </div>
+          <p v-if="!checkinValid" class="hint">0 ကနေ 100 ကြား ကိန်းပြည့် 7 လုံး ထည့်ပါ</p>
+          <p v-else class="hint">
+            တစ်ခါမှ top-up မလုပ်ဖူးသူက Day 1-3 ပဲ ရမယ်၊ Day 4+ က top-up လုပ်ဖူးမှ ပွင့်မယ်
+          </p>
+        </div>
+        <p v-if="checkinErr" class="error-text" role="alert">{{ checkinErr }}</p>
+        <p v-if="checkinMsg" class="success-text">{{ checkinMsg }}</p>
+        <button
+          type="button"
+          class="btn btn-primary"
+          :disabled="checkinBusy || !checkinDirty || !checkinValid"
+          @click="saveCheckinSettings"
+        >
+          <span v-if="checkinBusy" class="spinner" aria-hidden="true"></span>
           သိမ်းမယ်
         </button>
       </div>

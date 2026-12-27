@@ -62,6 +62,34 @@ export async function debitTokens(
   return { ok: true, balanceMmk: debited.balance_mmk };
 }
 
+export type CreditKind = "checkin";
+
+/**
+ * D121 token credit (check-in reward): balance bump + one ledger row.
+ * Caller owns idempotency (the checkins PK claim) — this only moves money.
+ */
+export async function creditTokens(
+  db: D1Database,
+  input: { tgId: number; tokens: number; now: number; kind: CreditKind; refId: number },
+): Promise<number> {
+  const amountMmk = input.tokens * TOKEN_MMK;
+  const credited = await db
+    .prepare(
+      `UPDATE users SET balance_mmk = balance_mmk + ?2 WHERE tg_id = ?1 RETURNING balance_mmk`,
+    )
+    .bind(input.tgId, amountMmk)
+    .first<{ balance_mmk: number }>();
+  const balanceAfter = credited?.balance_mmk ?? 0;
+  await db
+    .prepare(
+      `INSERT INTO wallet_entries (tg_id, kind, amount_mmk, balance_after_mmk, ref_type, ref_id, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?2, ?5, ?6)`,
+    )
+    .bind(input.tgId, input.kind, amountMmk, balanceAfter, input.refId, input.now)
+    .run();
+  return balanceAfter;
+}
+
 /** D93 tip; D100 records who it was for (Off Show profile, null in-room legacy). */
 export async function debitForTip(
   db: D1Database,

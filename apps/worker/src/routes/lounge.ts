@@ -7,6 +7,15 @@ import { profilePicUrl } from "../lib/profile-pic";
 import { nextShowOccurrence, yangonDay } from "../lib/showtime";
 import { debitTokens } from "../lib/wallet";
 import { parsePassPrice, passDto, passPriceStatement } from "../lib/all-access";
+import {
+  checkinRewardsStatement,
+  checkinRowsStatement,
+  checkinState,
+  claimCheckin,
+  hasToppedUpStatement,
+  parseCheckinRewards,
+  type CheckinRow,
+} from "../lib/checkin";
 
 export { loungeDay } from "../lib/lounge";
 
@@ -27,6 +36,8 @@ export { loungeDay } from "../lib/lounge";
  * D119 Showtime: admin-set daily showtimes ride the Tonight board (time
  * chip + nextShow Countdown Hero) and users can arm a bot reminder for
  * the next occurrence. No schedule set = no times shown, board unchanged.
+ * D121 Daily Check-in: 7-day streak card above the poll; Day 4+ rewards
+ * are gated for users who have never topped up (see lib/checkin.ts).
  */
 
 export const LOUNGE_ACTIVITY_LIMIT = 8;
@@ -183,6 +194,9 @@ export async function handleLounge(req: Request, env: Env, now: number): Promise
       "SELECT profile_id, day FROM show_reminders WHERE tg_id = ?1 AND day IN (?2, ?3)",
     ).bind(tgId, day, yangonDay(now + 24 * 3600)),
     passPriceStatement(env.DB),
+    checkinRowsStatement(env.DB, tgId, now),
+    checkinRewardsStatement(env.DB),
+    hasToppedUpStatement(env.DB, tgId),
     ...onShowStatements(env.DB, tgId, now),
   ]);
 
@@ -205,7 +219,15 @@ export async function handleLounge(req: Request, env: Env, now: number): Promise
   const passPrice = parsePassPrice(
     (results[base + 4]?.results as { key: string; value: string }[] | undefined) ?? [],
   );
-  const onShow = onShowViewFromResults(results, base + 5);
+  const checkin = checkinState(
+    (results[base + 5]?.results as CheckinRow[] | undefined) ?? [],
+    parseCheckinRewards(
+      (results[base + 6]?.results as { key: string; value: string }[] | undefined) ?? [],
+    ),
+    (((results[base + 7]?.results as { topped: number }[] | undefined)?.[0]?.topped) ?? 0) === 1,
+    now,
+  );
+  const onShow = onShowViewFromResults(results, base + 8);
 
   // Poll options are On Show pool rooms only: the winner must be pinnable
   // into tomorrow's set, which a Ticket-Show-only profile never is.
@@ -297,6 +319,7 @@ export async function handleLounge(req: Request, env: Env, now: number): Promise
     tonight,
     nextShow,
     pass: passDto(passPrice, user.pass_until, now),
+    checkin,
     activity: activity.map((a) => ({
       kind: a.kind,
       profileId: a.profile_id,
@@ -448,4 +471,19 @@ export async function handleLoungeRemind(req: Request, env: Env, now: number): P
       .run();
   }
   return json({ remindSet: true, startsAt: occ.startsAt });
+}
+
+/**
+ * POST /api/lounge/checkin — claim today's streak reward (D121).
+ * Idempotent per Yangon day; a gated Day 4+ claim credits nothing until
+ * the user tops up and claims again the same day. See lib/checkin.ts.
+ */
+export async function handleLoungeCheckin(req: Request, env: Env, now: number): Promise<Response> {
+  const { user } = await requireUser(req, env, now);
+  const result = await claimCheckin(env.DB, user.tg_id, now);
+  return json({
+    checkin: result.checkin,
+    creditedTokens: result.creditedTokens,
+    balanceMmk: result.balanceMmk,
+  });
 }

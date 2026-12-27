@@ -675,11 +675,24 @@ export interface LoungePoll {
   superVote: { tokens: number; votes: number; maxPerDay: number; myBoosts: number };
 }
 
+/** D121 Daily Check-in streak state. */
+export interface LoungeCheckin {
+  streakDay: number;
+  claimedToday: boolean;
+  gatedToday: boolean;
+  canClaim: boolean;
+  rewards: number[];
+  todayReward: number;
+  hasToppedUp: boolean;
+}
+
 export interface LoungeData {
   tonight: LoungeTonight[];
   nextShow: LoungeNextShow | null;
   /** D120 All-Access Pass card state. */
   pass: PassInfo;
+  /** D121 Daily Check-in streak card state. */
+  checkin: LoungeCheckin;
   activity: LoungeActivity[];
   poll: LoungePoll;
 }
@@ -713,6 +726,15 @@ export function remindLoungeShow(
     method: "POST",
     body: JSON.stringify({ profileId }),
   });
+}
+
+/** D121: claim today's check-in reward. Idempotent per Yangon day. */
+export function claimLoungeCheckin(): Promise<{
+  checkin: LoungeCheckin;
+  creditedTokens: number;
+  balanceMmk: number;
+}> {
+  return apiJson("/api/lounge/checkin", { method: "POST", body: JSON.stringify({}) });
 }
 
 /** D120: buy/extend the All-Access Pass. Same requestId replays, never double-debits. */

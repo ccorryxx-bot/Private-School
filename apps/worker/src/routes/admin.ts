@@ -28,6 +28,7 @@ import { profilePicUrl } from "../lib/profile-pic";
 import { isValidShowtimeMin } from "../lib/showtime";
 import { getOnShowSettings, parseOnShowSettingsInput, updateOnShowSettings } from "../lib/onshow";
 import { getPassPrice, parsePassPriceInput, updatePassPrice } from "../lib/all-access";
+import { getCheckinRewards, parseCheckinRewardsInput, updateCheckinRewards } from "../lib/checkin";
 import { getPaymentInfo, parsePaymentInfoInput, updatePaymentInfo } from "../lib/settings";
 import {
   getWatermarkDefault,
@@ -1386,6 +1387,22 @@ async function handlePutPassSettings(req: Request, env: Env, now: number): Promi
   return json({ pass: { priceTokens: await getPassPrice(env.DB) } });
 }
 
+/** GET /admin/settings/checkin — D121 streak rewards, Day 1..7 tokens. */
+async function handleGetCheckinSettings(req: Request, env: Env, now: number): Promise<Response> {
+  await requireAdmin(req, env, now);
+  return json({ checkin: { rewards: await getCheckinRewards(env.DB) } });
+}
+
+/** PUT /admin/settings/checkin {rewards:[7 ints]} — caps live in lib/checkin. */
+async function handlePutCheckinSettings(req: Request, env: Env, now: number): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const body = await readJson(req);
+  const rewards = parseCheckinRewardsInput(body);
+  if (!rewards) throw new HttpError(400, "bad_settings");
+  await updateCheckinRewards(env.DB, rewards, now);
+  return json({ checkin: { rewards: await getCheckinRewards(env.DB) } });
+}
+
 /** GET /admin/profiles — every profile, in mini app grid order. */
 async function handleListProfiles(req: Request, env: Env, now: number): Promise<Response> {
   await requireAdmin(req, env, now);
@@ -2069,6 +2086,10 @@ export async function handleAdmin(
   if (seg[0] === "admin" && seg.length === 3 && seg[1] === "settings" && seg[2] === "all-access") {
     if (method === "GET") return handleGetPassSettings(req, env, now);
     if (method === "PUT") return handlePutPassSettings(req, env, now);
+  }
+  if (seg[0] === "admin" && seg.length === 3 && seg[1] === "settings" && seg[2] === "checkin") {
+    if (method === "GET") return handleGetCheckinSettings(req, env, now);
+    if (method === "PUT") return handlePutCheckinSettings(req, env, now);
   }
   if (seg[0] === "admin" && seg.length === 3 && seg[1] === "settings" && seg[2] === "payment") {
     if (method === "GET") return handleGetPaymentSettings(req, env, now);

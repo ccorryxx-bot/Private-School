@@ -4,6 +4,7 @@ import TokenCoin from "./TokenCoin.vue";
 import Icon from "./Icon.vue";
 import {
   absUrl,
+  claimLoungeCheckin,
   fetchLounge,
   remindLoungeShow,
   superVoteLoungePoll,
@@ -20,6 +21,8 @@ import { hapticError, hapticSuccess } from "../telegram";
  * D115 Lounge screen: Tonight board, anonymized Activity, Daily Poll.
  * D119: Countdown Hero (owner mockup A) on top of Tonight when an
  * admin-set showtime exists, with a bot-reminder toggle.
+ * D121: Daily Check-in streak card (owner mockup A) above the poll;
+ * Day 4+ rewards are gated until the first top-up.
  * English copy (owner call). Every number here is real server data —
  * a quiet day shows 0% and an empty activity card, never invented life.
  */
@@ -272,6 +275,49 @@ async function toggleRemind(): Promise<void> {
     reminding.value = false;
   }
 }
+
+/** D121 Daily Check-in claim (optimistic, rolled back on error). */
+const claiming = ref(false);
+const claimError = ref<string | null>(null);
+
+/** Cells before today in the cycle that are already collected. */
+const checkinDoneCount = computed(() => {
+  const c = data.value?.checkin;
+  if (!c) return 0;
+  return c.claimedToday || c.gatedToday ? c.streakDay : c.streakDay - 1;
+});
+/** Day 4+ and never topped up: today's reward needs a first top-up. */
+const checkinGated = computed(() => {
+  const c = data.value?.checkin;
+  return !!c && !c.hasToppedUp && c.streakDay > 3 && !c.claimedToday;
+});
+
+async function claimCheckin(): Promise<void> {
+  if (!data.value || claiming.value || !data.value.checkin.canClaim) return;
+  const before = data.value.checkin;
+  claiming.value = true;
+  claimError.value = null;
+  data.value = {
+    ...data.value,
+    checkin: { ...before, claimedToday: true, gatedToday: false, canClaim: false },
+  };
+  try {
+    const res = await claimLoungeCheckin();
+    if (data.value) data.value = { ...data.value, checkin: res.checkin };
+    emit("balance", res.balanceMmk);
+    hapticSuccess();
+  } catch (err) {
+    if (data.value) data.value = { ...data.value, checkin: before };
+    if (err instanceof ApiError && err.code === "auth_expired") {
+      emit("authExpired");
+      return;
+    }
+    claimError.value = "Check-in did not go through. Try again.";
+    hapticError();
+  } finally {
+    claiming.value = false;
+  }
+}
 </script>
 
 <template>
@@ -376,6 +422,63 @@ async function toggleRemind(): Promise<void> {
           <span class="activity-text">{{ activityText(a) }}</span>
           <time>{{ ago(a.createdAt) }}</time>
         </div>
+      </section>
+
+      <!-- D121 Daily Check-in streak (mockup A) -->
+      <section class="streak-card">
+        <div class="streak-top">
+          <span class="streak-title">🔥 Daily Check-in</span>
+          <span class="streak-count">{{ data.checkin.streakDay }}-day streak</span>
+        </div>
+        <div class="streak-days">
+          <div
+            v-for="(reward, i) in data.checkin.rewards"
+            :key="i"
+            class="streak-day"
+            :class="{
+              done: i < checkinDoneCount && !(data.checkin.gatedToday && i === data.checkin.streakDay - 1),
+              today: i === data.checkin.streakDay - 1,
+              gated: data.checkin.gatedToday && i === data.checkin.streakDay - 1,
+            }"
+          >
+            <span class="streak-icon">
+              <template v-if="i < checkinDoneCount && !(data.checkin.gatedToday && i === data.checkin.streakDay - 1)">✓</template>
+              <template v-else-if="i === 6">🎁</template>
+              <template v-else>🪙</template>
+            </span>
+            <span class="streak-reward">+{{ reward }}</span>
+            <span class="streak-label">Day {{ i + 1 }}</span>
+          </div>
+        </div>
+        <button
+          v-if="data.checkin.claimedToday"
+          type="button"
+          class="streak-btn claimed"
+          disabled
+        >
+          ✓ Claimed +{{ data.checkin.todayReward }} tk — come back tomorrow
+        </button>
+        <button
+          v-else-if="data.checkin.gatedToday"
+          type="button"
+          class="streak-btn"
+          @click="emit('topup')"
+        >
+          🔒 Top up once to unlock Day 4+ rewards
+        </button>
+        <button
+          v-else
+          type="button"
+          class="streak-btn"
+          :disabled="claiming"
+          @click="claimCheckin"
+        >
+          {{ claiming ? "Claiming…" : `Claim +${data.checkin.todayReward} tk` }}
+        </button>
+        <p v-if="checkinGated && !data.checkin.gatedToday" class="streak-hint">
+          Day 4+ rewards unlock after your first top-up — claim now to keep the streak.
+        </p>
+        <p v-if="claimError" class="vote-error">{{ claimError }}</p>
       </section>
 
       <!-- Daily Poll -->
@@ -569,6 +672,80 @@ async function toggleRemind(): Promise<void> {
   transition: transform 150ms var(--ease-out);
 }
 .pass-btn:active { transform: scale(0.98); }
+
+.streak-card {
+  padding: 18px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-card);
+  background: linear-gradient(150deg, rgba(251, 191, 36, 0.2), rgba(88, 28, 72, 0.45));
+  border: 2px solid rgba(251, 191, 36, 0.65);
+}
+.streak-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.streak-title { font-size: 17px; font-weight: 900; }
+.streak-count { font-weight: 900; color: #fbbf24; font-variant-numeric: tabular-nums; }
+.streak-days {
+  display: flex;
+  gap: 7px;
+  margin: 14px 0;
+}
+.streak-day {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 2px;
+  border-radius: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+}
+.streak-day.done {
+  border-color: #22c55e;
+  background: rgba(34, 197, 94, 0.14);
+}
+.streak-day.today {
+  border-color: #fbbf24;
+  background: rgba(251, 191, 36, 0.16);
+}
+.streak-day.gated {
+  border-color: rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.08);
+}
+.streak-icon { font-size: 15px; line-height: 1.2; }
+.streak-reward { font-weight: 900; font-size: 13px; }
+.streak-label { font-size: 10.5px; color: rgba(255, 255, 255, 0.55); }
+.streak-btn {
+  width: 100%;
+  min-height: 52px;
+  border: none;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #fbbf24, #d97706);
+  color: #201400;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 900;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 150ms var(--ease-out);
+}
+.streak-btn:active:not(:disabled) { transform: scale(0.98); }
+.streak-btn.claimed {
+  background: linear-gradient(135deg, #22c55e, #15803d);
+  color: #fff;
+  cursor: default;
+}
+.streak-hint {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.72);
+}
 
 .lcard {
   background: rgba(255, 255, 255, 0.06);

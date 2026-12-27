@@ -645,6 +645,20 @@ export function updatePassSettings(priceTokens: number): Promise<{ pass: { price
   });
 }
 
+/** D121 Daily Check-in streak rewards, Day 1..7 tokens. */
+export function getCheckinSettings(): Promise<{ checkin: { rewards: number[] } }> {
+  return apiJson<{ checkin: { rewards: number[] } }>("/admin/settings/checkin");
+}
+
+export function updateCheckinSettings(
+  rewards: number[],
+): Promise<{ checkin: { rewards: number[] } }> {
+  return apiJson<{ checkin: { rewards: number[] } }>("/admin/settings/checkin", {
+    method: "PUT",
+    body: JSON.stringify({ rewards }),
+  });
+}
+
 /** D33 admin payment queue: one pending wallet top-up or direct video payment. */
 export interface PendingPayment {
   id: number;
