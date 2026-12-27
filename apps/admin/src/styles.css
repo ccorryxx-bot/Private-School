@@ -525,6 +525,18 @@ select.input {
   }
 }
 
+.form-warning {
+  border: 2px solid #f5b301;
+  border-radius: 14px;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.form-warning p {
+  margin: 0 0 10px;
+}
+
 .access-price-edit {
   flex-basis: 100%;
   display: flex;

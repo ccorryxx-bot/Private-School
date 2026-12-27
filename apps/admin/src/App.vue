@@ -20,6 +20,7 @@ import {
   patchWatermark,
   profilePicAbsUrl,
   renameVideo,
+  moveVideoToExtra,
   setFsOrientation,
   setProfileShowtime,
   getLineup,
@@ -1358,6 +1359,58 @@ function saveAccessPrice(video: AdminVideo) {
   });
 }
 
+// D130: move a room video to Extra. Extra shows only under the profile while
+// Offline (below the 3 buttons) — it must never take the room main place.
+const moveExtraId = ref<string | null>(null);
+const moveExtraTokens = ref<number | string>("");
+
+function canMoveToExtra(video: AdminVideo): boolean {
+  return (
+    video.kind !== "extra" &&
+    !!video.profileId &&
+    video.access !== "free" &&
+    video.ticketTokens === null
+  );
+}
+
+/** Derived token price when the MMK price is an exact 300 multiple, else null. */
+function derivedExtraTokens(video: AdminVideo): number | null {
+  return video.currency === "MMK" && video.price % 300 === 0 && video.price >= 300
+    ? video.price / 300
+    : null;
+}
+
+function startMoveToExtra(video: AdminVideo) {
+  moveExtraId.value = video.id;
+  moveExtraTokens.value = "";
+  if (derivedExtraTokens(video) === null) {
+    void nextTick(() => document.getElementById(`move-extra-${video.id}`)?.focus());
+  }
+}
+
+function cancelMoveToExtra() {
+  moveExtraId.value = null;
+  moveExtraTokens.value = "";
+}
+
+function confirmMoveToExtra(video: AdminVideo) {
+  const derived = derivedExtraTokens(video);
+  let tokenPrice: number | undefined;
+  if (derived === null) {
+    const value = toInt(moveExtraTokens.value);
+    if (value === null || value < 1 || value > 1000) {
+      actionError.value = "Extra စျေးကို token (1–1000) မှန်မှန်ထည့်ပါ";
+      return;
+    }
+    tokenPrice = value;
+  }
+  void runAction(video.id, async () => {
+    await moveVideoToExtra(video.id, tokenPrice);
+    cancelMoveToExtra();
+    actionOk.value = "🎞 Extra ထဲ ရွှေ့ပြီးပြီ — profile Offline ဖြစ်ချိန်မှာ ခလုတ် ၃ ခုအောက်မှာ ပြမယ်";
+  });
+}
+
 function canPublish(video: AdminVideo): boolean {
   return video.isPublished || video.displayStatus === "ready";
 }
@@ -1814,7 +1867,7 @@ onUnmounted(() => {
                 <span class="hint" style="text-align: right">{{ node[1] }}</span>
               </div>
               <div style="display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap">
-                <button type="button" class="btn btn-secondary btn-small" @click="uploadIntoProfile(p.id)">+ Video</button>
+                <button type="button" class="btn btn-secondary btn-small" @click="uploadIntoProfile(p.id)">+ Room Video</button>
                 <button type="button" class="btn btn-secondary btn-small" @click="openExtraForProfile(p.id)">+ Extra 🎬📷</button>
                 <button type="button" class="btn btn-secondary btn-small" @click="editProfileFromTree(p)">✏️ Edit pic/bg</button>
               </div>
@@ -2286,8 +2339,25 @@ onUnmounted(() => {
       </div>
 
       <!-- STEP 2: video -->
-      <h2 class="section-title">၂ · Video အသစ် Upload</h2>
+      <h2 class="section-title">၂ · {{ isTicket ? "🎟️ Ticket Show Video Upload" : "🏠 Room Video (အဓိက Show) Upload" }}</h2>
       <form id="upload-form" class="card" @submit.prevent="submit">
+        <!-- D130: this form makes the Room MAIN video. Extra goes through the Extra panel. -->
+        <div v-if="!isTicket" class="form-warning">
+          <p>
+            ⚠️ ဒီ form က <strong>Room အဓိက video</strong> ဖြစ်သွားမယ် — အရင် video နေရာကို ယူသွားမယ်။
+            <strong>Extra video</strong> တင်ချင်ရင် ဒီမှာ မတင်နဲ့ — Extra panel က
+            <strong>"+ Add extra videos"</strong> ကနေ တင်ပါ။ Extra က profile
+            <strong>Offline</strong> ဖြစ်ချိန်မှာ ခလုတ် ၃ ခုအောက်မှာပဲ ပြတယ်။
+          </p>
+          <button
+            v-if="selectedProfile"
+            type="button"
+            class="btn btn-secondary btn-small"
+            @click="openExtraForProfile(selectedProfile.id)"
+          >
+            🎞 Extra panel ကို သွားမယ်
+          </button>
+        </div>
         <!-- D79: last visual check that the video goes into the right profile -->
         <div v-if="selectedProfile?.markKey" class="field">
           <label>Upload ဝင်မယ့် profile: {{ selectedProfile.name }}</label>
@@ -2792,6 +2862,65 @@ onUnmounted(() => {
           >
             + Add extra photo
           </button>
+          <button
+            v-if="canMoveToExtra(video)"
+            type="button"
+            class="btn btn-secondary btn-small"
+            :disabled="isBusy(video.id)"
+            title="ဒီ video ကို Extra ထဲ ရွှေ့မယ်"
+            @click="startMoveToExtra(video)"
+          >
+            🎞 Move to Extra
+          </button>
+          <div v-if="moveExtraId === video.id" class="access-price-edit">
+            <p class="hint" style="margin: 0">
+              🎞 ဒီ video က Room အဓိကနေရာက ထွက်သွားပြီး၊ profile
+              <strong>Offline</strong> ဖြစ်ချိန်မှာ ခလုတ် ၃ ခုအောက်က Videos tab ထဲမှာပဲ ပြတော့မယ်။
+              <template v-if="derivedExtraTokens(video) !== null">
+                စျေး = <strong>{{ derivedExtraTokens(video) }} tk</strong>
+                ({{ video.price.toLocaleString() }} MMK ÷ 300)
+              </template>
+            </p>
+            <template v-if="derivedExtraTokens(video) === null">
+              <label :for="`move-extra-${video.id}`">
+                Extra စျေး (token) — လက်ရှိစျေး {{ video.price.toLocaleString() }} {{ video.currency }} က
+                300 အတိအကျ မဟုတ်လို့ token နဲ့ သတ်မှတ်ရမယ်
+              </label>
+              <input
+                :id="`move-extra-${video.id}`"
+                v-model="moveExtraTokens"
+                class="input"
+                type="number"
+                min="1"
+                max="1000"
+                step="1"
+                inputmode="numeric"
+                placeholder="35"
+                :disabled="isBusy(video.id)"
+                @keydown.enter.prevent="confirmMoveToExtra(video)"
+                @keydown.esc.prevent="cancelMoveToExtra()"
+              />
+            </template>
+            <div class="row-actions">
+              <button
+                type="button"
+                class="btn btn-primary btn-small"
+                :disabled="isBusy(video.id)"
+                @click="confirmMoveToExtra(video)"
+              >
+                <span v-if="isBusy(video.id)" class="spinner" aria-hidden="true"></span>
+                🎞 Extra ထဲ ရွှေ့မယ်
+              </button>
+              <button
+                type="button"
+                class="btn btn-secondary btn-small"
+                :disabled="isBusy(video.id)"
+                @click="cancelMoveToExtra()"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
         </div>
 
         <div v-if="expandedLogoId === video.id && logoDrafts[video.id]" class="logo-panel">

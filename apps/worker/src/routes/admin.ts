@@ -1868,6 +1868,56 @@ async function handlePatchTokenPrice(
   return json({ video: updated ? toVideoDto(updated, job, await wmContext(env)) : null });
 }
 
+/**
+ * PATCH /admin/videos/:id/kind {kind:'extra', tokenPrice?} — D130: move a
+ * room video to Extra. An extra belongs under the profile while Offline
+ * (below the 3 Off Show buttons); it must never sit in the room main place.
+ * This is the in-admin fix for a video uploaded through the wrong form.
+ * Idempotent when already extra. Token price: explicit tokenPrice, else
+ * derived price/300 when MMK and an exact multiple (1 tk = 300 MMK).
+ */
+async function handlePatchVideoKind(
+  req: Request,
+  env: Env,
+  now: number,
+  videoIdRaw: string,
+): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const videoId = paramId(videoIdRaw);
+  if (!VIDEO_ID_RE.test(videoId)) throw new HttpError(400, "bad_id");
+  const body = await readJson(req);
+  if (body.kind !== "extra") throw new HttpError(400, "bad_kind");
+  let tokens: number | null = null;
+  if (body.tokenPrice !== undefined || body.tokens !== undefined) {
+    tokens = intValue(body, "tokenPrice", "tokens");
+    if (tokens === null || tokens < 1 || tokens > 1000) throw new HttpError(400, "bad_token_price");
+  }
+  const video = await getVideo(env, videoId);
+  if (!video) throw new HttpError(404, "not_found");
+  if (video.kind === "extra") {
+    const job = await latestJob(env, videoId);
+    return json({ video: toVideoDto(video, job, await wmContext(env)) });
+  }
+  if (video.kind !== "room") throw new HttpError(409, "bad_kind");
+  if (!video.profile_id) throw new HttpError(409, "no_profile");
+  if (video.access === "free") throw new HttpError(409, "free_video");
+  if (video.ticket_tokens !== null) throw new HttpError(409, "ticket_video");
+  if (tokens === null) {
+    if (video.currency !== "MMK" || video.price % 300 !== 0 || video.price / 300 < 1 || video.price / 300 > 1000) {
+      throw new HttpError(400, "bad_token_price");
+    }
+    tokens = video.price / 300;
+  }
+  await env.DB.prepare(
+    "UPDATE videos SET kind = 'extra', ticket_tokens = ?1, price = ?2, clip_len_sec = 3 WHERE id = ?3 AND kind = 'room'",
+  )
+    .bind(tokens, tokens * 300, videoId)
+    .run();
+  const updated = await getVideo(env, videoId);
+  const job = await latestJob(env, videoId);
+  return json({ video: updated ? toVideoDto(updated, job, await wmContext(env)) : null });
+}
+
 interface ExtraPhotoAdminRow {
   id: string;
   profile_id: string;
@@ -2198,6 +2248,12 @@ export async function handleAdmin(
     method === "PATCH"
   ) {
     return handlePatchTokenPrice(req, env, now, seg[2] ?? "");
+  }
+  if (
+    seg[0] === "admin" && seg.length === 4 && seg[1] === "videos" && seg[3] === "kind" &&
+    method === "PATCH"
+  ) {
+    return handlePatchVideoKind(req, env, now, seg[2] ?? "");
   }
   if (seg[0] === "admin" && seg.length === 3 && seg[1] === "extra-photos" && method === "PATCH") {
     return handlePatchExtraPhoto(req, env, now, seg[2] ?? "");

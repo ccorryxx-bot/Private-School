@@ -914,6 +914,20 @@ export function patchTokenPrice(videoId: string, tokenPrice: number): Promise<{ 
   });
 }
 
+/** D130: moves a room video to Extra (shows under the profile only while Offline). */
+export function moveVideoToExtra(
+  videoId: string,
+  tokenPrice?: number,
+): Promise<{ video: AdminVideo }> {
+  return apiJson<{ video: AdminVideo }>(`/admin/videos/${encodeURIComponent(videoId)}/kind`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      kind: "extra",
+      ...(tokenPrice !== undefined ? { tokenPrice } : {}),
+    }),
+  });
+}
+
 export function listExtraPhotos(profileId: string): Promise<{ photos: AdminExtraPhoto[] }> {
   return apiJson<{ photos: AdminExtraPhoto[] }>(
     `/admin/profiles/${encodeURIComponent(profileId)}/extra-photos`,

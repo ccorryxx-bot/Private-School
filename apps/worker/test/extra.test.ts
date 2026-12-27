@@ -321,3 +321,110 @@ describe("extra videos & photos (D105)", () => {
     expect(comments.status).toBe(404);
   });
 });
+
+describe("move room video to extra (D130)", () => {
+  function seedRoomVideo(
+    profileId: string | null,
+    id: string,
+    opts: { price?: number; currency?: string; access?: string; ticketTokens?: number | null; createdAt?: number } = {},
+  ): void {
+    const price = opts.price ?? 10500;
+    const currency = opts.currency ?? "MMK";
+    const access = opts.access ?? "paid";
+    const ticket = opts.ticketTokens === undefined ? "NULL" : String(opts.ticketTokens);
+    const profile = profileId === null ? "NULL" : `'${profileId}'`;
+    db.exec(
+      `INSERT INTO videos (id, title, price, currency, duration_sec, preview_sec, preview_bytes,
+                           full_key, blur_key, poster_key, clip_key, clip_start_sec, clip_len_sec,
+                           is_published, created_at, profile_id, access, ticket_tokens, kind)
+       VALUES ('${id}', 'Video ${id}', ${price}, '${currency}', 100, 15, 100,
+               'full/${id}.mp4', 'blur/${id}.mp4', 'poster/${id}.jpg', 'clip/${id}.mp4', 0, 3,
+               1, ${opts.createdAt ?? NOW + 60}, ${profile}, '${access}', ${ticket}, 'room')`,
+    );
+  }
+
+  it("converts a misplaced room video: catalog falls back to the older room video, extra list shows it offline at derived tokens", async () => {
+    const { token, closed } = await setup();
+    const a = await admin();
+    // Newest room video = the intended-extra that took the main place.
+    seedRoomVideo(closed, "misplaced-extra");
+
+    const res = await call("PATCH", "/admin/videos/misplaced-extra/kind", a, { kind: "extra" });
+    expect(res.status).toBe(200);
+    const video = ((await res.json()) as { video: Record<string, unknown> }).video;
+    expect(video).toMatchObject({ kind: "extra", ticketTokens: 35, price: 10500, clipLenSec: 3 });
+
+    const catalog = (await (await call("GET", "/api/videos", token)).json()) as {
+      videos: { id: string }[];
+    };
+    expect(catalog.videos.map((v) => v.id)).not.toContain("misplaced-extra");
+    // The profile's original room video is back in the catalog.
+    expect(catalog.videos.map((v) => v.id)).toContain(`v${closed.slice(1)}`);
+
+    const extra = (await (await call("GET", `/api/profiles/${closed}/extra`, token)).json()) as {
+      videos: { id: string; tokens: number }[];
+    };
+    expect(extra.videos).toHaveLength(1);
+    expect(extra.videos[0]).toMatchObject({ id: "misplaced-extra", tokens: 35 });
+  });
+
+  it("is idempotent for an already-extra video", async () => {
+    const { closed } = await setup();
+    const a = await admin();
+    seedExtraVideo(closed, "already-extra", 12);
+    const res = await call("PATCH", "/admin/videos/already-extra/kind", a, { kind: "extra" });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { video: Record<string, unknown> }).video).toMatchObject({
+      kind: "extra",
+      ticketTokens: 12,
+      price: 3600,
+    });
+  });
+
+  it("tokenPrice overrides a non-multiple price; without it the conversion is refused", async () => {
+    const { closed } = await setup();
+    const a = await admin();
+    seedRoomVideo(closed, "odd-price", { price: 5000 });
+    const refused = await call("PATCH", "/admin/videos/odd-price/kind", a, { kind: "extra" });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({ error: "bad_token_price" });
+
+    const res = await call("PATCH", "/admin/videos/odd-price/kind", a, { kind: "extra", tokenPrice: 20 });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { video: Record<string, unknown> }).video).toMatchObject({
+      kind: "extra",
+      ticketTokens: 20,
+      price: 6000,
+    });
+
+    seedRoomVideo(closed, "bad-tokens", { price: 5000 });
+    const bad = await call("PATCH", "/admin/videos/bad-tokens/kind", a, { kind: "extra", tokenPrice: 0 });
+    expect(bad.status).toBe(400);
+  });
+
+  it("rejects ticket, free, and profile-less videos, unknown ids, and non-admins", async () => {
+    const { token, closed } = await setup();
+    const a = await admin();
+    seedRoomVideo(closed, "ticket-video", { ticketTokens: 8, price: 2400 });
+    seedRoomVideo(closed, "free-video", { access: "free", price: 1 });
+    seedRoomVideo(null, "orphan-video");
+
+    for (const [id, error] of [
+      ["ticket-video", "ticket_video"],
+      ["free-video", "free_video"],
+      ["orphan-video", "no_profile"],
+    ] as const) {
+      const res = await call("PATCH", `/admin/videos/${id}/kind`, a, { kind: "extra" });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ error });
+    }
+
+    const missing = await call("PATCH", "/admin/videos/no-such-video/kind", a, { kind: "extra" });
+    expect(missing.status).toBe(404);
+
+    const noAuth = await call("PATCH", "/admin/videos/ticket-video/kind", undefined, { kind: "extra" });
+    expect(noAuth.status).toBe(401);
+    const userAuth = await call("PATCH", "/admin/videos/ticket-video/kind", token, { kind: "extra" });
+    expect(userAuth.status).toBe(401);
+  });
+});
