@@ -61,8 +61,9 @@ function seedPhoto(profileId: string, id: string, tokens: number): void {
 async function setup(): Promise<{ token: string; closed: string; open: string }> {
   for (const n of [1, 2, 3, 4]) seedRoom(n);
   const token = await login();
-  const row = db.row<{ current: string }>("SELECT current FROM user_on_show WHERE tg_id = 42");
-  const on = JSON.parse(row!.current) as string[];
+  const on = (db.row<{ ids: string | null }>(
+    "SELECT GROUP_CONCAT(profile_id) AS ids FROM (SELECT profile_id FROM daily_lineup ORDER BY position)",
+  )?.ids?.split(",") ?? []);
   const closed = ["r1", "r2", "r3", "r4"].find((r) => !on.includes(r))!;
   return { token, closed, open: on[0]! };
 }

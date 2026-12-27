@@ -1,3 +1,4 @@
+import { roomPayStatement } from "./lineup";
 export interface DecidedRow {
   id: number;
   tg_id: number;
@@ -31,7 +32,15 @@ export async function decideEntitlement(
     )
     .bind(decision, now, adminId, id)
     .first<DecidedRow>();
-  if (row) return { ok: true, row };
+  if (row) {
+    // D126: legacy manual confirm is a successful unlock — attribute the pay.
+    if (decision === "active") {
+      try {
+        await roomPayStatement(db, row.video_id, now).run();
+      } catch { /* stats never block an unlock */ }
+    }
+    return { ok: true, row };
+  }
 
   const existing = await db
     .prepare("SELECT status FROM entitlements WHERE id = ?1")

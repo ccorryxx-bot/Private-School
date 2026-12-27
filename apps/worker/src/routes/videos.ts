@@ -152,7 +152,7 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
     ((firstAccessRes?.results ?? []) as { profile_id: string }[]).map((r) => r.profile_id),
   );
   // On Show (D62): which rooms are On Show for this user, from the same round trip.
-  const onShow = onShowViewFromResults(results, results.length - ON_SHOW_STATEMENT_COUNT);
+  const onShow = onShowViewFromResults(results, results.length - ON_SHOW_STATEMENT_COUNT, now);
   await persistOnShowView(env.DB, user.tg_id, onShow, now);
   const videos = { results: (videosRes?.results ?? []) as CatalogRow[] };
   const profileRows = (profilesRes?.results ?? []) as {
@@ -282,6 +282,8 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
               : g.videos.every((v) => v.access === "free")
               ? g.videos.some((v) => v.freeLockSec === 0)
               : onShow.ids.includes(g.id),
+            // D126: entrant not in yesterday's lineup.
+            isNew: onShow.newIds.includes(g.id),
           }
         : {}),
       videoCount: g.videos.length,

@@ -2,10 +2,11 @@ import type { Env } from "../env";
 import { requireUser, requireUserBatch } from "../lib/guard";
 import { HttpError, json, readJson } from "../lib/http";
 import { ensurePollWinner, loungeDay } from "../lib/lounge";
-import { onShowStatements, onShowViewFromResults } from "../lib/onshow";
+import { onShowStatements, onShowViewFromResults, persistOnShowView } from "../lib/onshow";
 import { profilePicUrl } from "../lib/profile-pic";
 import { nextShowOccurrence, yangonDay } from "../lib/showtime";
 import { debitTokens } from "../lib/wallet";
+import { recordRoomStat } from "../lib/lineup";
 import { parsePassPrice, passDto, passPriceStatement } from "../lib/all-access";
 import { leaderboardDto, leaderboardStatement, type TipperRow } from "../lib/leaderboard";
 import {
@@ -231,10 +232,11 @@ export async function handleLounge(req: Request, env: Env, now: number): Promise
     (((results[base + 7]?.results as { topped: number }[] | undefined)?.[0]?.topped) ?? 0) === 1,
     now,
   );
-  const onShow = onShowViewFromResults(results, base + 8);
-  // D122: appended after the four On Show statements so their offsets hold.
+  const onShow = onShowViewFromResults(results, base + 8, now);
+  await persistOnShowView(env.DB, user.tg_id, onShow, now);
+  // D122/D126: appended after the On Show statements so their offsets hold.
   const leaderboard = leaderboardDto(
-    (results[base + 12]?.results as TipperRow[] | undefined) ?? [],
+    (results[base + 8 + 7]?.results as TipperRow[] | undefined) ?? [],
     user.tg_id,
   );
 
@@ -272,6 +274,7 @@ export async function handleLounge(req: Request, env: Env, now: number): Promise
           name: p.name,
           picUrl: profilePicUrl(p.id, p.pic_key),
           kind: p.id === onShow.pinnedId ? "pick" : "on-show",
+          isNew: onShow.newIds.includes(p.id),
           ticketTokens: null,
           ...showtimeOf(p),
         });
@@ -496,4 +499,27 @@ export async function handleLoungeCheckin(req: Request, env: Env, now: number): 
     creditedTokens: result.creditedTokens,
     balanceMmk: result.balanceMmk,
   });
+}
+
+/**
+ * POST /api/rooms/stat {profileId, kind: "tap"|"view"} — D126 room stats.
+ * Authenticated (the public /track beacon's tg id is untrusted), deduped
+ * per user/day/room/kind server-side, admins never count. Best effort:
+ * always 204 for well-formed input so the client never retries.
+ */
+export async function handleRoomStat(req: Request, env: Env, now: number): Promise<Response> {
+  const body = await readJson(req, 1024);
+  const profileId = typeof body.profileId === "string" ? body.profileId : "";
+  const kind = body.kind === "tap" || body.kind === "view" ? body.kind : null;
+  if (!profileId || profileId.length > 64 || !kind) throw new HttpError(400, "bad_request");
+  const { user } = await requireUser(req, env, now);
+  try {
+    const profile = await env.DB.prepare("SELECT id FROM profiles WHERE id = ?1 AND is_pre = 0")
+      .bind(profileId)
+      .first<{ id: string }>();
+    if (profile) await recordRoomStat(env.DB, user.tg_id, profileId, kind, now);
+  } catch (err) {
+    console.warn("room_stat_failed", err instanceof Error ? err.message : String(err));
+  }
+  return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
 }

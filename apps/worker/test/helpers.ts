@@ -203,6 +203,11 @@ export class FakeTgApi implements TgApi {
     if (this.blockedUsers.has(chatId)) throw new Error("blocked");
     this.sent.push({ chatId, text, opts });
   }
+  photos: { chatId: number; photoUrl: string; caption: string; opts?: SendOptions }[] = [];
+  async sendPhoto(chatId: number, photoUrl: string, caption: string, opts?: SendOptions) {
+    if (this.blockedUsers.has(chatId)) throw new Error("blocked");
+    this.photos.push({ chatId, photoUrl, caption, opts });
+  }
   async editMessageText(chatId: number, messageId: number, text: string) {
     this.edits.push({ chatId, messageId, text });
   }

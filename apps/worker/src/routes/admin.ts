@@ -26,7 +26,17 @@ import { notifyTopupDecided } from "../bot/handlers";
 import { adminSessionSecret } from "../lib/secrets";
 import { profilePicUrl } from "../lib/profile-pic";
 import { isValidShowtimeMin } from "../lib/showtime";
-import { getOnShowSettings, parseOnShowSettingsInput, updateOnShowSettings } from "../lib/onshow";
+import {
+  getOnShowSettings,
+  loadOnShowView,
+  parseOnShowSettingsInput,
+  updateOnShowSettings,
+} from "../lib/onshow";
+import { roomScore } from "../lib/lineup";
+import { loungeDay, loungeYesterday } from "../lib/lounge";
+import { dispatchBroadcast } from "../lib/broadcast";
+import { createTgApi } from "../bot/tg-api";
+import { mainBotId } from "../lib/bots";
 import { getPassPrice, parsePassPriceInput, updatePassPrice } from "../lib/all-access";
 import { getCheckinRewards, parseCheckinRewardsInput, updateCheckinRewards } from "../lib/checkin";
 import {
@@ -1376,6 +1386,91 @@ async function handlePutOnShowSettings(req: Request, env: Env, now: number): Pro
   return json({ onShow: await getOnShowSettings(env.DB) });
 }
 
+/**
+ * GET /admin/lineup — D126 today's global lineup with scores, the rested
+ * pool available to swap in, yesterday+today stats, broadcast status.
+ */
+async function handleGetLineup(req: Request, env: Env, now: number): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const view = await loadOnShowView(env.DB, 0, now);
+  const day = loungeDay(now);
+  const yesterday = loungeYesterday(now);
+  const [profilesRes, statsRes, logRes] = await env.DB.batch([
+    env.DB.prepare("SELECT id, name, pic_key FROM profiles WHERE is_pre = 0 ORDER BY sort_order, created_at, id"),
+    env.DB.prepare(
+      "SELECT day, profile_id, taps, views, pays FROM room_stats WHERE day IN (?1, ?2)",
+    ).bind(day, yesterday),
+    env.DB.prepare(
+      "SELECT day, sent_count, failed_count, created_at, finished_at FROM broadcast_log WHERE day = ?1",
+    ).bind(day),
+  ]);
+  const profiles = new Map(
+    ((profilesRes?.results ?? []) as { id: string; name: string; pic_key: string | null }[]).map(
+      (p) => [p.id, p],
+    ),
+  );
+  const stats = new Map<string, { taps: number; views: number; pays: number }>();
+  for (const r of (statsRes?.results ?? []) as {
+    day: string; profile_id: string; taps: number; views: number; pays: number;
+  }[]) {
+    stats.set(`${r.day}:${r.profile_id}`, r);
+  }
+  const statDto = (d: string, id: string) => {
+    const st = stats.get(`${d}:${id}`) ?? { taps: 0, views: 0, pays: 0 };
+    return { ...st, score: roomScore(st) };
+  };
+  const row = (id: string) => ({
+    profileId: id,
+    name: profiles.get(id)?.name ?? id,
+    picUrl: profiles.get(id) ? profilePicUrl(id, profiles.get(id)!.pic_key) : null,
+    isNew: view.newIds.includes(id),
+    today: statDto(day, id),
+    yesterday: statDto(yesterday, id),
+  });
+  return json({
+    day,
+    enabled: view.enabled,
+    count: view.count,
+    lineup: view.ids.map(row),
+    pool: view.pool.filter((id) => !view.ids.includes(id)).map(row),
+    broadcast: ((logRes?.results ?? []) as unknown[])[0] ?? null,
+  });
+}
+
+/** POST /admin/lineup/swap {outId, inId} — manual override for today. */
+async function handleLineupSwap(req: Request, env: Env, now: number): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const body = await readJson(req);
+  const outId = typeof body.outId === "string" ? body.outId : "";
+  const inId = typeof body.inId === "string" ? body.inId : "";
+  if (!outId || !inId || outId === inId) throw new HttpError(400, "bad_swap");
+  const view = await loadOnShowView(env.DB, 0, now);
+  if (!view.ids.includes(outId) || !view.pool.includes(inId) || view.ids.includes(inId)) {
+    throw new HttpError(400, "bad_swap");
+  }
+  const yesterday = await env.DB.prepare(
+    "SELECT 1 AS x FROM daily_lineup WHERE day = ?1 AND profile_id = ?2",
+  ).bind(loungeYesterday(now), inId).first<{ x: number }>();
+  const res = await env.DB.prepare(
+    `UPDATE daily_lineup SET profile_id = ?3, is_new = ?4, source = 'admin'
+      WHERE day = ?1 AND profile_id = ?2`,
+  ).bind(view.day, outId, inId, yesterday ? 0 : 1).run();
+  if ((res.meta?.changes ?? 0) !== 1) throw new HttpError(409, "swap_conflict");
+  return handleGetLineup(req, env, now);
+}
+
+/** POST /admin/lineup/broadcast {force?} — send/resume today's broadcast. */
+async function handleLineupBroadcast(req: Request, env: Env, now: number): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const body = await readJson(req).catch(() => ({}) as Record<string, unknown>);
+  const result = await dispatchBroadcast(env.DB, createTgApi(env.BOT_TOKEN), now, {
+    miniAppUrl: env.MINI_APP_URL,
+    mainBotId: mainBotId(env),
+    force: body.force === true,
+  });
+  return json({ broadcast: result });
+}
+
 /** GET /admin/settings/all-access — D120 pass price in tokens (default 99). */
 async function handleGetPassSettings(req: Request, env: Env, now: number): Promise<Response> {
   await requireAdmin(req, env, now);
@@ -2104,6 +2199,15 @@ export async function handleAdmin(
   if (seg[0] === "admin" && seg.length === 3 && seg[1] === "settings" && seg[2] === "on-show") {
     if (method === "GET") return handleGetOnShowSettings(req, env, now);
     if (method === "PUT") return handlePutOnShowSettings(req, env, now);
+  }
+  if (seg[0] === "admin" && seg.length === 2 && seg[1] === "lineup" && method === "GET") {
+    return handleGetLineup(req, env, now);
+  }
+  if (seg[0] === "admin" && seg.length === 3 && seg[1] === "lineup" && seg[2] === "swap" && method === "POST") {
+    return handleLineupSwap(req, env, now);
+  }
+  if (seg[0] === "admin" && seg.length === 3 && seg[1] === "lineup" && seg[2] === "broadcast" && method === "POST") {
+    return handleLineupBroadcast(req, env, now);
   }
   if (seg[0] === "admin" && seg.length === 3 && seg[1] === "settings" && seg[2] === "all-access") {
     if (method === "GET") return handleGetPassSettings(req, env, now);

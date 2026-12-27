@@ -252,6 +252,45 @@ export function createProfile(
 }
 
 /** D119: set/clear a profile's daily showtime (minutes after midnight Asia/Yangon). */
+/** D126 daily lineup admin. */
+export interface LineupStat { taps: number; views: number; pays: number; score: number }
+export interface LineupRoom {
+  profileId: string;
+  name: string;
+  picUrl: string | null;
+  isNew: boolean;
+  today: LineupStat;
+  yesterday: LineupStat;
+}
+export interface LineupState {
+  day: string;
+  enabled: boolean;
+  count: number;
+  lineup: LineupRoom[];
+  pool: LineupRoom[];
+  broadcast: {
+    day: string; sent_count: number; failed_count: number;
+    created_at: number; finished_at: number | null;
+  } | null;
+}
+export function getLineup(): Promise<LineupState> {
+  return apiJson("/admin/lineup");
+}
+export function swapLineup(outId: string, inId: string): Promise<LineupState> {
+  return apiJson("/admin/lineup/swap", {
+    method: "POST",
+    body: JSON.stringify({ outId, inId }),
+  });
+}
+export function broadcastLineup(force: boolean): Promise<{ broadcast: {
+  status: string; day: string; claimed: number; sent: number; failed: number; remaining: number;
+} }> {
+  return apiJson("/admin/lineup/broadcast", {
+    method: "POST",
+    body: JSON.stringify({ force }),
+  });
+}
+
 export function setProfileShowtime(
   profileId: string,
   showtimeMin: number | null,

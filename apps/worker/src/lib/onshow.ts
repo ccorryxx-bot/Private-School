@@ -1,17 +1,27 @@
 /**
- * "On Show" rooms, decided by the server (D62).
+ * "On Show" rooms, decided by the server (D62; D126 global daily lineup).
  *
- * Every user has a set of rooms (profiles) that are On Show for them. A login starts a new
- * visit and rotates that set: each room gets one turn per cycle and, when there are enough
- * rooms, two back-to-back visits never share a room. Rooms that are not On Show are closed
- * for videos the user has not bought (play / pay / star order answer 403 show_over).
+ * One lineup of rooms per Asia/Yangon day, the same for every user —
+ * generated lazily and deterministically from yesterday's lineup, room
+ * stats and rest history (see lib/lineup.ts). Rooms not in today's lineup
+ * are closed for videos the user has not bought (403 show_over); bought,
+ * pass and membership access bypass as before.
  *
- * Reads are plain statements so a route can run them inside the batch it already makes (D46);
- * the pure functions below turn those rows into a view and are unit-tested.
+ * Reads are plain statements so a route can run them inside the batch it
+ * already makes (D46); the pure computation lives in lib/lineup.ts.
  */
 
 import { isAdmin } from "../config";
-import { ensurePollWinner, loungeYesterday } from "./lounge";
+import { ensurePollWinner, loungeDay, loungeYesterday } from "./lounge";
+import {
+  computeLineup,
+  LINEUP_STATEMENT_COUNT,
+  lineupStatements,
+  persistLineup,
+  type ComputedLineup,
+  type LineupRow,
+  type RoomStatRow,
+} from "./lineup";
 
 export const ON_SHOW_DEFAULT_COUNT = 2;
 export const ON_SHOW_MAX_COUNT = 50;
@@ -21,32 +31,26 @@ export interface OnShowSettings {
   count: number;
 }
 
-export interface OnShowStored {
-  /** Rooms On Show for this user right now. */
-  current: string[];
-  /** Rooms already shown in the current cycle. */
-  seen: string[];
-  /** Rooms shown on the previous visit. */
-  last: string[];
-}
-
 export interface OnShowView {
   enabled: boolean;
   count: number;
-  /** Rooms that exist: profiles with at least one published video. */
+  /** Rooms that exist: profiles with at least one published paid room video. */
   pool: string[];
-  /** Rooms On Show for this user. Empty when disabled. */
+  /** Today's global lineup, in position order. Empty when disabled. */
   ids: string[];
+  /** Entrants that were not in yesterday's lineup (NEW badge). */
+  newIds: string[];
   /** D116: yesterday's Daily Poll winner, pinned first for every viewer. */
   pinnedId: string | null;
-  /** True when `stored` differs from what the database holds and should be saved. */
-  changed: boolean;
-  stored: OnShowStored;
+  /** Yangon day this lineup belongs to. */
+  day: string;
+  /** Generated rows to persist claim-safe; empty when stored rows were used. */
+  persist: ComputedLineup["persist"];
 }
 
-export const ON_SHOW_STATEMENT_COUNT = 4;
+export const ON_SHOW_STATEMENT_COUNT = 3 + LINEUP_STATEMENT_COUNT;
 
-export function onShowStatements(db: D1Database, tgId: number, now: number): D1PreparedStatement[] {
+export function onShowStatements(db: D1Database, _tgId: number, now: number): D1PreparedStatement[] {
   return [
     db.prepare("SELECT key, value FROM settings WHERE key IN ('on_show_enabled', 'on_show_count')"),
     db.prepare(
@@ -54,9 +58,9 @@ export function onShowStatements(db: D1Database, tgId: number, now: number): D1P
          FROM videos v JOIN profiles p ON p.id = v.profile_id
         WHERE v.is_published = 1 AND v.kind = 'room' AND v.access = 'paid' AND v.ticket_tokens IS NULL`,
     ),
-    db.prepare("SELECT current, seen, last FROM user_on_show WHERE tg_id = ?1").bind(tgId),
-    // D116: yesterday's poll winner is pinned into today's set.
+    // D116: yesterday's poll winner is pinned into today's lineup.
     db.prepare("SELECT profile_id FROM lounge_poll_winners WHERE day = ?1").bind(loungeYesterday(now)),
+    ...lineupStatements(db, now),
   ];
 }
 
@@ -73,204 +77,75 @@ export function parseOnShowSettings(rows: { key: string; value: string }[]): OnS
   return { enabled, count };
 }
 
-function parseIds(text: unknown): string[] {
-  if (typeof text !== "string") return [];
-  try {
-    const v: unknown = JSON.parse(text);
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-  } catch {
-    return [];
-  }
-}
+type BatchResult = { results?: unknown[] } | undefined;
 
-function parseStored(row: { current: string; seen: string; last: string } | null | undefined): OnShowStored {
-  return row
-    ? { current: parseIds(row.current), seen: parseIds(row.seen), last: parseIds(row.last) }
-    : { current: [], seen: [], last: [] };
-}
-
-function shuffled<T>(list: T[], rnd: () => number): T[] {
-  const a = [...list];
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(rnd() * (i + 1));
-    [a[i], a[j]] = [a[j]!, a[i]!];
-  }
-  return a;
-}
-
-/**
- * Picks `count` rooms for a visit. Each room is shown once per cycle, and two consecutive
- * visits never share a room when enough rooms exist (the same rule the mini app used before D62).
- */
-export function pickOnShow(
-  ids: string[],
-  state: { seen: string[]; last: string[] },
-  count: number,
-  rnd: () => number = Math.random,
-): { picked: string[]; state: { seen: string[]; last: string[] } } {
-  const n = Math.min(count, ids.length);
-  if (n <= 0) return { picked: [], state: { seen: [], last: [] } };
-  let seen = state.seen.filter((id) => ids.includes(id));
-  const last = state.last.filter((id) => ids.includes(id));
-  const pool = ids.filter((id) => !seen.includes(id) && !last.includes(id));
-  let picked = shuffled(pool, rnd).slice(0, n);
-  if (picked.length < n) {
-    // Cycle exhausted: start a new one, topping up from rooms not shown last visit.
-    seen = [];
-    const rest = ids.filter((id) => !picked.includes(id));
-    const fresh = rest.filter((id) => !last.includes(id));
-    const filler = [...shuffled(fresh, rnd), ...shuffled(rest.filter((id) => last.includes(id)), rnd)];
-    picked = picked.concat(filler.slice(0, n - picked.length));
-  }
-  return { picked, state: { seen: [...seen, ...picked], last: picked } };
-}
-
-function baseView(
-  settingsRows: { key: string; value: string }[],
-  poolRows: { id: string }[],
-  storedRow: { current: string; seen: string; last: string } | null | undefined,
+/** Builds today's lineup view from onShowStatements() results at `offset`. */
+export function onShowViewFromResults(
+  results: BatchResult[],
+  offset: number,
+  now: number = Math.floor(Date.now() / 1000),
 ): OnShowView {
-  const settings = parseOnShowSettings(settingsRows);
-  const pool = poolRows.map((r) => r.id).sort();
-  return {
+  const settings = parseOnShowSettings(
+    (results[offset]?.results ?? []) as { key: string; value: string }[],
+  );
+  const pool = ((results[offset + 1]?.results ?? []) as { id: string }[]).map((r) => r.id).sort();
+  const pinnedRaw =
+    ((results[offset + 2]?.results as { profile_id: string }[] | undefined)?.[0]?.profile_id) ?? null;
+  const day = loungeDay(now);
+  const base: OnShowView = {
     enabled: settings.enabled,
     count: settings.count,
     pool,
     ids: [],
+    newIds: [],
     pinnedId: null,
-    changed: false,
-    stored: parseStored(storedRow),
+    day,
+    persist: [],
   };
-}
-
-/**
- * The user's current set. A missing or stale row (first visit, a room appeared or vanished,
- * the owner changed the count) is repaired by keeping the still-valid rooms and topping up.
- * D116: yesterday's poll winner (pinnedId, when it is in the pool) always
- * holds the first slot — that is the promise a Super Vote pays for.
- */
-export function buildOnShowView(
-  settingsRows: { key: string; value: string }[],
-  poolRows: { id: string }[],
-  storedRow: { current: string; seen: string; last: string } | null | undefined,
-  rnd: () => number = Math.random,
-  pinnedId: string | null = null,
-): OnShowView {
-  const view = baseView(settingsRows, poolRows, storedRow);
-  if (!view.enabled || view.pool.length === 0) return view;
-  const pinned = pinnedId && view.pool.includes(pinnedId) ? pinnedId : null;
-
-  const n = Math.min(view.count, view.pool.length);
-  const keep = [
-    ...(pinned ? [pinned] : []),
-    ...[...new Set(view.stored.current.filter((id) => view.pool.includes(id) && id !== pinned))],
-  ].slice(0, n);
-  if (storedRow && keep.length === n && (!pinned || view.stored.current[0] === pinned)) {
-    return { ...view, ids: keep, pinnedId: pinned };
-  }
-
-  const topped = pickOnShow(
-    view.pool.filter((id) => !keep.includes(id)),
-    { seen: view.stored.seen, last: view.stored.last },
-    n - keep.length,
-    rnd,
-  );
-  const ids = [...keep, ...topped.picked];
+  if (!settings.enabled || pool.length === 0) return base;
+  const computed = computeLineup({
+    day,
+    pool,
+    count: settings.count,
+    today: (results[offset + 3]?.results ?? []) as LineupRow[],
+    yesterday: (results[offset + 4]?.results ?? []) as LineupRow[],
+    yesterdayStats: (results[offset + 5]?.results ?? []) as RoomStatRow[],
+    history: (results[offset + 6]?.results ?? []) as { day: string; profile_id: string }[],
+    pinnedId: pinnedRaw,
+  });
   return {
-    ...view,
-    ids,
-    pinnedId: pinned,
-    changed: true,
-    stored: { current: ids, seen: topped.state.seen, last: storedRow ? view.stored.last : ids },
+    ...base,
+    ids: computed.ids,
+    newIds: computed.newIds,
+    pinnedId: pinnedRaw && pool.includes(pinnedRaw) ? pinnedRaw : null,
+    persist: computed.persist,
   };
 }
 
-/** A new visit: pick a fresh set for the user (poll winner pinned first, D116). */
-export function rotateOnShowView(
-  settingsRows: { key: string; value: string }[],
-  poolRows: { id: string }[],
-  storedRow: { current: string; seen: string; last: string } | null | undefined,
-  rnd: () => number = Math.random,
-  pinnedId: string | null = null,
-): OnShowView {
-  const view = baseView(settingsRows, poolRows, storedRow);
-  if (!view.enabled || view.pool.length === 0) return view;
-  const pinned = pinnedId && view.pool.includes(pinnedId) ? pinnedId : null;
-  const rest = pinned ? view.pool.filter((id) => id !== pinned) : view.pool;
-  const picked = pickOnShow(
-    rest,
-    { seen: view.stored.seen, last: view.stored.last },
-    Math.max(0, view.count - (pinned ? 1 : 0)),
-    rnd,
-  );
-  const ids = [...(pinned ? [pinned] : []), ...picked.picked];
-  return {
-    ...view,
-    ids,
-    pinnedId: pinned,
-    changed: true,
-    stored: { current: ids, seen: picked.state.seen, last: ids },
-  };
-}
-
-type BatchResult = { results?: unknown[] } | undefined;
-
-/** Builds the view from the four results of onShowStatements(), starting at `offset`. */
-export function onShowViewFromResults(
-  results: BatchResult[],
-  offset: number,
-  rnd: () => number = Math.random,
-): OnShowView {
-  const settings = (results[offset]?.results ?? []) as { key: string; value: string }[];
-  const pool = (results[offset + 1]?.results ?? []) as { id: string }[];
-  const row = ((results[offset + 2]?.results ?? []) as { current: string; seen: string; last: string }[])[0] ?? null;
-  const pinned =
-    ((results[offset + 3]?.results as { profile_id: string }[] | undefined)?.[0]?.profile_id) ?? null;
-  return buildOnShowView(settings, pool, row, rnd, pinned);
-}
-
-export function saveOnShowStatement(
+/** Persists generated lineup rows claim-safe (no-op when stored rows were used). */
+export async function persistOnShowView(
   db: D1Database,
-  tgId: number,
-  stored: OnShowStored,
+  _tgId: number,
+  view: OnShowView,
   now: number,
-): D1PreparedStatement {
-  return db
-    .prepare(
-      `INSERT INTO user_on_show (tg_id, current, seen, last, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?5)
-       ON CONFLICT (tg_id) DO UPDATE SET current = excluded.current, seen = excluded.seen,
-                                         last = excluded.last, updated_at = excluded.updated_at`,
-    )
-    .bind(tgId, JSON.stringify(stored.current), JSON.stringify(stored.seen), JSON.stringify(stored.last), now);
-}
-
-/** Saves the view when a repair or rotation changed it. */
-export async function persistOnShowView(db: D1Database, tgId: number, view: OnShowView, now: number): Promise<void> {
-  if (!view.changed) return;
-  await saveOnShowStatement(db, tgId, view.stored, now).run();
+): Promise<void> {
+  await persistLineup(db, view.day, view.persist, now);
 }
 
 export async function loadOnShowView(db: D1Database, tgId: number, now: number): Promise<OnShowView> {
   const results = await db.batch(onShowStatements(db, tgId, now));
-  return onShowViewFromResults(results as BatchResult[], 0);
+  const view = onShowViewFromResults(results as BatchResult[], 0, now);
+  await persistOnShowView(db, tgId, view, now);
+  return view;
 }
 
-/** Login = a new visit: rotate this user's On Show rooms. */
+/**
+ * Login hook (was D62 per-user rotation): settle yesterday's poll and make
+ * sure today's global lineup exists. Never blocks login on failure (caller).
+ */
 export async function rotateOnShow(db: D1Database, tgId: number, now: number): Promise<string[]> {
-  // D116: settle yesterday's poll before picking, so the winner pins today.
   await ensurePollWinner(db, now);
-  const [settingsRes, poolRes, rowRes, winnerRes] = (await db.batch(
-    onShowStatements(db, tgId, now),
-  )) as BatchResult[];
-  const view = rotateOnShowView(
-    (settingsRes?.results ?? []) as { key: string; value: string }[],
-    (poolRes?.results ?? []) as { id: string }[],
-    ((rowRes?.results ?? []) as { current: string; seen: string; last: string }[])[0] ?? null,
-    Math.random,
-    ((winnerRes?.results as { profile_id: string }[] | undefined)?.[0]?.profile_id) ?? null,
-  );
-  await persistOnShowView(db, tgId, view, now);
+  const view = await loadOnShowView(db, tgId, now);
   return view.ids;
 }
 

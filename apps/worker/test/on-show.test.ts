@@ -1,121 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { handle } from "../src";
 import type { Env } from "../src/env";
-import {
-  buildOnShowView,
-  isRoomClosed,
-  isRoomClosedForUser,
-  pickOnShow,
-  rotateOnShowView,
-} from "../src/lib/onshow";
+import { isRoomClosed, isRoomClosedForUser, type OnShowView } from "../src/lib/onshow";
 import { buildInitData, FakeR2, FakeTgApi, makeDeps, makeEnv, SqliteD1, userFields } from "./helpers";
 
 const NOW = 1_800_000_000;
-
-// ---------------------------------------------------------------- pure logic
-
-/** Deterministic rng so shuffles are reproducible. */
-function rng(seed: number): () => number {
-  let s = seed;
-  return () => {
-    s = (s * 1664525 + 1013904223) % 4294967296;
-    return s / 4294967296;
-  };
-}
-
-const SETTINGS_ON = [
-  { key: "on_show_enabled", value: "1" },
-  { key: "on_show_count", value: "2" },
-];
-const pool = (...ids: string[]) => ids.map((id) => ({ id }));
-
-describe("pickOnShow", () => {
-  it("shows every room once per cycle and never repeats a room back to back (6 rooms, 2 at a time)", () => {
-    const ids = ["a", "b", "c", "d", "e", "f"];
-    let state = { seen: [] as string[], last: [] as string[] };
-    let prev: string[] = [];
-    const counts: Record<string, number> = {};
-    const r = rng(7);
-    for (let visit = 0; visit < 12; visit++) {
-      const res = pickOnShow(ids, state, 2, r);
-      state = res.state;
-      expect(res.picked).toHaveLength(2);
-      expect(res.picked.some((x) => prev.includes(x))).toBe(false);
-      for (const x of res.picked) counts[x] = (counts[x] ?? 0) + 1;
-      prev = res.picked;
-    }
-    expect(Object.values(counts)).toEqual([4, 4, 4, 4, 4, 4]);
-  });
-
-  it("returns everything when there are no more rooms than the count", () => {
-    expect(pickOnShow(["a", "b"], { seen: [], last: [] }, 5, rng(1)).picked.sort()).toEqual(["a", "b"]);
-    expect(pickOnShow([], { seen: [], last: [] }, 2, rng(1)).picked).toEqual([]);
-  });
-});
-
-describe("buildOnShowView / rotateOnShowView", () => {
-  it("creates a set for a user with no row, and keeps a valid row untouched", () => {
-    const first = buildOnShowView(SETTINGS_ON, pool("a", "b", "c", "d"), null, rng(3));
-    expect(first.enabled).toBe(true);
-    expect(first.ids).toHaveLength(2);
-    expect(first.changed).toBe(true);
-    expect(first.stored.current).toEqual(first.ids);
-
-    const row = {
-      current: JSON.stringify(first.stored.current),
-      seen: JSON.stringify(first.stored.seen),
-      last: JSON.stringify(first.stored.last),
-    };
-    const again = buildOnShowView(SETTINGS_ON, pool("a", "b", "c", "d"), row, rng(99));
-    expect(again.ids).toEqual(first.ids);
-    expect(again.changed).toBe(false);
-  });
-
-  it("repairs a stale row: a vanished room is replaced, a higher count tops up, the rest is kept", () => {
-    const row = { current: JSON.stringify(["a", "gone"]), seen: "[]", last: "[]" };
-    const fixed = buildOnShowView(SETTINGS_ON, pool("a", "b", "c", "d"), row, rng(5));
-    expect(fixed.ids).toHaveLength(2);
-    expect(fixed.ids).toContain("a");
-    expect(fixed.ids).not.toContain("gone");
-    expect(fixed.changed).toBe(true);
-
-    const three = buildOnShowView(
-      [
-        { key: "on_show_enabled", value: "1" },
-        { key: "on_show_count", value: "3" },
-      ],
-      pool("a", "b", "c", "d"),
-      { current: JSON.stringify(["a", "b"]), seen: "[]", last: "[]" },
-      rng(5),
-    );
-    expect(three.ids).toHaveLength(3);
-    expect(three.ids.slice(0, 2)).toEqual(["a", "b"]);
-  });
-
-  it("is empty when disabled or when no room exists, and rotate swaps the whole set", () => {
-    const off = buildOnShowView([{ key: "on_show_enabled", value: "0" }], pool("a", "b"), null);
-    expect(off).toMatchObject({ enabled: false, ids: [], changed: false });
-    expect(buildOnShowView(SETTINGS_ON, [], null).ids).toEqual([]);
-
-    const start = buildOnShowView(SETTINGS_ON, pool("a", "b", "c", "d"), null, rng(2));
-    const row = {
-      current: JSON.stringify(start.stored.current),
-      seen: JSON.stringify(start.stored.seen),
-      last: JSON.stringify(start.stored.last),
-    };
-    const next = rotateOnShowView(SETTINGS_ON, pool("a", "b", "c", "d"), row, rng(2));
-    expect(next.ids.some((x) => start.ids.includes(x))).toBe(false);
-  });
-
-  it("isRoomClosed only closes a real room that is off, and never a video without a room", () => {
-    const view = buildOnShowView(SETTINGS_ON, pool("a", "b", "c"), { current: '["a","b"]', seen: "[]", last: "[]" });
-    expect(isRoomClosed(view, "a")).toBe(false);
-    expect(isRoomClosed(view, "c")).toBe(true);
-    expect(isRoomClosed(view, null)).toBe(false);
-    expect(isRoomClosed(view, "unknown-room")).toBe(false);
-    expect(isRoomClosed({ ...view, enabled: false }, "c")).toBe(false);
-  });
-});
 
 // ------------------------------------------------------------- with the worker
 
@@ -197,8 +86,10 @@ async function catalog(token: string): Promise<CatalogBody> {
 }
 
 function onShowRooms(): string[] {
-  const row = db.row<{ current: string }>("SELECT current FROM user_on_show WHERE tg_id = 42");
-  return row ? (JSON.parse(row.current) as string[]) : [];
+  const row = db.row<{ ids: string | null }>(
+    "SELECT GROUP_CONCAT(profile_id) AS ids FROM (SELECT profile_id FROM daily_lineup ORDER BY position)",
+  );
+  return row?.ids ? row.ids.split(",") : [];
 }
 
 function seedEntitlement(videoId: string, status: string): void {
@@ -208,16 +99,15 @@ function seedEntitlement(videoId: string, status: string): void {
   );
 }
 
-describe("a login is a visit", () => {
-  it("assigns On Show rooms at login, and the next login picks different ones", async () => {
+describe("global daily lineup (D126)", () => {
+  it("login generates today's lineup once; every user shares it", async () => {
     seedFourRooms();
     await login();
     const first = onShowRooms();
     expect(first).toHaveLength(2);
     await login();
-    const second = onShowRooms();
-    expect(second).toHaveLength(2);
-    expect(second.some((r) => first.includes(r))).toBe(false);
+    await login(43);
+    expect(onShowRooms()).toEqual(first);
   });
 
   it("does not fail the login when there are no rooms or the feature is off", async () => {
@@ -243,10 +133,10 @@ describe("GET /api/videos On Show flags", () => {
     expect(all?.onShow).toBe(false);
   });
 
-  it("repairs a user who has no row yet (first catalog load before any login rotation)", async () => {
+  it("generates the lineup lazily on first catalog load", async () => {
     seedFourRooms();
     const token = await login();
-    db.exec("DELETE FROM user_on_show");
+    db.exec("DELETE FROM daily_lineup");
     const body = await catalog(token);
     expect(body.profiles.filter((p) => p.onShow)).toHaveLength(2);
     expect(onShowRooms()).toHaveLength(2);
@@ -335,8 +225,14 @@ describe("admins are never shut out of a room", () => {
   const ADMIN = 5887478855; // ADMIN_IDS[0]
 
   it("isRoomClosedForUser leaves a closed room closed for a normal user and open for an admin", () => {
-    const view = buildOnShowView(SETTINGS_ON, [{ id: "a" }, { id: "b" }, { id: "c" }], null, rng(1));
-    const closedRoom = ["a", "b", "c"].find((r) => !view.ids.includes(r))!;
+    const view: OnShowView = {
+      enabled: true, count: 2, pool: ["a", "b", "c"], ids: ["a", "b"], newIds: [],
+      pinnedId: null, day: "2027-01-15", persist: [],
+    };
+    const closedRoom = "c";
+    expect(isRoomClosed(view, "a")).toBe(false);
+    expect(isRoomClosed(view, null)).toBe(false);
+    expect(isRoomClosed(view, "unknown-room")).toBe(false);
     expect(isRoomClosedForUser(view, closedRoom, 42)).toBe(true);
     expect(isRoomClosedForUser(view, closedRoom, ADMIN)).toBe(false);
   });
@@ -344,8 +240,7 @@ describe("admins are never shut out of a room", () => {
   it("an admin can play and buy in a closed room, and /api/auth + /api/me report isAdmin", async () => {
     seedFourRooms();
     const token = await login(ADMIN);
-    const row = db.row<{ current: string }>(`SELECT current FROM user_on_show WHERE tg_id = ${ADMIN}`);
-    const on = JSON.parse(row!.current) as string[];
+    const on = onShowRooms();
     const closedRoom = ["r1", "r2", "r3", "r4"].find((r) => !on.includes(r))!;
     const closed = `v${closedRoom.slice(1)}`;
 

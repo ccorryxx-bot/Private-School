@@ -421,6 +421,7 @@ async function claimCheckin(): Promise<void> {
               <template v-else><span class="live-dot small" aria-hidden="true" />On Show now</template>
             </span>
           </span>
+          <span v-if="t.isNew" class="new-chip">NEW</span>
           <span v-if="t.showtimeMin !== null" class="time-chip">🕘 {{ showtimeLabel(t.showtimeMin) }}</span>
           <span class="enter-pill">Enter ›</span>
         </button>
@@ -950,6 +951,16 @@ async function claimCheckin(): Promise<void> {
   opacity: 0.75;
 }
 
+.new-chip {
+  flex: none;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: #0a0f05;
+  background: var(--lime, #a3e635);
+  padding: 4px 9px;
+  border-radius: 999px;
+}
 .time-chip {
   flex: none;
   font-size: 12px;

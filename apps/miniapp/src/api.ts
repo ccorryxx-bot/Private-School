@@ -124,6 +124,8 @@ export interface ProfileGroup {
   rating?: number;
   ratingCount?: number;
   onShow?: boolean;
+  /** D126: entrant in today's lineup, not in yesterday's. */
+  isNew?: boolean;
   /** D100 Off Show profile: admin bio override, real last-seen, First Access owned. */
   bio?: string | null;
   lastSeenAt?: number | null;
@@ -667,6 +669,8 @@ export interface LoungeTonight {
   name: string;
   picUrl: string | null;
   kind: "on-show" | "ticket" | "pick";
+  /** D126 entrant badge. */
+  isNew?: boolean;
   ticketTokens: number | null;
   /** D119 daily showtime (minutes after midnight Asia/Yangon); null = no schedule. */
   showtimeMin: number | null;
@@ -785,6 +789,22 @@ export function buyPass(
     method: "POST",
     body: JSON.stringify({ requestId }),
   });
+}
+
+/** D126 room stat beacon (tap/view), deduped server-side. Fire-and-forget. */
+export function sendRoomStat(profileId: string, kind: "tap" | "view"): void {
+  if (!profileId || profileId === "__all__") return;
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    "Content-Type": "application/json",
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  void fetch(`${API_BASE}/api/rooms/stat`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ profileId, kind }),
+    keepalive: true,
+  }).catch(() => {});
 }
 
 /** Fire-and-forget resume-position save. keepalive lets it survive unmount. */

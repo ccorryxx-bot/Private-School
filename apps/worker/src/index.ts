@@ -12,10 +12,14 @@ import {
 } from "./routes/comments";
 import { handleCreateTopup, handleTip, handleTopupState, handleWallet, TOPUP_STATE_ROUTE_RE } from "./routes/wallet";
 import { handleFirstAccess, handleLoveNote } from "./routes/offshow";
-import { handleLounge, handleLoungeCheckin, handleLoungePollVote, handleLoungeRemind, handleLoungeSuperVote } from "./routes/lounge";
+import { handleLounge, handleLoungeCheckin, handleLoungePollVote, handleLoungeRemind, handleLoungeSuperVote, handleRoomStat } from "./routes/lounge";
 import { handlePassBuy } from "./routes/pass";
 import { createTgApi } from "./bot/tg-api";
 import { dispatchShowReminders } from "./lib/showtime";
+import { dispatchBroadcast, inBroadcastWindow } from "./lib/broadcast";
+import { loadOnShowView } from "./lib/onshow";
+import { ensurePollWinner } from "./lib/lounge";
+import { mainBotId } from "./lib/bots";
 import {
   EXTRA_LIST_ROUTE_RE,
   EXTRA_PHOTO_FULL_ROUTE_RE,
@@ -77,6 +81,7 @@ const routes: Record<string, Handler> = {
   "POST /api/lounge/remind": handleLoungeRemind,
   "POST /api/lounge/checkin": handleLoungeCheckin,
   "POST /api/pass/buy": handlePassBuy,
+  "POST /api/rooms/stat": handleRoomStat,
   "GET /api/wallet": handleWallet,
   "POST /api/stars/orders": handleCreateStarOrder,
   "POST /api/progress": handleProgress,
@@ -236,6 +241,23 @@ export default {
       if (reminders.claimed > 0) console.log("show_reminders", JSON.stringify(reminders));
     } catch (err) {
       console.error("show_reminder_error", err instanceof Error ? err.message.slice(0, 200) : "unknown");
+    }
+    try {
+      // D126: pre-generate today's lineup; 19:00-21:00 Yangon broadcast window.
+      const now = Math.floor(Date.now() / 1000);
+      await ensurePollWinner(env.DB, now);
+      await loadOnShowView(env.DB, 0, now);
+      if (inBroadcastWindow(now)) {
+        const b = await dispatchBroadcast(env.DB, createTgApi(env.BOT_TOKEN), now, {
+          miniAppUrl: env.MINI_APP_URL,
+          mainBotId: mainBotId(env),
+        });
+        if (b.claimed > 0 || b.status === "already_done") {
+          console.log("lineup_broadcast", JSON.stringify(b));
+        }
+      }
+    } catch (err) {
+      console.error("lineup_broadcast_error", err instanceof Error ? err.message.slice(0, 200) : "unknown");
     }
     try {
       const removed = await purgeClientEvents(env, Math.floor(Date.now() / 1000));

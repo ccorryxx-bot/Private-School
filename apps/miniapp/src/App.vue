@@ -30,6 +30,7 @@ import {
   setCredentials,
   submitBuy,
   buyPass,
+  sendRoomStat,
   ApiError,
   type CatalogVideo,
   type ProfileGroup,
@@ -525,6 +526,9 @@ function onFreeEnded(): void {
 /** D87: profile click goes straight into the room (player). The room video is
  * the first openable one; a room with nothing openable shows the Last Show card. */
 function openProfile(profile: ProfileGroup): void {
+  // D126: card tap + room view stats (deduped server-side per day).
+  sendRoomStat(profile.id, "tap");
+  sendRoomStat(profile.id, "view");
   roomReturn =
     screen.value === "lounge" ? "lounge" : screen.value === "myshows" ? "myshows" : "profiles";
   selectedProfile.value = profile;

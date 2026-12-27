@@ -10,6 +10,7 @@
 import { expireEntitlement, normalizeTxnId } from "./entitlements";
 import { firstBonusMmk, getFirstBonusPercent } from "./first-bonus";
 import { extendMembership, isMembershipPayment } from "./membership";
+import { roomPayStatement } from "./lineup";
 
 /** Sane bounds for a manual top-up (change here + docs if the owner vetoes). */
 export const TOPUP_MIN_MMK = 1_000;
@@ -621,6 +622,8 @@ export async function debitForPurchase(
                    (SELECT id FROM entitlements WHERE txn_id = ?4), ?5)`,
         )
         .bind(input.tgId, -input.price, balanceAfter, txnId, input.now),
+      // D126: room pay stat in the same batch (profile via the video).
+      roomPayStatement(db, input.videoId, input.now),
     ]);
     const created = (results[0]?.results as Array<{ id: number }> | undefined)?.[0];
     return { ok: true, entitlementId: created!.id, balanceMmk: balanceAfter };

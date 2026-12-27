@@ -22,6 +22,9 @@ import {
   renameVideo,
   setFsOrientation,
   setProfileShowtime,
+  getLineup,
+  swapLineup,
+  broadcastLineup,
   setAccess,
   retryJob,
   setPublished,
@@ -38,6 +41,7 @@ import {
   type OnShowSettings,
   type AdminVideo,
   type PaymentInfo,
+  type LineupState,
 } from "./api";
 import MarkImage from "./components/MarkImage.vue";
 import PreProfilePanel from "./components/PreProfilePanel.vue";
@@ -66,10 +70,10 @@ const meState = ref<MeState>("loading");
 
 // D58: dashboard tabs. The Tracking and Users panels mount the first time they are opened and then stay
 // mounted (v-show), so switching tabs never interrupts an upload that is running on the Content tab.
-type Tab = "content" | "pre" | "ticket" | "showtime" | "payment" | "users" | "tracking";
+type Tab = "content" | "pre" | "ticket" | "showtime" | "lineup" | "payment" | "users" | "tracking";
 function tabFromHash(): Tab {
   const h = window.location.hash.replace("#", "");
-  return h === "pre" || h === "ticket" || h === "showtime" || h === "payment" || h === "users" || h === "tracking" ? h : "content";
+  return h === "pre" || h === "ticket" || h === "showtime" || h === "lineup" || h === "payment" || h === "users" || h === "tracking" ? h : "content";
 }
 const tab = ref<Tab>(tabFromHash());
 // Ticket Show tab reuses the upload form and video list, filtered to ticket videos.
@@ -795,6 +799,62 @@ async function onReplacePic(event: Event) {
 
 // D82: Last Show background of the selected profile (auto resized, replaces at once).
 const bgInput = ref<HTMLInputElement | null>(null);
+
+// D126: Lineup tab — today's global lineup, scores, manual swap, broadcast.
+const lineupState = ref<LineupState | null>(null);
+const lineupBusy = ref(false);
+const lineupMsg = ref("");
+const lineupErr = ref("");
+const swapChoice = reactive<Record<string, string>>({});
+
+async function loadLineup() {
+  lineupBusy.value = true;
+  lineupErr.value = "";
+  try {
+    lineupState.value = await getLineup();
+  } catch (err) {
+    if (!handle401(err)) lineupErr.value = humanError(err);
+  } finally {
+    lineupBusy.value = false;
+  }
+}
+
+async function doSwap(outId: string) {
+  const inId = swapChoice[outId];
+  if (!inId || lineupBusy.value) return;
+  lineupBusy.value = true;
+  lineupErr.value = "";
+  lineupMsg.value = "";
+  try {
+    lineupState.value = await swapLineup(outId, inId);
+    lineupMsg.value = "Lineup လဲပြီးပြီ — ဒီနေ့အတွက် အကျုံးဝင်တယ်";
+  } catch (err) {
+    if (!handle401(err)) lineupErr.value = humanError(err);
+  } finally {
+    lineupBusy.value = false;
+  }
+}
+
+async function doBroadcast(force: boolean) {
+  if (lineupBusy.value) return;
+  if (force && !window.confirm("ဒီနေ့ broadcast ကို အစကနေ ပြန်ပို့မလား? User တွေ ထပ်ရမယ်။")) return;
+  lineupBusy.value = true;
+  lineupErr.value = "";
+  lineupMsg.value = "";
+  try {
+    const { broadcast } = await broadcastLineup(force);
+    lineupMsg.value = `Broadcast ${broadcast.status}: ပို့ပြီး ${broadcast.sent} · မရောက် ${broadcast.failed} · ကျန် ${broadcast.remaining}`;
+    lineupState.value = await getLineup();
+  } catch (err) {
+    if (!handle401(err)) lineupErr.value = humanError(err);
+  } finally {
+    lineupBusy.value = false;
+  }
+}
+
+watch(tab, (t) => {
+  if (t === "lineup" && !lineupState.value) void loadLineup();
+});
 
 // D125: Showtime tab — every profile's daily showtime (Asia/Yangon) in one
 // list, instead of buried in the Content tab's selected-profile panel (D119).
@@ -1565,6 +1625,16 @@ onUnmounted(() => {
           type="button"
           role="tab"
           class="preset"
+          :class="{ 'preset-on': tab === 'lineup' }"
+          :aria-selected="tab === 'lineup'"
+          @click="selectTab('lineup')"
+        >
+          🔥 Lineup
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="preset"
           :class="{ 'preset-on': tab === 'payment' }"
           :aria-selected="tab === 'payment'"
           @click="selectTab('payment')"
@@ -1677,8 +1747,64 @@ onUnmounted(() => {
         </div>
       </div>
 
+      <div v-show="tab === 'lineup'">
+        <h2 class="section-title">🔥 Daily Lineup<span v-if="lineupState"> · {{ lineupState.day }} · {{ lineupState.count }} rooms</span></h2>
+        <div class="card">
+          <span class="hint">
+            တစ်နေ့ကို lineup တစ်ခုတည်း — user အားလုံး အတူတူ မြင်ရတယ်။ အားအနည်းဆုံး room တွေ
+            နေ့တိုင်း အလိုအလျောက် လဲပြီး နားထားတဲ့ room တွေ ဝင်လာမယ် (score = pay×10 + view×3 + tap)။
+            ည ၇ နာရီမှာ bot က broadcast ပို့မယ်။
+          </span>
+          <p v-if="lineupMsg" class="success-text">{{ lineupMsg }}</p>
+          <p v-if="lineupErr" class="error-text" role="alert">{{ lineupErr }}</p>
+          <div style="display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0">
+            <button type="button" class="btn btn-secondary btn-small" :disabled="lineupBusy" @click="loadLineup">↻ Refresh</button>
+            <button type="button" class="btn btn-primary btn-small" :disabled="lineupBusy" @click="doBroadcast(false)">📣 Broadcast now</button>
+            <button type="button" class="btn btn-secondary btn-small" :disabled="lineupBusy" @click="doBroadcast(true)">Force re-send</button>
+          </div>
+          <p v-if="lineupState?.broadcast" class="hint">
+            Broadcast: ပို့ပြီး {{ lineupState.broadcast.sent_count }} · မရောက် {{ lineupState.broadcast.failed_count }}
+            <span v-if="lineupState.broadcast.finished_at">· ပြီးပြီ</span><span v-else>· ဆက်ပို့နေဆဲ</span>
+          </p>
+          <p v-else class="hint">ဒီနေ့ broadcast မပို့ရသေးပါ။</p>
+          <h3 style="margin: 16px 0 4px">ဒီနေ့ Lineup</h3>
+          <div
+            v-for="room in lineupState?.lineup ?? []"
+            :key="room.profileId"
+            style="display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid rgba(255,255,255,0.08); flex-wrap: wrap"
+          >
+            <img v-if="room.picUrl" :src="absUrl(room.picUrl) as string" alt="" style="width: 44px; height: 44px; border-radius: 50%; object-fit: cover; flex: none" />
+            <div style="flex: 1; min-width: 160px">
+              <div style="font-weight: 800">{{ room.name }} <span v-if="room.isNew" style="color: #a3e635; font-size: 12px">NEW</span></div>
+              <div class="hint">
+                မနေ့ score {{ room.yesterday.score }} (pay {{ room.yesterday.pays }} · view {{ room.yesterday.views }} · tap {{ room.yesterday.taps }})
+                · ဒီနေ့ score {{ room.today.score }} (pay {{ room.today.pays }} · view {{ room.today.views }} · tap {{ room.today.taps }})
+              </div>
+            </div>
+            <select v-model="swapChoice[room.profileId]" class="input" style="max-width: 180px" :disabled="lineupBusy">
+              <option value="">လဲမယ့် room ရွေးပါ</option>
+              <option v-for="cand in lineupState?.pool ?? []" :key="cand.profileId" :value="cand.profileId">{{ cand.name }}</option>
+            </select>
+            <button type="button" class="btn btn-secondary btn-small" :disabled="lineupBusy || !swapChoice[room.profileId]" @click="doSwap(room.profileId)">Swap</button>
+          </div>
+          <h3 style="margin: 16px 0 4px">နားနေတဲ့ Rooms (pool)</h3>
+          <div
+            v-for="room in lineupState?.pool ?? []"
+            :key="room.profileId"
+            style="display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.08)"
+          >
+            <img v-if="room.picUrl" :src="absUrl(room.picUrl) as string" alt="" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; flex: none" />
+            <div style="flex: 1">
+              <div style="font-weight: 700">{{ room.name }}</div>
+              <div class="hint">မနေ့ score {{ room.yesterday.score }} · ဒီနေ့ score {{ room.today.score }}</div>
+            </div>
+          </div>
+          <p v-if="lineupState && lineupState.lineup.length === 0" class="hint">Lineup မရှိသေးပါ (On Show ပိတ်ထားတာ ဖြစ်နိုင်တယ်)။</p>
+        </div>
+      </div>
+
       <div v-show="tab === 'content' || tab === 'ticket'">
-      <!-- On Show rooms: decided by the server per user and per visit (D62) -->
+      <!-- On Show rooms: global daily lineup (D126) -->
       <h2 class="section-title">On Show rooms</h2>
       <div class="card">
         <label class="wm-default">
@@ -1689,7 +1815,7 @@ onUnmounted(() => {
           </span>
         </label>
         <div class="field">
-          <label for="on-show-count">User တစ်ယောက်ချင်းစီ On Show ဖြစ်မယ့် room အရေအတွက်</label>
+          <label for="on-show-count">တစ်နေ့ Lineup မှာ ပါမယ့် room အရေအတွက် (X)</label>
           <input
             id="on-show-count"
             v-model.number="onShowDraft.count"
@@ -1703,7 +1829,7 @@ onUnmounted(() => {
           />
           <p v-if="!onShowCountValid" class="hint">1 ကနေ 50 ကြား ကိန်းပြည့် ထည့်ပါ</p>
           <p v-else-if="onShowSaved" class="hint">
-            အခု video ပါတဲ့ room {{ onShowSaved.rooms }} ခု ရှိတယ်၊ ဝင်တိုင်း (login တစ်ခါစီ) အလှည့်ကျ ပြောင်းမယ်
+            အခု video ပါတဲ့ room {{ onShowSaved.rooms }} ခု ရှိတယ်၊ နေ့တိုင်း lineup အသစ် auto ဖြစ်မယ် (Lineup tab မှာ ကြည့်ပါ)
           </p>
         </div>
         <p v-if="onShowErr" class="error-text" role="alert">{{ onShowErr }}</p>

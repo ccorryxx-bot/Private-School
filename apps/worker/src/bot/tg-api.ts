@@ -15,6 +15,7 @@ export interface SendOptions {
 
 export interface TgApi {
   sendMessage(chatId: number, text: string, opts?: SendOptions): Promise<void>;
+  sendPhoto(chatId: number, photoUrl: string, caption: string, opts?: SendOptions): Promise<void>;
   editMessageText(chatId: number, messageId: number, text: string): Promise<void>;
   answerCallbackQuery(callbackId: string, text?: string): Promise<void>;
   setWebhook(url: string, secretToken: string): Promise<void>;
@@ -70,6 +71,15 @@ export function createTgApi(token: string, doFetch: typeof fetch = fetch): TgApi
         // Bot API protect_content: recipients cannot forward or save this message.
         // Main bot only: extra bots are never called (their owners manage them).
         // Admins are exempt so they can forward and screenshot (D40).
+        protect_content: PROTECT_CONTENT && !isAdmin(chatId),
+        ...(opts?.buttons ? { reply_markup: { inline_keyboard: opts.buttons } } : {}),
+      });
+    },
+    async sendPhoto(chatId, photoUrl, caption, opts) {
+      await call("sendPhoto", {
+        chat_id: chatId,
+        photo: photoUrl,
+        caption,
         protect_content: PROTECT_CONTENT && !isAdmin(chatId),
         ...(opts?.buttons ? { reply_markup: { inline_keyboard: opts.buttons } } : {}),
       });

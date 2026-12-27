@@ -181,7 +181,7 @@ export async function handlePlay(req: Request, env: Env, now: number): Promise<R
 
   // Closed room (D62): a room that is not On Show for this viewer serves nothing, not even the
   // preview, unless they already bought the video or their payment is waiting for approval.
-  const onShow = onShowViewFromResults(results, results.length - ON_SHOW_STATEMENT_COUNT);
+  const onShow = onShowViewFromResults(results, results.length - ON_SHOW_STATEMENT_COUNT, now);
   await persistOnShowView(env.DB, user.tg_id, onShow, now);
   // D105: a locked extra serves nothing while the room is On Show for this
   // viewer (bought/member/admin playback above stays allowed anytime).
