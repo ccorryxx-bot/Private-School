@@ -1,0 +1,374 @@
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from "vue";
+import Icon from "./Icon.vue";
+import TokenCoin from "./TokenCoin.vue";
+import { fetchMoreLive, type MoreLiveModel } from "../api";
+import { balanceTokens } from "../lib/tokens";
+import { fallbackGradient, formatViewers, initialOf } from "../lib/moreLive";
+import { hapticSelection, openExternal } from "../telegram";
+
+/**
+ * D135 More tab (owner mockup A Live Grid): ~20 third-party live rooms —
+ * real preview, username, viewers, LIVE badge — refreshed every minute
+ * while open so the faces rotate. Non-commercial alive-feel only: a tap
+ * opens the room externally on Stripchat; there is no tip box, no chat
+ * and no in-app third-party video here. A failed refresh keeps the last
+ * good grid; a failed first load shows an honest retry, never fake models.
+ */
+defineProps<{ balanceMmk: number }>();
+const emit = defineEmits<{ topup: []; authExpired: [] }>();
+
+const REFRESH_MS = 60_000;
+
+const models = ref<MoreLiveModel[]>([]);
+const loading = ref(true);
+const error = ref<string | null>(null);
+/** Preview URLs that failed to load — those cards show the gradient fallback. */
+const brokenPreviews = ref<Set<string>>(new Set());
+let timer: number | null = null;
+let loadingNow = false;
+
+async function load(): Promise<void> {
+  if (loadingNow) return;
+  loadingNow = true;
+  try {
+    const res = await fetchMoreLive();
+    models.value = res.models;
+    error.value = null;
+  } catch (err) {
+    if ((err as { code?: string })?.code === "auth_expired") {
+      emit("authExpired");
+      return;
+    }
+    // Keep the last good grid on a refresh hiccup; only a cold failure
+    // (nothing to show) becomes the error state.
+    if (models.value.length === 0) error.value = "Live rooms could not load.";
+  } finally {
+    loading.value = false;
+    loadingNow = false;
+  }
+}
+
+function retry(): void {
+  loading.value = true;
+  error.value = null;
+  void load();
+}
+
+function onVisibility(): void {
+  if (document.visibilityState === "visible") void load();
+}
+
+onMounted(() => {
+  void load();
+  timer = window.setInterval(() => void load(), REFRESH_MS);
+  document.addEventListener("visibilitychange", onVisibility);
+});
+onBeforeUnmount(() => {
+  if (timer !== null) window.clearInterval(timer);
+  document.removeEventListener("visibilitychange", onVisibility);
+});
+
+function openRoom(model: MoreLiveModel): void {
+  hapticSelection();
+  openExternal(model.url);
+}
+
+function onPreviewError(model: MoreLiveModel): void {
+  if (model.previewUrl) brokenPreviews.value = new Set(brokenPreviews.value).add(model.previewUrl);
+}
+
+function showPreview(model: MoreLiveModel): boolean {
+  return !!model.previewUrl && !brokenPreviews.value.has(model.previewUrl);
+}
+</script>
+
+<template>
+  <div class="screen more">
+    <header class="more-head">
+      <div>
+        <h1 class="more-title">More · Live Now</h1>
+        <p class="more-sub">{{ models.length || 20 }} models live · updates every minute</p>
+      </div>
+      <button type="button" class="balance-chip" @click="emit('topup')">
+        <TokenCoin :size="18" />
+        <span>{{ balanceTokens(balanceMmk) }} tk</span>
+      </button>
+    </header>
+
+    <div v-if="loading && models.length === 0" class="grid" aria-busy="true">
+      <div v-for="n in 6" :key="n" class="card">
+        <div class="thumb skeleton" />
+        <div class="name skeleton-line" />
+      </div>
+    </div>
+
+    <div v-else-if="error" class="center-col">
+      <div class="state-icon-pill"><Icon name="alert" :size="40" /></div>
+      <p class="state-title">{{ error }}</p>
+      <button type="button" class="retry-btn" @click="retry">
+        <Icon name="refresh" :size="18" /> Try again
+      </button>
+    </div>
+
+    <div v-else-if="models.length === 0" class="center-col">
+      <div class="state-icon-pill"><Icon name="eye" :size="40" /></div>
+      <p class="state-title">No live rooms right now.</p>
+      <p class="more-sub">Check back in a minute — faces change fast.</p>
+      <button type="button" class="retry-btn" @click="retry">
+        <Icon name="refresh" :size="18" /> Refresh
+      </button>
+    </div>
+
+    <template v-else>
+      <div class="grid">
+        <button
+          v-for="model in models"
+          :key="model.username"
+          type="button"
+          class="card"
+          :aria-label="`Watch ${model.username} live on Stripchat`"
+          @click="openRoom(model)"
+        >
+          <span class="thumb" :style="{ background: fallbackGradient(model.username) }">
+            <img
+              v-if="showPreview(model)"
+              :src="model.previewUrl ?? undefined"
+              alt=""
+              loading="lazy"
+              draggable="false"
+              @error="onPreviewError(model)"
+            />
+            <span v-else class="thumb-initial">{{ initialOf(model.username) }}</span>
+            <span class="live-badge"><span class="live-dot" />LIVE</span>
+            <span class="viewers-chip">◉ {{ formatViewers(model.viewers) }}</span>
+          </span>
+          <span class="name-row">
+            <span class="name">{{ model.username }}</span>
+            <span class="ext" aria-hidden="true">↗</span>
+          </span>
+        </button>
+      </div>
+      <p class="more-foot">Tap a model to watch on Stripchat ↗</p>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.more {
+  background: #0d0d14;
+}
+
+.more-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.more-title {
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.2;
+  margin: 4px 0 4px;
+  color: #fff;
+}
+
+.more-sub {
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.62);
+  margin: 0;
+}
+
+.balance-chip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  background: rgba(28, 28, 40, 0.92);
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.balance-chip:active {
+  transform: scale(0.97);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 22px 14px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 150ms var(--ease-out);
+}
+
+.card:active {
+  transform: scale(0.97);
+}
+
+.thumb {
+  position: relative;
+  display: block;
+  aspect-ratio: 332 / 300;
+  border-radius: 18px;
+  overflow: hidden;
+}
+
+.thumb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.thumb-initial {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 56px;
+  font-weight: 800;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.live-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: #ff283c;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fff;
+  animation: live-pulse 1.8s ease-in-out infinite;
+}
+
+.viewers-chip {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.82);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.name-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.name {
+  font-size: 16px;
+  font-weight: 700;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ext {
+  flex: none;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.more-foot {
+  text-align: center;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.55);
+  margin: 26px 0 6px;
+}
+
+.skeleton {
+  background: rgba(255, 255, 255, 0.08);
+  animation: skeleton-pulse 1.4s ease-in-out infinite;
+}
+
+.skeleton-line {
+  height: 18px;
+  width: 65%;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  animation: skeleton-pulse 1.4s ease-in-out infinite;
+}
+
+.retry-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 10px 22px;
+  margin-top: 18px;
+  border-radius: var(--radius-pill);
+  background: rgba(28, 28, 40, 0.92);
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+@keyframes live-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes skeleton-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-dot,
+  .skeleton,
+  .skeleton-line {
+    animation: none;
+  }
+}
+</style>

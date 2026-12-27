@@ -30,6 +30,8 @@ const PATHS: Record<string, string> = {
   copy: `<rect x="9" y="9" width="11" height="11" rx="3"/><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H16"/>${NOTCH}`,
   shield: `<path d="M12 3.5l7 3v5.2c0 4.6-3 7.6-7 9.3-4-1.7-7-4.7-7-9.3V6.5z"/><path d="M9 12.2l2.2 2.2 4-4.4"/>${NOTCH}`,
   tag: `<path d="M4 4h7.6L20 12.4a2.1 2.1 0 0 1 0 3L15.5 20a2.1 2.1 0 0 1-3 0L4 11.6z"/><circle cx="8.2" cy="8.2" r="1.1"/>${NOTCH}`,
+  // D135 More tab: live ring + dot, as in the approved mockup.
+  live: `<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none"/>`,
 };
 
 defineProps<{

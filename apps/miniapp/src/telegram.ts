@@ -19,6 +19,7 @@ interface TelegramWebAppLike {
   enableVerticalSwipes?: () => void;
   disableVerticalSwipes?: () => void;
   openInvoice?: (url: string, callback: (status: string) => void) => void;
+  openLink?: (url: string) => void;
   showAlert?: (message: string, callback?: () => void) => void;
   HapticFeedback?: {
     impactOccurred?: (style: string) => void;
@@ -167,6 +168,24 @@ export async function copyText(text: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * Open an external page (D135 More room tap). Telegram's openLink leaves
+ * the mini app for the system browser / in-app browser; outside Telegram
+ * (or on a client without it) fall back to window.open. Verify on device.
+ */
+export function openExternal(url: string): void {
+  try {
+    const wa = webApp();
+    if (wa?.openLink) {
+      wa.openLink(url);
+      return;
+    }
+  } catch {
+    // unsupported on this client — fall through to window.open
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
 }
 
 /** Resolves with Telegram's invoice status. It is a UI hint only: the Worker is the authority. */

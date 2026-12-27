@@ -745,6 +745,24 @@ export function fetchLounge(): Promise<LoungeData> {
   return apiJson("/api/lounge");
 }
 
+/** D135 More tab: one third-party live room (preview + external link only). */
+export interface MoreLiveModel {
+  username: string;
+  viewers: number;
+  previewUrl: string | null;
+  url: string;
+}
+
+export interface MoreLiveData {
+  models: MoreLiveModel[];
+  stale: boolean;
+  fetchedAt: number;
+}
+
+export function fetchMoreLive(): Promise<MoreLiveData> {
+  return apiJson("/api/more/live");
+}
+
 export function voteLoungePoll(profileId: string): Promise<{ poll: LoungePoll }> {
   return apiJson("/api/lounge/poll/vote", {
     method: "POST",

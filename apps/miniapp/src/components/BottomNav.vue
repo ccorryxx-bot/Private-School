@@ -3,19 +3,21 @@ import Icon from "./Icon.vue";
 import { hapticSelection } from "../telegram";
 
 /**
- * D115 bottom nav (owner picked option A), D124 adds My Shows: Rooms / Lounge / My Shows / Tokens.
+ * D115 bottom nav (owner picked option A), D124 adds My Shows, D135 adds
+ * More: Rooms / Lounge / My Shows / More / Tokens.
  * Top-level destinations only — App hides it inside rooms and payment
  * flows so the stage and the wall keep the whole screen.
  */
-export type NavTab = "rooms" | "lounge" | "myshows" | "tokens";
+export type NavTab = "rooms" | "lounge" | "myshows" | "more" | "tokens";
 
 defineProps<{ active: NavTab }>();
 const emit = defineEmits<{ select: [tab: NavTab] }>();
 
-const TABS: { id: NavTab; label: string; icon: "home" | "sparkles" | "ticket" | "wallet" }[] = [
+const TABS: { id: NavTab; label: string; icon: "home" | "sparkles" | "ticket" | "live" | "wallet" }[] = [
   { id: "rooms", label: "Rooms", icon: "home" },
   { id: "lounge", label: "Lounge", icon: "sparkles" },
   { id: "myshows", label: "My Shows", icon: "ticket" },
+  { id: "more", label: "More", icon: "live" },
   { id: "tokens", label: "Tokens", icon: "wallet" },
 ];
 
@@ -59,8 +61,8 @@ function pick(tab: NavTab): void {
   bottom: calc(12px + env(safe-area-inset-bottom, 0px));
   z-index: 30;
   display: flex;
-  gap: 6px;
-  padding: 8px;
+  gap: 4px;
+  padding: 8px 6px;
   border-radius: 26px;
   background: rgba(20, 21, 27, 0.92);
   border: 2px solid rgba(255, 255, 255, 0.12);
@@ -114,7 +116,7 @@ function pick(tab: NavTab): void {
 }
 
 .nav-label {
-  font-size: 12px;
+  font-size: 11.5px;
   white-space: nowrap;
   font-weight: 800;
   line-height: 1.2;

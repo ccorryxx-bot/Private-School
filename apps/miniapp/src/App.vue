@@ -11,6 +11,7 @@ import ProfilesHome from "./components/ProfilesHome.vue";
 import BottomNav, { type NavTab } from "./components/BottomNav.vue";
 import LoungeView from "./components/LoungeView.vue";
 import MyShowsView from "./components/MyShowsView.vue";
+import MoreView from "./components/MoreView.vue";
 import { SOCIAL_PROOF_CONFIG, resolveOnShowIds, setServerOnShowEnabled } from "./socialSeed";
 import AgeGate from "./components/AgeGate.vue";
 import AppButton from "./components/AppButton.vue";
@@ -71,6 +72,7 @@ type Screen =
   | "profiles"
   | "lounge"
   | "myshows"
+  | "more"
   | "room-closed"
   | "player"
   | "topup"
@@ -174,7 +176,7 @@ const topupTxn = ref("");
 const topupLoading = ref(false);
 const topupError = ref<string | null>(null);
 const pendingTopupId = ref<number | null>(null);
-let topupReturn: "player" | "profiles" | "offshow" | "lounge" | "myshows" = "profiles";
+let topupReturn: "player" | "profiles" | "offshow" | "lounge" | "myshows" | "more" = "profiles";
 /** D115: where Back from a room lands — Rooms home, or Lounge if entered from there. */
 let roomReturn: "profiles" | "lounge" | "myshows" = "profiles";
 /** D116: boost confirm to reopen after a paid Top Up return to Lounge. */
@@ -734,6 +736,8 @@ function exitTopup(): void {
   } else if (topupReturn === "myshows") {
     screen.value = "myshows";
     void refreshCatalogQuiet();
+  } else if (topupReturn === "more") {
+    screen.value = "more";
   } else {
     screen.value = "profiles";
     void refreshCatalogQuiet();
@@ -792,7 +796,7 @@ function onTopupSheetPaid(balance: number, firstBonusMmk = 0): void {
 }
 
 /** Top Up layer (balance button): editable amount, credits the wallet when confirmed. */
-async function openTopup(from: "profiles" | "offshow" | "lounge" | "myshows"): Promise<void> {
+async function openTopup(from: "profiles" | "offshow" | "lounge" | "myshows" | "more"): Promise<void> {
   topupReturn = from;
   topupError.value = null;
   hideToast();
@@ -908,6 +912,8 @@ async function onPaid(st: PaidState): Promise<void> {
     }
   } else if (topupReturn === "myshows") {
     screen.value = "myshows";
+  } else if (topupReturn === "more") {
+    screen.value = "more";
   } else {
     screen.value = "profiles";
   }
@@ -951,17 +957,23 @@ const showBottomNav = computed(
     screen.value === "profiles" ||
     screen.value === "lounge" ||
     screen.value === "myshows" ||
+    screen.value === "more" ||
     (screen.value === "topup" &&
-      (topupReturn === "profiles" || topupReturn === "lounge" || topupReturn === "myshows")),
+      (topupReturn === "profiles" ||
+        topupReturn === "lounge" ||
+        topupReturn === "myshows" ||
+        topupReturn === "more")),
 );
 const navActive = computed<NavTab>(() =>
   screen.value === "lounge"
     ? "lounge"
     : screen.value === "myshows"
       ? "myshows"
-      : screen.value === "topup"
-        ? "tokens"
-        : "rooms",
+      : screen.value === "more"
+        ? "more"
+        : screen.value === "topup"
+          ? "tokens"
+          : "rooms",
 );
 
 function onNavSelect(tab: NavTab): void {
@@ -984,9 +996,19 @@ function onNavSelect(tab: NavTab): void {
     sheetOpen.value = false;
     screen.value = "myshows";
     void refreshCatalogQuiet();
+  } else if (tab === "more") {
+    stopTopupPolling();
+    sheetOpen.value = false;
+    screen.value = "more";
   } else if (screen.value !== "topup") {
     void openTopup(
-      screen.value === "lounge" ? "lounge" : screen.value === "myshows" ? "myshows" : "profiles",
+      screen.value === "lounge"
+        ? "lounge"
+        : screen.value === "myshows"
+          ? "myshows"
+          : screen.value === "more"
+            ? "more"
+            : "profiles",
     );
   }
 }
@@ -1118,6 +1140,14 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     @open="openMyShow"
     @browse="onNavSelect('rooms')"
     @retry="onCatalogRetry"
+  />
+
+  <!-- D135 More: third-party live grid, preview + external link only -->
+  <MoreView
+    v-else-if="screen === 'more'"
+    :balance-mmk="balanceMmk"
+    @topup="openTopup('more')"
+    @auth-expired="goReopen"
   />
 
   <!-- D100/D105: closed room (Off Show, nothing openable): full profile with
@@ -1336,7 +1366,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     </div>
   </div>
 
-  <!-- D115 bottom nav: Rooms / Lounge / Tokens -->
+  <!-- D115 bottom nav (+D124 My Shows, +D135 More): Rooms / Lounge / My Shows / More / Tokens -->
   <BottomNav v-if="showBottomNav" :active="navActive" @select="onNavSelect" />
 
   <!-- age gate overlay (every load; stays mounted through its reveal) -->
