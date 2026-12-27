@@ -511,6 +511,8 @@ Motion must stay readable while detail must not.
 
 **D77 (2026-12-22): Unlimited membership.** $25 = 115,000 MMK (4,600), 30 days, no auto-renew, stacks on renewal. Recognised by amount (no video). Members open every video, also Off Show rooms. `users.member_until` (migration 0023). Trust badges state only true claims.
 
+**D129 (2026-12-28): Admin 👤 Profiles tab, link-tree style (owner pick A).** Search + profile rows with room/extra-video/extra-photo counts and showtime; expanding a profile shows the tree (room videos published/total + tk range, extra videos + token range, extra photos, pic/background state, showtime, bio/last-seen) with +Video / +Extra / Edit actions reusing the existing Content upload, ExtraMediaPanel and profile panel. Counts + bio/lastSeenAt added to `GET /admin/profiles` DTO (subqueries, tested). Content tab unchanged. On-device check pending.
+
 **D128 (2026-12-28): Admin price chips.** MMK price inputs (upload form + free→paid price editor, now inline instead of window.prompt) show an immediate ⚠️ "မရဘူး Bro — 300 multiple ဖြစ်ရမယ်" alert with nearby valid amount chips (lo-300/lo/hi/hi+300, e.g. 5000 → 4500/4800/5100/5400) when the value isn't a whole-token multiple; tapping a chip fills the input. Valid multiples keep the "= X tk" hint. Shared `TokenPriceAlert.vue`. On-device check pending.
 
 **D127 (2026-12-28): Admin test broadcast.** `POST /admin/lineup/broadcast/test` sends today's exact broadcast message (headliner photo/caption/button, payer variant) only to ADMIN_IDS, never touching the daily claim/sends tables; 🧪 Test to Admin button in the Lineup tab. Message construction shared with dispatch via `buildBroadcastMessage`. On-device check pending.

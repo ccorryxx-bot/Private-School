@@ -129,6 +129,12 @@ interface ProfileRow {
   bg_key: string | null;
   is_pre: number;
   showtime_min: number | null;
+  bio: string | null;
+  last_seen_at: number | null;
+  /** D129 list-only counts (absent on single-profile returns). */
+  room_videos?: number;
+  extra_videos?: number;
+  extra_photos?: number;
 }
 
 interface JobRow {
@@ -146,7 +152,7 @@ interface JobRow {
 
 const VIDEO_COLS =
   "id, title, price, currency, duration_sec, preview_sec, preview_bytes, full_key, blur_key, poster_key, profile_id, label, is_published, created_at, logo_width_pct, logo_height_pct, logo_opacity, logo_bottom_pct, logo_right_pct, wm_opacity, wm_logo_pct, wm_url_pct, clip_start_sec, clip_len_sec, clip_key, fs_orientation, access, ai_declared_at, ticket_tokens, kind";
-const PROFILE_COLS = "id, name, pic_key, mark_key, bg_key, is_pre, label, sort_order, created_at, showtime_min";
+const PROFILE_COLS = "id, name, pic_key, mark_key, bg_key, is_pre, label, sort_order, created_at, showtime_min, bio, last_seen_at";
 
 /** Optional `label` body field (0009): absent/empty = NULL, anything else must be a known label. */
 function parseLabelInput(body: Record<string, unknown>): ContentLabel | null {
@@ -248,6 +254,16 @@ function toProfileDto(profile: ProfileRow): Record<string, unknown> {
     label: isContentLabel(profile.label) ? profile.label : null,
     // D119: daily showtime (minutes after midnight Asia/Yangon) or null.
     showtimeMin: profile.showtime_min ?? null,
+    bio: profile.bio ?? null,
+    lastSeenAt: profile.last_seen_at ?? null,
+    // D129: present only on the list endpoint (counts subqueries).
+    ...(profile.room_videos !== undefined
+      ? {
+          roomVideos: profile.room_videos,
+          extraVideos: profile.extra_videos ?? 0,
+          extraPhotos: profile.extra_photos ?? 0,
+        }
+      : {}),
     sortOrder: profile.sort_order,
     createdAt: profile.created_at,
   };
@@ -1534,7 +1550,11 @@ async function handlePutFirstBonusSettings(req: Request, env: Env, now: number):
 async function handleListProfiles(req: Request, env: Env, now: number): Promise<Response> {
   await requireAdmin(req, env, now);
   const { results } = await env.DB.prepare(
-    `SELECT ${PROFILE_COLS} FROM profiles ORDER BY sort_order ASC, created_at ASC, id ASC`,
+    `SELECT ${PROFILE_COLS},
+       (SELECT COUNT(*) FROM videos v WHERE v.profile_id = profiles.id AND v.kind = 'room') AS room_videos,
+       (SELECT COUNT(*) FROM videos v WHERE v.profile_id = profiles.id AND v.kind = 'extra') AS extra_videos,
+       (SELECT COUNT(*) FROM extra_photos ph WHERE ph.profile_id = profiles.id) AS extra_photos
+     FROM profiles ORDER BY sort_order ASC, created_at ASC, id ASC`,
   ).all<ProfileRow>();
   return json({ profiles: results.map(toProfileDto) });
 }

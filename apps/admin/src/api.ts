@@ -80,6 +80,12 @@ export interface AdminProfile {
   label: ContentLabel | null;
   /** D119 daily showtime (minutes after midnight Asia/Yangon); null = no schedule. */
   showtimeMin: number | null;
+  bio: string | null;
+  lastSeenAt: number | null;
+  /** D129: present on list endpoint only. */
+  roomVideos?: number;
+  extraVideos?: number;
+  extraPhotos?: number;
   sortOrder: number;
   createdAt: number;
 }

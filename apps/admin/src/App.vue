@@ -72,10 +72,10 @@ const meState = ref<MeState>("loading");
 
 // D58: dashboard tabs. The Tracking and Users panels mount the first time they are opened and then stay
 // mounted (v-show), so switching tabs never interrupts an upload that is running on the Content tab.
-type Tab = "content" | "pre" | "ticket" | "showtime" | "lineup" | "payment" | "users" | "tracking";
+type Tab = "content" | "profiles" | "pre" | "ticket" | "showtime" | "lineup" | "payment" | "users" | "tracking";
 function tabFromHash(): Tab {
   const h = window.location.hash.replace("#", "");
-  return h === "pre" || h === "ticket" || h === "showtime" || h === "lineup" || h === "payment" || h === "users" || h === "tracking" ? h : "content";
+  return h === "profiles" || h === "pre" || h === "ticket" || h === "showtime" || h === "lineup" || h === "payment" || h === "users" || h === "tracking" ? h : "content";
 }
 const tab = ref<Tab>(tabFromHash());
 // Ticket Show tab reuses the upload form and video list, filtered to ticket videos.
@@ -614,7 +614,15 @@ async function loadProfiles() {
 
 function mergeProfile(profile: AdminProfile) {
   const i = profiles.value.findIndex((p) => p.id === profile.id);
-  if (i >= 0) profiles.value[i] = profile;
+  if (i >= 0) {
+    const old = profiles.value[i];
+    profiles.value[i] = {
+      ...profile,
+      roomVideos: profile.roomVideos ?? old.roomVideos,
+      extraVideos: profile.extraVideos ?? old.extraVideos,
+      extraPhotos: profile.extraPhotos ?? old.extraPhotos,
+    };
+  }
   else profiles.value = [profile, ...profiles.value];
 }
 
@@ -883,6 +891,47 @@ const showtimeErr = ref("");
 function fmtShowtime(min: number | null): string {
   if (min === null) return "—";
   return `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+}
+
+// D129: Profiles tab link tree.
+const profileSearch = ref("");
+const expandedProfileId = ref("");
+const shownProfiles = computed(() => {
+  const q = profileSearch.value.trim().toLowerCase();
+  return q ? profiles.value.filter((p) => p.name.toLowerCase().includes(q)) : profiles.value;
+});
+function profileVideos(p: AdminProfile, kind: "room" | "extra"): AdminVideo[] {
+  return videos.value.filter((v) => v.profileId === p.id && (v.kind ?? "room") === kind);
+}
+function tokenRange(list: AdminVideo[], extra: boolean): string {
+  const prices = list
+    .map((v) => (extra ? v.ticketTokens : v.currency === "MMK" && v.price % 300 === 0 ? v.price / 300 : null))
+    .filter((n): n is number => n !== null && n > 0);
+  if (!prices.length) return "";
+  const lo = Math.min(...prices), hi = Math.max(...prices);
+  return lo === hi ? ` · ${lo} tk` : ` · ${lo}–${hi} tk`;
+}
+function profileSummary(p: AdminProfile): string {
+  const parts = [
+    `${p.roomVideos ?? profileVideos(p, "room").length} videos`,
+    `${p.extraVideos ?? profileVideos(p, "extra").length} extra 🎬`,
+    `${p.extraPhotos ?? 0} extra 📷`,
+  ];
+  if (p.showtimeMin !== null) parts.push(`🕘 ${fmtShowtime(p.showtimeMin)}`);
+  return parts.join(" · ");
+}
+function lastSeenText(p: AdminProfile): string {
+  if (!p.lastSeenAt) return "—";
+  const mins = Math.max(0, Math.floor(Date.now() / 1000 - p.lastSeenAt) / 60);
+  if (mins < 60) return `${Math.floor(mins)}m ago`;
+  if (mins < 1440) return `${Math.floor(mins / 60)}h ago`;
+  return `${Math.floor(mins / 1440)}d ago`;
+}
+async function editProfileFromTree(p: AdminProfile) {
+  selectedProfileId.value = p.id;
+  selectTab("content");
+  await nextTick();
+  document.getElementById("profile-panel")?.scrollIntoView({ behavior: "smooth" });
 }
 
 function showtimeValue(profile: AdminProfile): string {
@@ -1623,6 +1672,16 @@ onUnmounted(() => {
           type="button"
           role="tab"
           class="preset"
+          :class="{ 'preset-on': tab === 'profiles' }"
+          :aria-selected="tab === 'profiles'"
+          @click="selectTab('profiles')"
+        >
+          👤 Profiles
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="preset"
           :class="{ 'preset-on': tab === 'pre' }"
           :aria-selected="tab === 'pre'"
           @click="selectTab('pre')"
@@ -1713,6 +1772,56 @@ onUnmounted(() => {
         :active="tab === 'tracking'"
         @unauthorized="handle401(new ApiError(401, 'unauthorized', ''))"
       />
+
+      <!-- D129: Profiles tab link tree -->
+      <div v-show="tab === 'profiles'">
+        <h2 class="section-title">👤 Profiles</h2>
+        <div class="card">
+          <input v-model="profileSearch" class="input" type="search" placeholder="🔍 Search profile…" aria-label="Search profile" style="margin-bottom: 12px" />
+          <p v-if="!shownProfiles.length" class="hint">Profile မတွေ့ပါ</p>
+          <div
+            v-for="p in shownProfiles"
+            :key="p.id"
+            style="border-radius: 16px; padding: 13px 15px; margin-bottom: 9px; border: 1.5px solid"
+            :style="{
+              background: expandedProfileId === p.id ? 'rgba(236,72,153,0.14)' : 'rgba(255,255,255,0.05)',
+              borderColor: expandedProfileId === p.id ? '#f472b6' : 'rgba(255,255,255,0.12)',
+            }"
+          >
+            <button
+              type="button"
+              style="display: flex; align-items: center; gap: 12px; width: 100%; background: none; border: none; color: inherit; cursor: pointer; text-align: left; padding: 0"
+              @click="expandedProfileId = expandedProfileId === p.id ? '' : p.id"
+            >
+              <img v-if="profilePicAbsUrl(p)" :src="profilePicAbsUrl(p) as string" alt="" style="width: 44px; height: 44px; border-radius: 50%; object-fit: cover; flex: none" />
+              <span v-else style="width: 44px; height: 44px; border-radius: 50%; flex: none; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,0.1); font-weight: 800">{{ [...p.name][0] ?? "?" }}</span>
+              <span style="flex: 1; min-width: 0">
+                <span style="display: block; font-weight: 900; font-size: 16px">{{ p.name }}<span v-if="p.isPre" class="hint"> · Pre</span></span>
+                <span class="hint" style="display: block; margin-top: 2px">{{ profileSummary(p) }}</span>
+              </span>
+              <span style="font-size: 18px; color: #f9a8d4">{{ expandedProfileId === p.id ? "▾" : "▸" }}</span>
+            </button>
+            <div v-if="expandedProfileId === p.id" style="margin: 12px 0 2px 22px; padding-left: 16px; border-left: 2px solid rgba(244,114,182,0.45)">
+              <div v-for="node in [
+                ['🎬 Room Videos', `${profileVideos(p, 'room').filter(v => v.isPublished).length} published / ${p.roomVideos ?? profileVideos(p, 'room').length} total${tokenRange(profileVideos(p, 'room'), false)}`],
+                ['🎞 Extra Videos', `${p.extraVideos ?? profileVideos(p, 'extra').length}${tokenRange(profileVideos(p, 'extra'), true)} · hover 3s`],
+                ['📷 Extra Photos', `${p.extraPhotos ?? 0}`],
+                ['🖼 Profile Pic / Background', `${p.picUrl ? 'pic ✓' : 'pic —'} / ${p.bgUrl ? 'bg ✓' : 'bg —'}`],
+                ['🕘 Showtime', p.showtimeMin !== null ? fmtShowtime(p.showtimeMin) + ' daily' : '—'],
+                ['💬 Bio / Off-Show', `${p.bio ? 'bio set' : 'no bio'} · last seen ${lastSeenText(p)}`],
+              ]" :key="node[0]" style="display: flex; justify-content: space-between; gap: 10px; padding: 9px 12px; border-radius: 12px; background: rgba(255,255,255,0.05); margin-bottom: 7px">
+                <span style="font-weight: 800; font-size: 14px">{{ node[0] }}</span>
+                <span class="hint" style="text-align: right">{{ node[1] }}</span>
+              </div>
+              <div style="display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap">
+                <button type="button" class="btn btn-secondary btn-small" @click="uploadIntoProfile(p.id)">+ Video</button>
+                <button type="button" class="btn btn-secondary btn-small" @click="openExtraForProfile(p.id)">+ Extra 🎬📷</button>
+                <button type="button" class="btn btn-secondary btn-small" @click="editProfileFromTree(p)">✏️ Edit pic/bg</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
 
       <div v-show="tab === 'showtime'">
         <h2 class="section-title">🕘 Showtime (နေ့တိုင်း · Asia/Yangon)</h2>
@@ -1986,7 +2095,7 @@ onUnmounted(() => {
 
       <!-- STEP 1: profile -->
       <h2 class="section-title">၁ · Profile</h2>
-      <div class="card" @paste="onProfilePanelPaste">
+      <div id="profile-panel" class="card" @paste="onProfilePanelPaste">
         <div class="field">
           <label for="profile-select">Profile ရွေးပါ</label>
           <select

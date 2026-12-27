@@ -71,6 +71,29 @@ describe("profile mark image (D79)", () => {
     expect((await call("PUT", `/admin/profiles/${id}/bg`, image(), false)).status).toBe(401);
   });
 
+  it("lists room/extra video + extra photo counts (D129)", async () => {
+    const { id } = await create();
+    const ins = db.raw.prepare(
+      `INSERT INTO videos (id, title, price, duration_sec, preview_sec, preview_bytes,
+         full_key, blur_key, is_published, created_at, profile_id, kind)
+       VALUES (?, 't', 5100, 60, 10, 100, 'f', 'b', 1, ?, ?, ?)`,
+    );
+    ins.run("v-room-1", NOW, id, "room");
+    ins.run("v-room-2", NOW, id, "room");
+    ins.run("v-extra-1", NOW, id, "extra");
+    db.raw.prepare(
+      `INSERT INTO extra_photos (id, profile_id, caption, token_price, image_key, thumb_key, is_published, created_at)
+       VALUES ('ph1', ?, '', 5, 'i', 't', 1, ?)`,
+    ).run(id, NOW);
+    db.raw.prepare("UPDATE profiles SET bio = 'hello', last_seen_at = ? WHERE id = ?").run(NOW - 3600, id);
+    const list = (await (await call("GET", "/admin/profiles")).json()) as {
+      profiles: { roomVideos: number; extraVideos: number; extraPhotos: number; bio: string; lastSeenAt: number }[];
+    };
+    expect(list.profiles[0]).toMatchObject({
+      roomVideos: 2, extraVideos: 1, extraPhotos: 1, bio: "hello", lastSeenAt: NOW - 3600,
+    });
+  });
+
   it("is admin only and rejects non-images", async () => {
     const { id } = await create();
     expect((await call("GET", `/admin/profiles/${id}/mark`, undefined, false)).status).toBe(401);
