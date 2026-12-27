@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { handle } from "../src";
 import type { Env } from "../src/env";
 import { computeLineup, recordRoomStat, type LineupRow } from "../src/lib/lineup";
-import { broadcastCaption, dispatchBroadcast, inBroadcastWindow } from "../src/lib/broadcast";
+import { broadcastCaption, dispatchBroadcast, inBroadcastWindow, sendTestBroadcast } from "../src/lib/broadcast";
+import { ADMIN_IDS } from "../src/config";
 import { buildInitData, FakeTgApi, makeDeps, makeEnv, SqliteD1, userFields } from "./helpers";
 
 // 2027-01-15 12:00 Yangon = 05:30 UTC.
@@ -265,6 +266,29 @@ describe("broadcast", () => {
     expect(log?.sent_count).toBe(2);
     expect(log?.failed_count).toBe(1);
     expect(log?.finished_at).not.toBeNull();
+  });
+});
+
+describe("test broadcast (D127)", () => {
+  it("sends payer variant only to admins, claim tables untouched", async () => {
+    for (const n of [1, 2, 3, 4]) seedRoom(`r${n}`, `v${n}`);
+    db.exec("UPDATE settings SET value = '4' WHERE key = 'on_show_count'");
+    await login(42);
+    const r = await sendTestBroadcast(db as unknown as D1Database, api, NOW, {
+      miniAppUrl: "https://app.example.test",
+      adminIds: ADMIN_IDS,
+    });
+    expect(r).toEqual({ sent: ADMIN_IDS.length, failed: 0 });
+    expect(api.sent.map((m) => m.chatId).sort((a, b) => a - b)).toEqual(
+      [...ADMIN_IDS].sort((a, b) => a - b),
+    );
+    expect(api.sent[0]!.text).not.toContain("First top-up bonus");
+    expect(db.row("SELECT * FROM broadcast_log")).toBeNull();
+    expect(db.row("SELECT * FROM broadcast_sends")).toBeNull();
+  });
+
+  it("endpoint requires admin auth", async () => {
+    expect((await call("POST", "/admin/lineup/broadcast/test", null, {})).status).toBe(401);
   });
 });
 

@@ -291,6 +291,10 @@ export function broadcastLineup(force: boolean): Promise<{ broadcast: {
   });
 }
 
+export function testBroadcastLineup(): Promise<{ sent: number; failed: number }> {
+  return apiJson("/admin/lineup/broadcast/test", { method: "POST", body: "{}" });
+}
+
 export function setProfileShowtime(
   profileId: string,
   showtimeMin: number | null,

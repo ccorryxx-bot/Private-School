@@ -25,6 +25,7 @@ import {
   getLineup,
   swapLineup,
   broadcastLineup,
+  testBroadcastLineup,
   setAccess,
   retryJob,
   setPublished,
@@ -845,6 +846,21 @@ async function doBroadcast(force: boolean) {
     const { broadcast } = await broadcastLineup(force);
     lineupMsg.value = `Broadcast ${broadcast.status}: ပို့ပြီး ${broadcast.sent} · မရောက် ${broadcast.failed} · ကျန် ${broadcast.remaining}`;
     lineupState.value = await getLineup();
+  } catch (err) {
+    if (!handle401(err)) lineupErr.value = humanError(err);
+  } finally {
+    lineupBusy.value = false;
+  }
+}
+
+async function doTestBroadcast() {
+  if (lineupBusy.value) return;
+  lineupBusy.value = true;
+  lineupErr.value = "";
+  lineupMsg.value = "";
+  try {
+    const r = await testBroadcastLineup();
+    lineupMsg.value = `🧪 Test ပို့ပြီး ${r.sent} · မရောက် ${r.failed} (admin ဆီပဲ၊ ဒီနေ့ broadcast claim မထိပါ)`;
   } catch (err) {
     if (!handle401(err)) lineupErr.value = humanError(err);
   } finally {
@@ -1760,6 +1776,7 @@ onUnmounted(() => {
           <div style="display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0">
             <button type="button" class="btn btn-secondary btn-small" :disabled="lineupBusy" @click="loadLineup">↻ Refresh</button>
             <button type="button" class="btn btn-primary btn-small" :disabled="lineupBusy" @click="doBroadcast(false)">📣 Broadcast now</button>
+            <button type="button" class="btn btn-secondary btn-small" :disabled="lineupBusy" @click="doTestBroadcast">🧪 Test to Admin</button>
             <button type="button" class="btn btn-secondary btn-small" :disabled="lineupBusy" @click="doBroadcast(true)">Force re-send</button>
           </div>
           <p v-if="lineupState?.broadcast" class="hint">

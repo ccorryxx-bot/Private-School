@@ -72,6 +72,111 @@ interface AudienceRow {
   bonus_eligible: number;
 }
 
+export interface BroadcastMessage {
+  day: string;
+  names: string[];
+  headlinerName: string;
+  newNames: string[];
+  count: number;
+  bonusPercent: number;
+  photoUrl: string | null;
+  buttons: { text: string; web_app: { url: string } }[][] | undefined;
+}
+
+/** Build today's broadcast message parts (shared by dispatch + admin test). */
+export async function buildBroadcastMessage(
+  db: D1Database,
+  now: number,
+  miniAppUrl?: string,
+): Promise<BroadcastMessage | null> {
+  const view = await loadOnShowView(db, 0, now);
+  if (!view.enabled || view.ids.length === 0) return null;
+  const placeholders = view.ids.map((_, i) => `?${i + 1}`).join(",");
+  const [profilesRes, statsRes] = await db.batch([
+    db.prepare(`SELECT id, name, pic_key FROM profiles WHERE id IN (${placeholders})`).bind(...view.ids),
+    db.prepare("SELECT profile_id, taps, views, pays FROM room_stats WHERE day = ?1")
+      .bind(loungeYesterday(now)),
+  ]);
+  const profiles = new Map(
+    ((profilesRes?.results ?? []) as { id: string; name: string; pic_key: string | null }[]).map(
+      (p) => [p.id, p],
+    ),
+  );
+  const stats = new Map(
+    ((statsRes?.results ?? []) as { profile_id: string; taps: number; views: number; pays: number }[]).map(
+      (s) => [s.profile_id, s],
+    ),
+  );
+  const names = view.ids.map((id) => profiles.get(id)?.name ?? id);
+  const headlinerId = [...view.ids].sort(
+    (a, b) => roomScore(stats.get(b)) - roomScore(stats.get(a)),
+  )[0]!;
+  const headliner = profiles.get(headlinerId);
+  const picPath = headliner ? profilePicUrl(headliner.id, headliner.pic_key) : null;
+  return {
+    day: loungeDay(now),
+    names,
+    headlinerName: headliner?.name ?? names[0]!,
+    newNames: view.newIds.map((id) => profiles.get(id)?.name ?? id),
+    count: view.ids.length,
+    bonusPercent: await getFirstBonusPercent(db),
+    photoUrl: picPath && miniAppUrl ? new URL(picPath, miniAppUrl).toString() : null,
+    buttons: miniAppUrl ? [[{ text: "🔥 Enter Show", web_app: { url: miniAppUrl } }]] : undefined,
+  };
+}
+
+async function sendBroadcastTo(
+  api: Pick<TgApi, "sendMessage" | "sendPhoto">,
+  tgId: number,
+  msg: BroadcastMessage,
+  bonusPercent: number,
+): Promise<void> {
+  const caption = broadcastCaption({
+    day: msg.day,
+    names: msg.names,
+    headliner: msg.headlinerName,
+    newNames: msg.newNames,
+    count: msg.count,
+    bonusPercent,
+  });
+  if (msg.photoUrl) {
+    try {
+      await api.sendPhoto(tgId, msg.photoUrl, caption, { buttons: msg.buttons });
+      return;
+    } catch {
+      // Photo fetch can fail (pic route/domain); text still lands.
+    }
+  }
+  await api.sendMessage(tgId, caption, { buttons: msg.buttons });
+}
+
+/**
+ * D127 admin test: same message (payer variant), admins only, and the
+ * daily claim/sends tables are never touched.
+ */
+export async function sendTestBroadcast(
+  db: D1Database,
+  api: Pick<TgApi, "sendMessage" | "sendPhoto">,
+  now: number,
+  opts: { miniAppUrl?: string; adminIds: readonly number[] },
+): Promise<{ sent: number; failed: number }> {
+  const msg = await buildBroadcastMessage(db, now, opts.miniAppUrl);
+  if (!msg) return { sent: 0, failed: opts.adminIds.length };
+  let sent = 0;
+  let failed = 0;
+  await Promise.all(
+    opts.adminIds.map(async (id) => {
+      try {
+        await sendBroadcastTo(api, id, msg, 0);
+        sent++;
+      } catch {
+        failed++;
+      }
+    }),
+  );
+  return { sent, failed };
+}
+
 export async function dispatchBroadcast(
   db: D1Database,
   api: Pick<TgApi, "sendMessage" | "sendPhoto">,
@@ -108,30 +213,7 @@ export async function dispatchBroadcast(
     }
   }
 
-  // Lineup names/pics + headliner (yesterday's top score in today's set).
-  const placeholders = view.ids.map((_, i) => `?${i + 1}`).join(",");
-  const [profilesRes, statsRes] = await db.batch([
-    db.prepare(`SELECT id, name, pic_key FROM profiles WHERE id IN (${placeholders})`).bind(...view.ids),
-    db.prepare("SELECT profile_id, taps, views, pays FROM room_stats WHERE day = ?1")
-      .bind(loungeYesterday(now)),
-  ]);
-  const profiles = new Map(
-    ((profilesRes?.results ?? []) as { id: string; name: string; pic_key: string | null }[]).map(
-      (p) => [p.id, p],
-    ),
-  );
-  const stats = new Map(
-    ((statsRes?.results ?? []) as { profile_id: string; taps: number; views: number; pays: number }[]).map(
-      (s) => [s.profile_id, s],
-    ),
-  );
-  const names = view.ids.map((id) => profiles.get(id)?.name ?? id);
-  const headlinerId = [...view.ids].sort(
-    (a, b) => roomScore(stats.get(b)) - roomScore(stats.get(a)),
-  )[0]!;
-  const headliner = profiles.get(headlinerId);
-  const bonusPercent = await getFirstBonusPercent(db);
-
+  const msg = (await buildBroadcastMessage(db, now, opts.miniAppUrl))!;
   const cap = opts.cap ?? BROADCAST_CAP_PER_RUN;
   const audience = (
     await db
@@ -153,13 +235,6 @@ export async function dispatchBroadcast(
       .all<AudienceRow>()
   ).results;
 
-  const buttons = opts.miniAppUrl
-    ? [[{ text: "🔥 Enter Show", web_app: { url: opts.miniAppUrl } }]]
-    : undefined;
-  const picPath = headliner ? profilePicUrl(headliner.id, headliner.pic_key) : null;
-  const photoUrl =
-    picPath && opts.miniAppUrl ? new URL(picPath, opts.miniAppUrl).toString() : null;
-
   let claimed = 0;
   let sent = 0;
   let failed = 0;
@@ -174,25 +249,13 @@ export async function dispatchBroadcast(
           .run();
         if ((c.meta?.changes ?? 0) !== 1) return;
         claimed++;
-        const caption = broadcastCaption({
-          day,
-          names,
-          headliner: headliner?.name ?? names[0]!,
-          newNames: view.newIds.map((id) => profiles.get(id)?.name ?? id),
-          count: view.ids.length,
-          bonusPercent: u.topped === 0 && u.bonus_eligible === 1 ? bonusPercent : 0,
-        });
         try {
-          if (photoUrl) {
-            try {
-              await api.sendPhoto(u.tg_id, photoUrl, caption, { buttons });
-            } catch {
-              // Photo fetch can fail (pic route/domain); text still lands.
-              await api.sendMessage(u.tg_id, caption, { buttons });
-            }
-          } else {
-            await api.sendMessage(u.tg_id, caption, { buttons });
-          }
+          await sendBroadcastTo(
+            api,
+            u.tg_id,
+            msg,
+            u.topped === 0 && u.bonus_eligible === 1 ? msg.bonusPercent : 0,
+          );
           sent++;
           await db
             .prepare("UPDATE broadcast_sends SET status = 'sent' WHERE day = ?1 AND tg_id = ?2")

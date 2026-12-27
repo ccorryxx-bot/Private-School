@@ -34,7 +34,8 @@ import {
 } from "../lib/onshow";
 import { roomScore } from "../lib/lineup";
 import { loungeDay, loungeYesterday } from "../lib/lounge";
-import { dispatchBroadcast } from "../lib/broadcast";
+import { dispatchBroadcast, sendTestBroadcast } from "../lib/broadcast";
+import { ADMIN_IDS } from "../config";
 import { createTgApi } from "../bot/tg-api";
 import { mainBotId } from "../lib/bots";
 import { getPassPrice, parsePassPriceInput, updatePassPrice } from "../lib/all-access";
@@ -1471,6 +1472,16 @@ async function handleLineupBroadcast(req: Request, env: Env, now: number): Promi
   return json({ broadcast: result });
 }
 
+/** POST /admin/lineup/broadcast/test — D127 same message to admins only; daily claim untouched. */
+async function handleLineupBroadcastTest(req: Request, env: Env, now: number): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const result = await sendTestBroadcast(env.DB, createTgApi(env.BOT_TOKEN), now, {
+    miniAppUrl: env.MINI_APP_URL,
+    adminIds: ADMIN_IDS,
+  });
+  return json(result);
+}
+
 /** GET /admin/settings/all-access — D120 pass price in tokens (default 99). */
 async function handleGetPassSettings(req: Request, env: Env, now: number): Promise<Response> {
   await requireAdmin(req, env, now);
@@ -2208,6 +2219,9 @@ export async function handleAdmin(
   }
   if (seg[0] === "admin" && seg.length === 3 && seg[1] === "lineup" && seg[2] === "broadcast" && method === "POST") {
     return handleLineupBroadcast(req, env, now);
+  }
+  if (seg[0] === "admin" && seg.length === 4 && seg[1] === "lineup" && seg[2] === "broadcast" && seg[3] === "test" && method === "POST") {
+    return handleLineupBroadcastTest(req, env, now);
   }
   if (seg[0] === "admin" && seg.length === 3 && seg[1] === "settings" && seg[2] === "all-access") {
     if (method === "GET") return handleGetPassSettings(req, env, now);
