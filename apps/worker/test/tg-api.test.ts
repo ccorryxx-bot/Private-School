@@ -8,6 +8,22 @@ function fakeFetch(calls: { url: string; body: Record<string, unknown> }[]): typ
   }) as typeof fetch;
 }
 
+describe("createTgApi.sendRichMessage (D131)", () => {
+  it("posts rich_message html with protect_content, admins exempt", async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    const api = createTgApi("123:abc", fakeFetch(calls));
+    await api.sendRichMessage(42, "<h2>Hi</h2>");
+    await api.sendRichMessage(5887478855, "<h2>Hi</h2>");
+    expect(calls[0]?.url).toContain("/sendRichMessage");
+    expect(calls[0]?.body).toEqual({
+      chat_id: 42,
+      rich_message: { html: "<h2>Hi</h2>" },
+      protect_content: true,
+    });
+    expect(calls[1]?.body.protect_content).toBe(false);
+  });
+});
+
 describe("createTgApi.sendMessage", () => {
   it("leaves messages to both admins unprotected", async () => {
     const calls: { url: string; body: Record<string, unknown> }[] = [];

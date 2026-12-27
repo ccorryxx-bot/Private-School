@@ -2,7 +2,16 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { handle } from "../src";
 import type { Env } from "../src/env";
 import { computeLineup, recordRoomStat, type LineupRow } from "../src/lib/lineup";
-import { broadcastCaption, dispatchBroadcast, inBroadcastWindow, sendTestBroadcast } from "../src/lib/broadcast";
+import {
+  broadcastCaption,
+  broadcastRichHtml,
+  buildBroadcastMessage,
+  dispatchBroadcast,
+  inBroadcastWindow,
+  sendTestBroadcast,
+  type BroadcastMessage,
+} from "../src/lib/broadcast";
+import { TgApiError } from "../src/bot/tg-api";
 import { ADMIN_IDS } from "../src/config";
 import { buildInitData, FakeTgApi, makeDeps, makeEnv, SqliteD1, userFields } from "./helpers";
 
@@ -245,7 +254,12 @@ describe("broadcast", () => {
     const mainBotId = db.row<{ first_bot_id: number }>(
       "SELECT first_bot_id FROM users WHERE tg_id = 42",
     )!.first_bot_id;
-    const opts = { miniAppUrl: "https://app.example.test", mainBotId, cap: 2 };
+    const opts = {
+      miniAppUrl: "https://app.example.test",
+      apiBaseUrl: "https://api.example.test",
+      mainBotId,
+      cap: 2,
+    };
     const first = await dispatchBroadcast(db as unknown as D1Database, api, NOW, opts);
     expect(first.claimed).toBe(2);
     expect(first.remaining).toBe(1);
@@ -255,11 +269,15 @@ describe("broadcast", () => {
     const third = await dispatchBroadcast(db as unknown as D1Database, api, NOW, opts);
     expect(third.status).toBe("already_done");
 
-    const sentTo = api.sent.map((m) => m.chatId).sort();
+    const sentTo = api.rich.map((m) => m.chatId).sort();
     expect(sentTo).toEqual([42, 43]);
-    expect(api.sent.find((m) => m.chatId === 42)!.text).toContain("First top-up bonus");
-    expect(api.sent.find((m) => m.chatId === 43)!.text).not.toContain("First top-up bonus");
-    expect(api.sent[0]!.opts?.buttons?.[0]?.[0]?.web_app?.url).toBe("https://app.example.test");
+    expect(api.sent).toHaveLength(0); // rich landed, no text fallback
+    expect(api.rich.find((m) => m.chatId === 42)!.html).toContain("First top-up: +100% bonus");
+    expect(api.rich.find((m) => m.chatId === 43)!.html).not.toContain("First top-up");
+    expect(api.rich[0]!.html).toContain("<h2>🔥 TONIGHT'S LINEUP</h2>");
+    expect(api.rich[0]!.html).toContain(
+      '<tg-button type="web_app" style="primary" url="https://app.example.test">🔥 Enter Show</tg-button>',
+    );
     const log = db.row<{ sent_count: number; failed_count: number; finished_at: number | null }>(
       `SELECT sent_count, failed_count, finished_at FROM broadcast_log WHERE day = '${DAY}'`,
     );
@@ -276,19 +294,161 @@ describe("test broadcast (D127)", () => {
     await login(42);
     const r = await sendTestBroadcast(db as unknown as D1Database, api, NOW, {
       miniAppUrl: "https://app.example.test",
+      apiBaseUrl: "https://api.example.test",
       adminIds: ADMIN_IDS,
     });
     expect(r).toEqual({ sent: ADMIN_IDS.length, failed: 0 });
-    expect(api.sent.map((m) => m.chatId).sort((a, b) => a - b)).toEqual(
+    expect(api.rich.map((m) => m.chatId).sort((a, b) => a - b)).toEqual(
       [...ADMIN_IDS].sort((a, b) => a - b),
     );
-    expect(api.sent[0]!.text).not.toContain("First top-up bonus");
+    expect(api.rich[0]!.html).not.toContain("First top-up");
     expect(db.row("SELECT * FROM broadcast_log")).toBeNull();
     expect(db.row("SELECT * FROM broadcast_sends")).toBeNull();
   });
 
   it("endpoint requires admin auth", async () => {
     expect((await call("POST", "/admin/lineup/broadcast/test", null, {})).status).toBe(401);
+  });
+});
+
+describe("rich broadcast (D131)", () => {
+  const richMsg = (over: Partial<BroadcastMessage> = {}): BroadcastMessage => ({
+    day: "2027-01-16", // dayOfYear 15 -> headline (a) back by demand
+    names: ["Bunny", "Grey", "Angel"],
+    headlinerName: "Bunny",
+    headlinerId: "r1",
+    newNames: ["Angel"],
+    count: 3,
+    bonusPercent: 100,
+    photoUrl: "https://api.example.test/poster/v1",
+    buttons: [[{ text: "🔥 Enter Show", web_app: { url: "https://app.example.test" } }]],
+    rooms: [
+      { id: "r1", name: "Bunny", isNew: false, photoUrl: "https://api.example.test/poster/v1" },
+      { id: "r2", name: "Grey", isNew: false, photoUrl: "https://api.example.test/profile-pic/r2?v=x" },
+      { id: "r3", name: "Angel", isNew: true, photoUrl: "https://api.example.test/poster/v3" },
+    ],
+    headlinerHook: "Resting before our next meet\u200b\u200b… Don't miss it",
+    miniAppUrl: "https://app.example.test",
+    ...over,
+  });
+
+  it("collage layout: heading, API-host imgs, figcaption names, pullquote, bonus, button", () => {
+    const html = broadcastRichHtml(richMsg(), 100);
+    expect(html).toContain("<h2>🔥 TONIGHT'S LINEUP</h2>");
+    expect(html).toContain("3 rooms · One night only · Doors close at midnight");
+    expect(html).toContain("<tg-collage>");
+    expect(html).toContain('<img src="https://api.example.test/poster/v1"/>');
+    expect(html).toContain('<img src="https://api.example.test/profile-pic/r2?v=x"/>');
+    expect(html).not.toContain("app.example.test/poster");
+    expect(html).not.toContain("app.example.test/profile-pic");
+    expect(html).toContain("<figcaption>👑 Bunny · Grey · Angel</figcaption>");
+    expect(html).toContain("👑 Bunny is back by demand — ✨ Angel joins tonight");
+    expect(html).toContain("Resting before our next meet… Don't miss it");
+    expect(html).not.toContain("\u200b");
+    expect(html).toContain("<hr/>");
+    expect(html).toContain("Lineup rotates tomorrow");
+    expect(html).toContain("🎁 First top-up: +100% bonus tokens — one time only.");
+    expect(html).toContain(
+      '<tg-button-row align="center"><tg-button type="web_app" style="primary" url="https://app.example.test">🔥 Enter Show</tg-button></tg-button-row>',
+    );
+    expect(broadcastRichHtml(richMsg(), 0)).not.toContain("First top-up");
+  });
+
+  it("escapes admin-entered names/titles and attribute quotes", () => {
+    const html = broadcastRichHtml(
+      richMsg({
+        headlinerName: 'A<B>&"C"',
+        newNames: [],
+        headlinerHook: "<script>alert(1)</script> & more",
+        miniAppUrl: 'https://app.example.test/?a=1&b="x"',
+        rooms: [
+          { id: "r1", name: 'A<B>&"C"', isNew: false, photoUrl: "https://api.example.test/poster/v1" },
+          { id: "r2", name: "Grey", isNew: false, photoUrl: "https://api.example.test/poster/v2" },
+        ],
+      }),
+      0,
+    );
+    expect(html).toContain('👑 A&lt;B&gt;&amp;"C" is back by demand');
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt; &amp; more");
+    expect(html).not.toContain("<script>");
+    expect(html).toContain('url="https://app.example.test/?a=1&amp;b=&quot;x&quot;"');
+  });
+
+  it("degrades: 1 photo single img, 0 photos no media, no mini app no button", () => {
+    const one = broadcastRichHtml(
+      richMsg({ rooms: [{ id: "r1", name: "Bunny", isNew: false, photoUrl: "https://api.example.test/poster/v1" }] }),
+      0,
+    );
+    expect(one).not.toContain("<tg-collage>");
+    expect(one).toContain('<img src="https://api.example.test/poster/v1"/>');
+    const none = broadcastRichHtml(
+      richMsg({ rooms: [{ id: "r1", name: "Bunny", isNew: false, photoUrl: null }], miniAppUrl: null }),
+      0,
+    );
+    expect(none).not.toContain("<img");
+    expect(none).not.toContain("<tg-button");
+    expect(none).toContain("TONIGHT'S LINEUP");
+  });
+
+  it("buildBroadcastMessage: media on API origin, poster preferred, pic fallback, hook", async () => {
+    for (const n of [1, 2, 3, 4]) seedRoom(`r${n}`, `v${n}`);
+    db.exec("UPDATE settings SET value = '4' WHERE key = 'on_show_count'");
+    db.exec("UPDATE videos SET poster_key = 'poster/v1.jpg', title = 'Hook title' WHERE id = 'v1'");
+    db.exec("UPDATE profiles SET pic_key = 'pic/r2.webp' WHERE id = 'r2'");
+    await login(42);
+    const msg = await buildBroadcastMessage(
+      db as unknown as D1Database, NOW, "https://app.example.test", "https://api.example.test",
+    );
+    expect(msg).not.toBeNull();
+    const byId = new Map(msg!.rooms.map((r) => [r.id, r]));
+    expect(byId.get("r1")!.photoUrl).toBe("https://api.example.test/poster/v1");
+    expect(byId.get("r2")!.photoUrl).toMatch(/^https:\/\/api\.example\.test\/profile-pic\/r2\?v=/);
+    expect(byId.get("r3")!.photoUrl).toBeNull();
+    for (const r of msg!.rooms) {
+      if (r.photoUrl) expect(r.photoUrl.startsWith("https://api.example.test/")).toBe(true);
+    }
+    expect(msg!.photoUrl === null || msg!.photoUrl.startsWith("https://api.example.test/")).toBe(true);
+    // No API origin -> no media URLs at all (never the mini-app host).
+    const noApi = await buildBroadcastMessage(db as unknown as D1Database, NOW, "https://app.example.test");
+    expect(noApi!.rooms.every((r) => r.photoUrl === null)).toBe(true);
+    expect(noApi!.photoUrl).toBeNull();
+  });
+
+  it("fallback only on TgApiError: rich -> photo -> text; network error rethrows", async () => {
+    for (const n of [1, 2, 3, 4]) seedRoom(`r${n}`, `v${n}`);
+    db.exec("UPDATE settings SET value = '4' WHERE key = 'on_show_count'");
+    db.exec("UPDATE videos SET poster_key = 'poster/v1.jpg'");
+    await login(42);
+    const opts = {
+      miniAppUrl: "https://app.example.test",
+      apiBaseUrl: "https://api.example.test",
+      adminIds: [42],
+    };
+    // Definitive rejection -> photo fallback lands.
+    api.richFailsWith = new TgApiError("sendRichMessage", "Bad Request: rich unsupported", 400);
+    expect(await sendTestBroadcast(db as unknown as D1Database, api, NOW, opts))
+      .toEqual({ sent: 1, failed: 0 });
+    expect(api.rich).toHaveLength(0);
+    expect(api.photos).toHaveLength(1);
+    expect(api.photos[0]!.photoUrl.startsWith("https://api.example.test/")).toBe(true);
+    expect(api.sent).toHaveLength(0);
+    // Photo also rejected -> text fallback lands.
+    const photoFails = {
+      sendRichMessage: async () => { throw new TgApiError("sendRichMessage", "bad", 400); },
+      sendPhoto: async () => { throw new TgApiError("sendPhoto", "bad", 400); },
+      sendMessage: api.sendMessage.bind(api),
+    };
+    expect(await sendTestBroadcast(db as unknown as D1Database, photoFails, NOW, opts))
+      .toEqual({ sent: 1, failed: 0 });
+    expect(api.sent).toHaveLength(1);
+    // Unknown/network error -> no fallback (message may have landed).
+    api.richFailsWith = new Error("network timeout");
+    const photosBefore = api.photos.length;
+    const sentBefore = api.sent.length;
+    expect(await sendTestBroadcast(db as unknown as D1Database, api, NOW, opts))
+      .toEqual({ sent: 0, failed: 1 });
+    expect(api.photos).toHaveLength(photosBefore);
+    expect(api.sent).toHaveLength(sentBefore);
   });
 });
 

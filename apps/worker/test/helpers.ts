@@ -203,6 +203,14 @@ export class FakeTgApi implements TgApi {
     if (this.blockedUsers.has(chatId)) throw new Error("blocked");
     this.sent.push({ chatId, text, opts });
   }
+  rich: { chatId: number; html: string; opts?: SendOptions }[] = [];
+  /** When set, sendRichMessage throws this (TgApiError = definitive rejection). */
+  richFailsWith: Error | null = null;
+  async sendRichMessage(chatId: number, html: string, opts?: SendOptions) {
+    if (this.richFailsWith) throw this.richFailsWith;
+    if (this.blockedUsers.has(chatId)) throw new Error("blocked");
+    this.rich.push({ chatId, html, opts });
+  }
   photos: { chatId: number; photoUrl: string; caption: string; opts?: SendOptions }[] = [];
   async sendPhoto(chatId: number, photoUrl: string, caption: string, opts?: SendOptions) {
     if (this.blockedUsers.has(chatId)) throw new Error("blocked");

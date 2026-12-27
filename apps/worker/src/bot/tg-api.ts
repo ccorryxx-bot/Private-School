@@ -16,6 +16,8 @@ export interface SendOptions {
 export interface TgApi {
   sendMessage(chatId: number, text: string, opts?: SendOptions): Promise<void>;
   sendPhoto(chatId: number, photoUrl: string, caption: string, opts?: SendOptions): Promise<void>;
+  /** D131: Telegram Rich Message (Bot API 10.1+ sendRichMessage, HTML mode). */
+  sendRichMessage(chatId: number, html: string, opts?: SendOptions): Promise<void>;
   editMessageText(chatId: number, messageId: number, text: string): Promise<void>;
   answerCallbackQuery(callbackId: string, text?: string): Promise<void>;
   setWebhook(url: string, secretToken: string): Promise<void>;
@@ -80,6 +82,14 @@ export function createTgApi(token: string, doFetch: typeof fetch = fetch): TgApi
         chat_id: chatId,
         photo: photoUrl,
         caption,
+        protect_content: PROTECT_CONTENT && !isAdmin(chatId),
+        ...(opts?.buttons ? { reply_markup: { inline_keyboard: opts.buttons } } : {}),
+      });
+    },
+    async sendRichMessage(chatId, html, opts) {
+      await call("sendRichMessage", {
+        chat_id: chatId,
+        rich_message: { html },
         protect_content: PROTECT_CONTENT && !isAdmin(chatId),
         ...(opts?.buttons ? { reply_markup: { inline_keyboard: opts.buttons } } : {}),
       });

@@ -250,6 +250,7 @@ export default {
       if (inBroadcastWindow(now)) {
         const b = await dispatchBroadcast(env.DB, createTgApi(env.BOT_TOKEN), now, {
           miniAppUrl: env.MINI_APP_URL,
+          apiBaseUrl: env.API_PUBLIC_URL,
           mainBotId: mainBotId(env),
         });
         if (b.claimed > 0 || b.status === "already_done") {
