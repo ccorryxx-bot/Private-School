@@ -66,10 +66,10 @@ const meState = ref<MeState>("loading");
 
 // D58: dashboard tabs. The Tracking and Users panels mount the first time they are opened and then stay
 // mounted (v-show), so switching tabs never interrupts an upload that is running on the Content tab.
-type Tab = "content" | "pre" | "ticket" | "payment" | "users" | "tracking";
+type Tab = "content" | "pre" | "ticket" | "showtime" | "payment" | "users" | "tracking";
 function tabFromHash(): Tab {
   const h = window.location.hash.replace("#", "");
-  return h === "pre" || h === "ticket" || h === "payment" || h === "users" || h === "tracking" ? h : "content";
+  return h === "pre" || h === "ticket" || h === "showtime" || h === "payment" || h === "users" || h === "tracking" ? h : "content";
 }
 const tab = ref<Tab>(tabFromHash());
 // Ticket Show tab reuses the upload form and video list, filtered to ticket videos.
@@ -330,10 +330,6 @@ const selectedProfile = computed<AdminProfile | null>(
 // Upload tag follows the selected profile: its label when set, else Classic.
 watch(selectedProfile, (p) => {
   videoLabel.value = p?.label ?? "classic";
-  showtimeInput.value =
-    p?.showtimeMin === null || p?.showtimeMin === undefined
-      ? ""
-      : `${String(Math.floor(p.showtimeMin / 60)).padStart(2, "0")}:${String(p.showtimeMin % 60).padStart(2, "0")}`;
 });
 
 const priceLabel = computed(() => {
@@ -800,34 +796,47 @@ async function onReplacePic(event: Event) {
 // D82: Last Show background of the selected profile (auto resized, replaces at once).
 const bgInput = ref<HTMLInputElement | null>(null);
 
-// D119: daily showtime of the selected profile (Asia/Yangon HH:MM, clearable).
-const showtimeInput = ref("");
+// D125: Showtime tab — every profile's daily showtime (Asia/Yangon) in one
+// list, instead of buried in the Content tab's selected-profile panel (D119).
+const showtimeInputs = reactive<Record<string, string>>({});
+const showtimeBusyId = ref("");
+const showtimeMsg = ref("");
+const showtimeErr = ref("");
 
-async function saveShowtime(clear = false) {
-  const id = selectedProfileId.value;
-  if (!id || profileBusy.value) return;
+function fmtShowtime(min: number | null): string {
+  if (min === null) return "—";
+  return `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+}
+
+function showtimeValue(profile: AdminProfile): string {
+  return showtimeInputs[profile.id] ?? (profile.showtimeMin === null ? "" : fmtShowtime(profile.showtimeMin));
+}
+
+async function saveShowtimeRow(profile: AdminProfile, clear = false) {
+  if (showtimeBusyId.value) return;
   let showtimeMin: number | null = null;
   if (!clear) {
-    const match = /^(\d{2}):(\d{2})$/.exec(showtimeInput.value);
+    const match = /^(\d{2}):(\d{2})$/.exec(showtimeValue(profile));
     if (!match) {
-      profileErr.value = "Showtime အချိန် ရွေးပါ (သို့) Clear နှိပ်ပါ";
+      showtimeErr.value = `${profile.name}: Showtime အချိန် ရွေးပါ (သို့) Clear နှိပ်ပါ`;
       return;
     }
     showtimeMin = Number(match[1]) * 60 + Number(match[2]);
   }
-  profileErr.value = "";
-  profileMsg.value = "";
-  profileBusy.value = true;
+  showtimeErr.value = "";
+  showtimeMsg.value = "";
+  showtimeBusyId.value = profile.id;
   try {
-    mergeProfile((await setProfileShowtime(id, showtimeMin)).profile);
-    profileMsg.value =
+    mergeProfile((await setProfileShowtime(profile.id, showtimeMin)).profile);
+    delete showtimeInputs[profile.id];
+    showtimeMsg.value =
       showtimeMin === null
-        ? "Showtime ဖျက်ပြီးပြီ"
-        : `Showtime ${showtimeInput.value} (နေ့တိုင်း) သိမ်းပြီးပြီ`;
+        ? `${profile.name}: Showtime ဖျက်ပြီးပြီ`
+        : `${profile.name}: Showtime ${fmtShowtime(showtimeMin)} (နေ့တိုင်း) သိမ်းပြီးပြီ`;
   } catch (err) {
-    if (!handle401(err)) profileErr.value = humanError(err);
+    if (!handle401(err)) showtimeErr.value = humanError(err);
   } finally {
-    profileBusy.value = false;
+    showtimeBusyId.value = "";
   }
 }
 
@@ -1546,6 +1555,16 @@ onUnmounted(() => {
           type="button"
           role="tab"
           class="preset"
+          :class="{ 'preset-on': tab === 'showtime' }"
+          :aria-selected="tab === 'showtime'"
+          @click="selectTab('showtime')"
+        >
+          🕘 Showtime
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="preset"
           :class="{ 'preset-on': tab === 'payment' }"
           :aria-selected="tab === 'payment'"
           @click="selectTab('payment')"
@@ -1596,6 +1615,67 @@ onUnmounted(() => {
         :active="tab === 'tracking'"
         @unauthorized="handle401(new ApiError(401, 'unauthorized', ''))"
       />
+
+      <div v-show="tab === 'showtime'">
+        <h2 class="section-title">🕘 Showtime (နေ့တိုင်း · Asia/Yangon)</h2>
+        <div class="card">
+          <span class="hint">
+            Profile တစ်ခုချင်းရဲ့ show စမယ့်အချိန်ကို သတ်မှတ်ပါ။ Lounge Tonight မှာ countdown ပေါ်ပြီး
+            Remind Me နှိပ်ထားသူတွေကို အချိန်နီးရင် bot က အကြောင်းကြားမယ်။
+            အချိန်က နေ့တိုင်း အလိုအလျောက် repeat ဖြစ်တယ်။ မသတ်မှတ်ထားရင် ဘာမှမပေါ်ပါ။
+          </span>
+          <p v-if="showtimeMsg" class="success-text">{{ showtimeMsg }}</p>
+          <p v-if="showtimeErr" class="error-text" role="alert">{{ showtimeErr }}</p>
+          <div
+            v-for="profile in profiles"
+            :key="profile.id"
+            style="display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid rgba(255,255,255,0.08); flex-wrap: wrap"
+          >
+            <img
+              v-if="profile.picUrl"
+              :src="absUrl(profile.picUrl) as string"
+              alt=""
+              style="width: 44px; height: 44px; border-radius: 50%; object-fit: cover; flex: none"
+            />
+            <div
+              v-else
+              style="width: 44px; height: 44px; border-radius: 50%; flex: none; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,0.1); font-weight: 800"
+            >
+              {{ profile.name.slice(0, 1) }}
+            </div>
+            <div style="flex: 1; min-width: 120px">
+              <div style="font-weight: 800">{{ profile.name }}</div>
+              <div class="hint">လက်ရှိ: {{ fmtShowtime(profile.showtimeMin) }}</div>
+            </div>
+            <input
+              class="input"
+              type="time"
+              :value="showtimeValue(profile)"
+              :disabled="showtimeBusyId !== ''"
+              style="max-width: 150px"
+              @input="showtimeInputs[profile.id] = ($event.target as HTMLInputElement).value"
+            />
+            <button
+              type="button"
+              class="btn btn-secondary btn-small"
+              :disabled="showtimeBusyId !== '' || !showtimeValue(profile)"
+              @click="saveShowtimeRow(profile)"
+            >
+              သိမ်းမယ်
+            </button>
+            <button
+              v-if="profile.showtimeMin !== null"
+              type="button"
+              class="btn btn-secondary btn-small"
+              :disabled="showtimeBusyId !== ''"
+              @click="saveShowtimeRow(profile, true)"
+            >
+              Clear
+            </button>
+          </div>
+          <p v-if="profiles.length === 0" class="hint">Profile မရှိသေးပါ။</p>
+        </div>
+      </div>
 
       <div v-show="tab === 'content' || tab === 'ticket'">
       <!-- On Show rooms: decided by the server per user and per visit (D62) -->
@@ -1835,33 +1915,6 @@ onUnmounted(() => {
             <button type="button" class="btn btn-secondary btn-small" :disabled="profileBusy || uploading" @click="bgInput?.click()">ဖိုင်ရွေး</button>
           </div>
           <input ref="bgInput" type="file" accept="image/*" hidden @change="onBgPicked" />
-        </div>
-
-        <div v-if="selectedProfile" class="field" style="margin-top: 16px">
-          <label for="profile-showtime">Showtime (နေ့တိုင်း · Asia/Yangon)</label>
-          <div class="pic-tools">
-            <input
-              id="profile-showtime"
-              v-model="showtimeInput"
-              class="input"
-              type="time"
-              :disabled="profileBusy"
-              style="max-width: 160px"
-            />
-            <button type="button" class="btn btn-secondary btn-small" :disabled="profileBusy || !showtimeInput" @click="saveShowtime()">
-              သိမ်းမယ်
-            </button>
-            <button
-              v-if="selectedProfile.showtimeMin !== null"
-              type="button"
-              class="btn btn-secondary btn-small"
-              :disabled="profileBusy"
-              @click="saveShowtime(true)"
-            >
-              Clear
-            </button>
-          </div>
-          <span class="hint">Lounge မှာ countdown ပေါ်ပြီး Remind Me နှိပ်ထားသူတွေကို bot က အကြောင်းကြားမယ်။ မသတ်မှတ်ရင် ဘာမှမပေါ်ပါ။</span>
         </div>
 
         <div class="field" style="margin-top: 16px">
