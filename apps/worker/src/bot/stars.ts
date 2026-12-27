@@ -31,5 +31,16 @@ export async function handleStarPaid(p: SuccessfulPayment, fromId: number, env: 
     }
     return;
   }
-  await settleStarOrder(env.DB, o, p.telegram_payment_charge_id, now);
+  const settled = await settleStarOrder(env.DB, o, p.telegram_payment_charge_id, now);
+  if (settled.firstBonusMmk > 0) {
+    // Best effort (rule 18): the bonus is already credited either way.
+    try {
+      await deps.api.sendMessage(
+        fromId,
+        `🎁 First top-up bonus: +${Math.floor(settled.firstBonusMmk / 300)} Token added.`,
+      );
+    } catch {
+      // user never started the main bot, or blocked it
+    }
+  }
 }

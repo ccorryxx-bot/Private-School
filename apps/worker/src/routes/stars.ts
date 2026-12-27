@@ -52,5 +52,20 @@ export async function handleStarOrderState(req: Request, env: Env, now: number):
   const videoState = order.video_id
     ? (await deriveUserVideoState(env.DB, user.tg_id, order.video_id, now)).state
     : null;
-  return json({ status: order.status, balanceMmk: await getBalance(env.DB, user.tg_id), videoId: order.video_id, videoState });
+  const bonusRow =
+    order.status === "paid"
+      ? await env.DB.prepare(
+          `SELECT amount_mmk FROM wallet_entries
+            WHERE kind = 'first_bonus' AND ref_type = 'star_order' AND ref_id = ?1`,
+        )
+          .bind(order.id)
+          .first<{ amount_mmk: number }>()
+      : null;
+  return json({
+    status: order.status,
+    balanceMmk: await getBalance(env.DB, user.tg_id),
+    firstBonusMmk: bonusRow?.amount_mmk ?? 0,
+    videoId: order.video_id,
+    videoState,
+  });
 }

@@ -6,6 +6,7 @@
  * Watch For with insufficient tokens lands here, never on the top-up page.
  */
 import { computed, onUnmounted, ref } from "vue";
+import FirstBonusBanner from "./FirstBonusBanner.vue";
 import StarsPay from "./StarsPay.vue";
 import TokenCoin from "./TokenCoin.vue";
 import {
@@ -22,15 +23,21 @@ import kbzLogo from "../assets/pay/kbz.webp";
 import waveLogo from "../assets/pay/wave.webp";
 import starsLogo from "../assets/pay/stars.webp";
 
-const props = defineProps<{
-  balanceMmk: number;
-  paymentInfo: PaymentInfo;
-  manualPay: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    balanceMmk: number;
+    paymentInfo: PaymentInfo;
+    manualPay: boolean;
+    /** D123: >0 while the first top-up bonus is available to this user. */
+    firstBonusPercent?: number;
+  }>(),
+  { firstBonusPercent: 0 },
+);
+const bonusTokens = (tokens: number) => Math.floor((tokens * props.firstBonusPercent) / 100);
 const emit = defineEmits<{
   close: [];
   balance: [balanceMmk: number];
-  paid: [balanceMmk: number];
+  paid: [balanceMmk: number, firstBonusMmk: number];
 }>();
 
 const SHEET_PACKS = PACKS.slice(0, 3);
@@ -66,7 +73,7 @@ function onCustom(): void {
 }
 
 function onStarsPaid(state: PaidState): void {
-  emit("paid", state.balanceMmk);
+  emit("paid", state.balanceMmk, state.firstBonusMmk ?? 0);
 }
 
 async function submitBuy(): Promise<void> {
@@ -88,7 +95,7 @@ async function submitBuy(): Promise<void> {
         if (st.status === "confirmed") {
           window.clearInterval(pollTimer);
           hapticSuccess();
-          emit("paid", st.balanceMmk);
+          emit("paid", st.balanceMmk, st.firstBonusMmk ?? 0);
         } else if (st.status === "rejected" || st.status === "cancelled") {
           window.clearInterval(pollTimer);
           note.value = "Payment was not confirmed. Try again";
@@ -124,6 +131,7 @@ onUnmounted(() => window.clearInterval(pollTimer));
       </div>
 
       <template v-if="step === 1">
+        <FirstBonusBanner v-if="firstBonusPercent > 0" :percent="firstBonusPercent" />
         <button
           v-for="p in SHEET_PACKS"
           :key="p.tokens"
@@ -132,7 +140,18 @@ onUnmounted(() => window.clearInterval(pollTimer));
           :class="{ on: tokens === p.tokens }"
           @click="pick(p.tokens)"
         >
-          <TokenCoin :size="22" /> {{ p.tokens }} Token
+          <TokenCoin :size="22" />
+          <span class="pack-name">
+            <span>
+              {{ p.tokens }} Token
+              <span v-if="bonusTokens(p.tokens) > 0" class="bonus-total">
+                → {{ p.tokens + bonusTokens(p.tokens) }} Token
+              </span>
+            </span>
+            <small v-if="bonusTokens(p.tokens) > 0" class="bonus-line">
+              🎁 First top-up: +{{ bonusTokens(p.tokens) }} Token FREE
+            </small>
+          </span>
           <span v-if="p.save" class="save">Save {{ p.save }}%</span>
           <span class="price">{{ p.mmk.toLocaleString("en-US") }} MMK</span>
         </button>
@@ -210,6 +229,9 @@ onUnmounted(() => window.clearInterval(pollTimer));
 .row.on { border-color: #ff2d78; }
 .save { background: #a3e635; color: #000; border-radius: 99px; padding: 2px 9px; font-size: 11px; font-weight: 900; }
 .price { margin-left: auto; }
+.pack-name { display: flex; flex-direction: column; gap: 1px; }
+.bonus-total { color: #4ade80; }
+.bonus-line { font-size: 12px; font-weight: 700; color: #fde68a; }
 .custom { margin-top: 14px; display: flex; align-items: center; gap: 10px; color: #b9b9c2; font-size: 13px; font-weight: 700; }
 .custom input {
   flex: 1; min-width: 0; padding: 11px 16px; text-align: center;

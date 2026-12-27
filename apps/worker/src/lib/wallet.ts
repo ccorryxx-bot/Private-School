@@ -8,6 +8,7 @@
  */
 
 import { expireEntitlement, normalizeTxnId } from "./entitlements";
+import { firstBonusMmk, getFirstBonusPercent } from "./first-bonus";
 import { extendMembership, isMembershipPayment } from "./membership";
 
 /** Sane bounds for a manual top-up (change here + docs if the owner vetoes). */
@@ -187,6 +188,7 @@ export interface DecidedTopupRow {
   txn_ref: string;
   bot_id: number | null;
   video_id: string | null;
+  created_at: number;
 }
 
 /** Outcome of the buy step that follows confirming a direct video payment. */
@@ -203,6 +205,8 @@ export type DecideTopupResult =
       ok: true;
       row: DecidedTopupRow;
       balanceAfterMmk: number | null;
+      /** D123 first top-up bonus credited by this decision (0 = none). */
+      firstBonusMmk: number;
       /** null for wallet top-ups and rejections; set when a direct video payment was confirmed. */
       purchase: DirectPurchaseResult | null;
     }
@@ -395,6 +399,43 @@ export async function latestTopup(
 }
 
 /**
+ * D123: claims the once-only first top-up bonus. The guarded UPDATE is the
+ * gate — only the winner may credit a bonus, so concurrent confirms (two
+ * top-ups, manual + Stars) grant it exactly once. The NOT EXISTS trio is
+ * the hasToppedUp definition (lib/checkin.ts), excluding the payment being
+ * decided right now: a user who paid before D123 never wins, and a second
+ * in-flight payment sees the first one's confirmed row and loses. A rival
+ * payment decided only after this one was created does not block: both
+ * confirms may flip before either claims, and the atomic claim then picks
+ * the single winner instead of both losing.
+ */
+async function claimFirstBonus(
+  db: D1Database,
+  tgId: number,
+  now: number,
+  exclude: { topupId?: number; starOrderId?: number; selfCreatedAt: number },
+): Promise<boolean> {
+  const claimed = await db
+    .prepare(
+      `UPDATE users SET first_bonus_at = ?2
+        WHERE tg_id = ?1 AND first_bonus_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM topups
+                           WHERE tg_id = ?1 AND status = 'confirmed' AND id <> ?3
+                             AND decided_at <= ?5)
+          AND NOT EXISTS (SELECT 1 FROM star_orders
+                           WHERE tg_id = ?1 AND status = 'paid' AND id <> ?4
+                             AND paid_at <= ?5)
+          AND NOT EXISTS (SELECT 1 FROM wallet_entries
+                           WHERE tg_id = ?1 AND kind = 'topup'
+                             AND NOT (ref_type = 'star_order' AND ref_id = ?4))
+        RETURNING tg_id`,
+    )
+    .bind(tgId, now, exclude.topupId ?? -1, exclude.starOrderId ?? -1, exclude.selfCreatedAt)
+    .first<{ tg_id: number }>();
+  return claimed !== null;
+}
+
+/**
  * Admin decision on a top-up. Exactly-once: the guarded pending→decided flip
  * is the gate; only the winner credits the balance (confirm) and writes the
  * ledger row. A second tap reports not_pending without touching money.
@@ -412,7 +453,7 @@ export async function decideTopup(
     .prepare(
       `UPDATE topups SET status = ?2, decided_at = ?3, decided_by = ?4
        WHERE id = ?1 AND status = 'pending'
-       RETURNING id, tg_id, amount_mmk, txn_ref, bot_id, video_id`,
+       RETURNING id, tg_id, amount_mmk, txn_ref, bot_id, video_id, created_at`,
     )
     .bind(id, decision, now, adminId)
     .first<DecidedTopupRow>();
@@ -427,22 +468,38 @@ export async function decideTopup(
   }
 
   if (decision === "rejected") {
-    return { ok: true, row, balanceAfterMmk: null, purchase: null };
+    return { ok: true, row, balanceAfterMmk: null, firstBonusMmk: 0, purchase: null };
   }
 
   // Membership (D77) buys time, not balance, so there is no ledger entry.
+  // D123: it earns no first top-up bonus (no tokens credited) but counts as
+  // having topped up — same as the check-in gate — so it consumes the claim.
   if (!row.video_id && isMembershipPayment(row.amount_mmk)) {
+    await claimFirstBonus(db, row.tg_id, now, { topupId: row.id, selfCreatedAt: row.created_at });
     await extendMembership(db, row.tg_id, now).run();
-    return { ok: true, row, balanceAfterMmk: await getBalance(db, row.tg_id), purchase: null };
+    return {
+      ok: true, row, balanceAfterMmk: await getBalance(db, row.tg_id),
+      firstBonusMmk: 0, purchase: null,
+    };
   }
 
   // A direct video payment gets no pack bonus.
   const credit = row.video_id ? row.amount_mmk : creditFor(row.amount_mmk);
+  // D123: claim before crediting so the bonus lands in the same balance
+  // update; percent 0 still consumes the claim (no retro-grant later).
+  const percent = await getFirstBonusPercent(db);
+  // A legacy direct video payment is not a token top-up: it consumes the
+  // claim (it counts as topped up) but earns no bonus, like membership.
+  const bonus =
+    !row.video_id && (await claimFirstBonus(db, row.tg_id, now, { topupId: row.id, selfCreatedAt: row.created_at }))
+      ? firstBonusMmk(credit, percent)
+      : 0;
+  if (row.video_id) await claimFirstBonus(db, row.tg_id, now, { topupId: row.id, selfCreatedAt: row.created_at });
   const credited = await db
     .prepare(
       `UPDATE users SET balance_mmk = balance_mmk + ?2 WHERE tg_id = ?1 RETURNING balance_mmk`,
     )
-    .bind(row.tg_id, credit)
+    .bind(row.tg_id, credit + bonus)
     .first<{ balance_mmk: number }>();
   const balanceAfter = credited?.balance_mmk ?? 0;
   await db
@@ -450,10 +507,21 @@ export async function decideTopup(
       `INSERT INTO wallet_entries (tg_id, kind, amount_mmk, balance_after_mmk, ref_type, ref_id, created_at)
        VALUES (?1, 'topup', ?2, ?3, 'topup', ?4, ?5)`,
     )
-    .bind(row.tg_id, credit, balanceAfter, row.id, now)
+    .bind(row.tg_id, credit, balanceAfter - bonus, row.id, now)
     .run();
+  if (bonus > 0) {
+    await db
+      .prepare(
+        `INSERT INTO wallet_entries (tg_id, kind, amount_mmk, balance_after_mmk, ref_type, ref_id, created_at)
+         VALUES (?1, 'first_bonus', ?2, ?3, 'topup', ?4, ?5)`,
+      )
+      .bind(row.tg_id, bonus, balanceAfter, row.id, now)
+      .run();
+  }
 
-  if (!row.video_id) return { ok: true, row, balanceAfterMmk: balanceAfter, purchase: null };
+  if (!row.video_id) {
+    return { ok: true, row, balanceAfterMmk: balanceAfter, firstBonusMmk: bonus, purchase: null };
+  }
 
   // Direct video payment: spend exactly what was just credited (the amount the user
   // agreed to at request time), so the net balance change is 0 and the video unlocks
@@ -471,6 +539,7 @@ export async function decideTopup(
       ok: true,
       row,
       balanceAfterMmk: buy.balanceMmk,
+      firstBonusMmk: bonus,
       purchase: { ok: true, entitlementId: buy.entitlementId, balanceMmk: buy.balanceMmk },
     };
   }
@@ -478,6 +547,7 @@ export async function decideTopup(
     ok: true,
     row,
     balanceAfterMmk: await getBalance(db, row.tg_id),
+    firstBonusMmk: bonus,
     purchase: { ok: false, reason: buy.reason },
   };
 }
@@ -672,36 +742,100 @@ export interface StarOrder {
 export const findStarOrder = (db: D1Database, id: number) =>
   db.prepare("SELECT * FROM star_orders WHERE id = ?1").bind(id).first<StarOrder>();
 
+/**
+ * D123 eligibility inside the settle batch, for the user row being updated:
+ * bonus unclaimed and never topped up (hasToppedUp trio), excluding this
+ * order itself. Evaluated per statement before the claim stamp lands, so
+ * the bonus ledger row, the balance bump and the claim all agree; the batch
+ * transaction serializes against a concurrent manual confirm.
+ */
+const STAR_BONUS_ELIGIBLE = `first_bonus_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM topups
+                   WHERE tg_id = users.tg_id AND status = 'confirmed' AND decided_at <= ?6)
+  AND NOT EXISTS (SELECT 1 FROM star_orders
+                   WHERE tg_id = users.tg_id AND status = 'paid' AND id <> ?1
+                     AND paid_at <= ?6)
+  AND NOT EXISTS (SELECT 1 FROM wallet_entries
+                   WHERE tg_id = users.tg_id AND kind = 'topup'
+                     AND NOT (ref_type = 'star_order' AND ref_id = ?1))`;
+
 /** Ledger, balance and status flip in one transaction; a redelivered update is a no-op. */
-export async function settleStarOrder(db: D1Database, order: StarOrder, chargeId: string, now: number): Promise<void> {
+export async function settleStarOrder(
+  db: D1Database,
+  order: StarOrder,
+  chargeId: string,
+  now: number,
+): Promise<{ firstBonusMmk: number }> {
+  if (order.status === "paid") return { firstBonusMmk: 0 };
   if (!order.video_id && isMembershipPayment(order.amount_mmk)) {
+    // D123: membership earns no bonus but consumes the claim (check-in gate
+    // counts it as topped up), stamped only while the order is still open.
     await db.batch([
+      db.prepare(
+        `UPDATE users SET first_bonus_at = ?2 WHERE tg_id = ?3 AND ${STAR_BONUS_ELIGIBLE}
+         AND EXISTS (SELECT 1 FROM star_orders WHERE id = ?1 AND status = 'created')`,
+      ).bind(order.id, now, order.tg_id, 0, 0, order.created_at),
       extendMembership(db, order.tg_id, now, order.id),
       db.prepare(
         `UPDATE star_orders SET status = 'paid', charge_id = ?2, paid_at = ?3 WHERE id = ?1 AND status = 'created'`,
       ).bind(order.id, chargeId, now),
     ]);
-    return;
+    return { firstBonusMmk: 0 };
   }
   const credit = order.video_id ? order.amount_mmk : creditFor(order.amount_mmk);
+  // Legacy direct video pay consumes the claim at 0 bonus (see decideTopup);
+  // the batch claim stamp below still runs with bonus = 0.
+  const bonus = order.video_id
+    ? 0
+    : firstBonusMmk(credit, await getFirstBonusPercent(db));
   await db.batch([
     db.prepare(
       `INSERT INTO wallet_entries (tg_id, kind, amount_mmk, balance_after_mmk, ref_type, ref_id, created_at)
        SELECT o.tg_id, 'topup', ?3, u.balance_mmk + ?3, 'star_order', o.id, ?2
        FROM star_orders o JOIN users u ON u.tg_id = o.tg_id WHERE o.id = ?1 AND o.status = 'created'`,
     ).bind(order.id, now, credit),
+    // D123 bonus ledger row, only when eligible and the percent grants > 0.
     db.prepare(
-      `UPDATE users SET balance_mmk = balance_mmk + ?2 WHERE tg_id = ?3
-       AND EXISTS (SELECT 1 FROM star_orders WHERE id = ?1 AND status = 'created')`,
-    ).bind(order.id, credit, order.tg_id),
+      `INSERT INTO wallet_entries (tg_id, kind, amount_mmk, balance_after_mmk, ref_type, ref_id, created_at)
+       SELECT o.tg_id, 'first_bonus', ?4, u.balance_mmk + ?3 + ?4, 'star_order', o.id, ?2
+       FROM star_orders o JOIN users u ON u.tg_id = o.tg_id
+       WHERE o.id = ?1 AND o.status = 'created' AND ?4 > 0
+         AND u.first_bonus_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM topups
+                          WHERE tg_id = u.tg_id AND status = 'confirmed'
+                            AND decided_at <= ?5)
+         AND NOT EXISTS (SELECT 1 FROM star_orders
+                          WHERE tg_id = u.tg_id AND status = 'paid' AND id <> ?1
+                            AND paid_at <= ?5)
+         AND NOT EXISTS (SELECT 1 FROM wallet_entries
+                          WHERE tg_id = u.tg_id AND kind = 'topup'
+                            AND NOT (ref_type = 'star_order' AND ref_id = ?1))`,
+    ).bind(order.id, now, credit, bonus, order.created_at),
+    // Balance bump + claim stamp in one row update: the CASE re-checks
+    // eligibility on the row itself, so the claim can only win once.
+    db.prepare(
+      `UPDATE users
+          SET balance_mmk = balance_mmk + ?2 + CASE WHEN ${STAR_BONUS_ELIGIBLE} THEN ?4 ELSE 0 END,
+              first_bonus_at = CASE WHEN ${STAR_BONUS_ELIGIBLE} THEN ?5 ELSE first_bonus_at END
+        WHERE tg_id = ?3
+          AND EXISTS (SELECT 1 FROM star_orders WHERE id = ?1 AND status = 'created')`,
+    ).bind(order.id, credit, order.tg_id, bonus, now, order.created_at),
     db.prepare(
       `UPDATE star_orders SET status = 'paid', charge_id = ?2, paid_at = ?3 WHERE id = ?1 AND status = 'created'`,
     ).bind(order.id, chargeId, now),
   ]);
+  const granted = await db
+    .prepare(
+      `SELECT amount_mmk FROM wallet_entries
+        WHERE kind = 'first_bonus' AND ref_type = 'star_order' AND ref_id = ?1`,
+    )
+    .bind(order.id)
+    .first<{ amount_mmk: number }>();
   // Direct video pay: if this cannot complete, the money stays as balance.
   if (order.video_id && order.video_price) {
     await debitForPurchase(db, {
       tgId: order.tg_id, videoId: order.video_id, price: order.video_price, botId: order.bot_id, now,
     });
   }
+  return { firstBonusMmk: granted?.amount_mmk ?? 0 };
 }

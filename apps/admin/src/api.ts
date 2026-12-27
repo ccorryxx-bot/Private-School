@@ -646,6 +646,19 @@ export function updatePassSettings(priceTokens: number): Promise<{ pass: { price
 }
 
 /** D121 Daily Check-in streak rewards, Day 1..7 tokens. */
+export function getFirstBonusSettings(): Promise<{ firstBonus: { percent: number } }> {
+  return apiJson<{ firstBonus: { percent: number } }>("/admin/settings/first-bonus");
+}
+
+export function updateFirstBonusSettings(
+  percent: number,
+): Promise<{ firstBonus: { percent: number } }> {
+  return apiJson<{ firstBonus: { percent: number } }>("/admin/settings/first-bonus", {
+    method: "PUT",
+    body: JSON.stringify({ percent }),
+  });
+}
+
 export function getCheckinSettings(): Promise<{ checkin: { rewards: number[] } }> {
   return apiJson<{ checkin: { rewards: number[] } }>("/admin/settings/checkin");
 }

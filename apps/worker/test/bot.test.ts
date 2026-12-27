@@ -261,18 +261,20 @@ describe("top-up buttons and commands", () => {
     seedTopup(20000);
     await send(press(ADMIN_A, "tc:1"));
     expect(topupStatus()).toMatchObject({ status: "confirmed", decided_by: ADMIN_A });
-    expect(balanceOf()).toBe(20000);
+    expect(balanceOf()).toBe(40000); // D123 first top-up bonus x2
     expect(api.answers[0]?.text).toBe("Top-up #1 confirmed.");
     expect(api.edits[0]?.text).toContain("Top-up #1 confirmed.");
 
     const notices = api.sent.filter((s) => s.chatId === USER);
     expect(notices).toHaveLength(1);
-    expect(notices[0]?.text).toBe("Top-up confirmed. Balance: 20000 MMK.");
+    expect(notices[0]?.text).toBe(
+      "Top-up confirmed. Balance: 40000 MMK.\n🎁 First top-up bonus: +66 Token added.",
+    );
 
     // A second confirm tap (or a reject tap) changes nothing.
     await send(press(ADMIN_B, "tc:1"));
     await send(press(ADMIN_B, "tr:1"));
-    expect(balanceOf()).toBe(20000);
+    expect(balanceOf()).toBe(40000);
     expect(api.answers.at(-1)?.text).toBe("Top-up #1 already decided.");
     expect(api.sent.filter((s) => s.chatId === USER)).toHaveLength(1);
     expect(db.row("SELECT COUNT(*) AS n FROM wallet_entries WHERE kind = 'topup'")?.n).toBe(1);
@@ -294,18 +296,18 @@ describe("top-up buttons and commands", () => {
     seedTopup(12000);
     await send(msg(ADMIN_A, "/tconfirm 1"));
     expect(topupStatus()?.status).toBe("confirmed");
-    expect(balanceOf()).toBe(12000);
+    expect(balanceOf()).toBe(24000); // D123 x2 first top-up
     expect(api.sent.at(-1)?.text).toBe("Top-up #1 confirmed.");
 
     // Stale button tap after the command changes nothing.
     await send(press(ADMIN_B, "tc:1"));
-    expect(balanceOf()).toBe(12000);
+    expect(balanceOf()).toBe(24000); // D123 x2 first top-up
     expect(api.answers.at(-1)?.text).toBe("Top-up #1 already decided.");
 
     seedTopup(9000, "TOP2");
     await send(msg(ADMIN_A, "/treject 2"));
     expect(db.row<{ status: string }>("SELECT status FROM topups WHERE id = 2")?.status).toBe("rejected");
-    expect(balanceOf()).toBe(12000);
+    expect(balanceOf()).toBe(24000); // D123 x2 first top-up
     expect(api.sent.at(-1)?.text).toBe("Top-up #2 rejected.");
   });
 

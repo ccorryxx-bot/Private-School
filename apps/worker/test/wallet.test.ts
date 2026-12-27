@@ -274,8 +274,9 @@ describe("top-up decisions and state polling", () => {
     expect(before).toMatchObject({ status: "pending", amountMmk: 20000, balanceMmk: 0 });
 
     const decided = await decideTopup(env.DB, created.topupId, "confirmed", ADMIN_A, NOW + 10);
-    expect(decided).toMatchObject({ ok: true, balanceAfterMmk: 20000 });
-    expect(balanceOf()).toBe(20000);
+    // D123: first top-up doubles (20000 credit + 20000 bonus).
+    expect(decided).toMatchObject({ ok: true, balanceAfterMmk: 40000, firstBonusMmk: 20000 });
+    expect(balanceOf()).toBe(40000);
     expect(
       db.row<{ kind: string; amount_mmk: number; balance_after_mmk: number; ref_type: string; ref_id: number }>(
         "SELECT kind, amount_mmk, balance_after_mmk, ref_type, ref_id FROM wallet_entries",
@@ -290,14 +291,14 @@ describe("top-up decisions and state polling", () => {
 
     const second = await decideTopup(env.DB, created.topupId, "confirmed", ADMIN_B, NOW + 20);
     expect(second).toEqual({ ok: false, reason: "not_pending", status: "confirmed" });
-    expect(balanceOf()).toBe(20000);
-    expect(db.row("SELECT COUNT(*) AS n FROM wallet_entries")?.n).toBe(1);
+    expect(balanceOf()).toBe(40000);
+    expect(db.row("SELECT COUNT(*) AS n FROM wallet_entries")?.n).toBe(2); // topup + first_bonus
 
     const after = (await (await topupState(token, created.topupId, NOW + 30)).json()) as {
       status: string;
       balanceMmk: number;
     };
-    expect(after).toMatchObject({ status: "confirmed", balanceMmk: 20000 });
+    expect(after).toMatchObject({ status: "confirmed", balanceMmk: 40000, firstBonusMmk: 20000 });
   });
 
   it("racing confirms settle exactly once at the module layer", async () => {
@@ -311,8 +312,8 @@ describe("top-up decisions and state polling", () => {
       decideTopup(env.DB, created.topupId, "confirmed", ADMIN_B, NOW + 10),
     ]);
     expect([a, b].filter((r) => r.ok)).toHaveLength(1);
-    expect(balanceOf()).toBe(30000);
-    expect(db.row("SELECT COUNT(*) AS n FROM wallet_entries")?.n).toBe(1);
+    expect(balanceOf()).toBe(60000); // D123 x2, granted once despite the race
+    expect(db.row("SELECT COUNT(*) AS n FROM wallet_entries WHERE kind = 'first_bonus'")?.n).toBe(1);
   });
 
   it("reject credits nothing and writes no ledger row", async () => {
@@ -353,8 +354,8 @@ describe("top-up decisions and state polling", () => {
 
     const res = await buy(token, "v1", NOW + 20);
     expect(res.status).toBe(201);
-    expect(((await res.json()) as { balanceMmk: number }).balanceMmk).toBe(15000);
-    expect(balanceOf()).toBe(15000);
+    expect(((await res.json()) as { balanceMmk: number }).balanceMmk).toBe(35000); // 40000 (D123 x2) - 5000
+    expect(balanceOf()).toBe(35000);
   });
 });
 

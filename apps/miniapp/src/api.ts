@@ -465,7 +465,15 @@ export function submitBuy(
 
 export type TopupProvider = "kbz" | "wave";
 
+/** D123 First Top-Up Bonus eligibility (server-decided). */
+export interface FirstBonusInfo {
+  eligible: boolean;
+  percent: number;
+}
+
 export interface TopupStateInfo {
+  /** D123 bonus credited by this top-up's confirmation (0 = none). */
+  firstBonusMmk?: number;
   topupId: number;
   /** "cancelled" = the server auto-cancelled it after 10 minutes without an admin decision. */
   status: "pending" | "confirmed" | "rejected" | "cancelled";
@@ -482,10 +490,18 @@ export const createStarOrder = (input: { stars: number }) =>
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
   });
 export const fetchStarOrder = (id: number) => apiJson<PaidState & { status: string }>(`/api/stars/orders/${id}`);
-export interface PaidState { balanceMmk: number; videoId: string | null; videoState: string | null }
+export interface PaidState {
+  balanceMmk: number;
+  videoId: string | null;
+  videoState: string | null;
+  /** D123 bonus credited by this purchase (0/absent = none). */
+  firstBonusMmk?: number;
+}
 
 export interface WalletInfo {
   manualPay?: boolean;
+  /** D123; absent on older workers. */
+  firstBonus?: FirstBonusInfo;
   balanceMmk: number;
   paymentInfo: PaymentInfo;
   latestTopup: { id: number; status: string; amountMmk: number; createdAt: number } | null;

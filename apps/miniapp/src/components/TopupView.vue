@@ -5,6 +5,7 @@ import Icon from "./Icon.vue";
 import { copyText, hapticError, hapticSelection, hapticSuccess, showAlert } from "../telegram";
 import type { PaidState, PaymentInfo, TopupProvider } from "../api";
 import StarsPay from "./StarsPay.vue";
+import FirstBonusBanner from "./FirstBonusBanner.vue";
 import TokenPacks from "./TokenPacks.vue";
 import TrustBadges from "./TrustBadges.vue";
 import TokenCoin from "./TokenCoin.vue";
@@ -28,6 +29,8 @@ const props = defineProps<{
   error: string | null;
   /** D86: wallet only — MMK (and Stars) buy tokens; tokens buy videos. */
   manualPay: boolean;
+  /** D123: >0 while the first top-up bonus is available to this user. */
+  firstBonusPercent?: number;
 }>();
 const emit = defineEmits<{ back: []; submit: [provider: TopupProvider]; paid: [state: PaidState] }>();
 const amount = defineModel<string>("amount", { required: true });
@@ -144,7 +147,8 @@ onBeforeUnmount(() => {
         <p>Opening your vault…</p>
       </div>
       <div class="packs-wrap" :class="{ entered, settled: played }">
-        <TokenPacks v-model="amount" />
+        <FirstBonusBanner v-if="(firstBonusPercent ?? 0) > 0" :percent="firstBonusPercent ?? 0" />
+        <TokenPacks v-model="amount" :first-bonus-percent="firstBonusPercent ?? 0" />
         <TrustBadges />
       </div>
       <div class="packs-foot" :class="{ entered: entered && !played, settled: played }">

@@ -37,6 +37,7 @@ import {
   type TopupProvider,
   type PaidState,
   type PassInfo,
+  type FirstBonusInfo,
 } from "./api";
 import {
   botIdFromUrl,
@@ -160,6 +161,11 @@ const payError = ref<string | null>(null);
 const TOPUP_MIN_MMK = 1000;
 const TOPUP_MAX_MMK = 1_000_000;
 const manualPay = ref(true);
+/** D123 First Top-Up Bonus: server-decided eligibility + percent (wallet payload). */
+const firstBonus = ref<FirstBonusInfo>({ eligible: false, percent: 0 });
+const firstBonusPercent = computed(() =>
+  firstBonus.value.eligible ? firstBonus.value.percent : 0,
+);
 const topupAmount = ref("");
 const topupTxn = ref("");
 const topupLoading = ref(false);
@@ -263,6 +269,19 @@ function showDeclinedToast(): void {
   toast.value = {
     title: "Declined Your Request",
     body: "Admin မှ တောင်းဆိုမှုကို ပယ်ဖျက်ထားပါသည်။ ငွေလွှဲပြီးပါက ထပ်မံတောင်းဆိုနိုင်ပါသည်။",
+    seq: toastSeq,
+  };
+  toastTimer = window.setTimeout(hideToast, TOAST_MS);
+}
+/** D123: bonus landed with a confirmed top-up — celebrate it once. */
+function showFirstBonusToast(firstBonusMmk: number): void {
+  if (firstBonusMmk <= 0) return;
+  firstBonus.value = { eligible: false, percent: firstBonus.value.percent };
+  hideToast();
+  toastSeq += 1;
+  toast.value = {
+    title: "🎁 First Top-Up Bonus",
+    body: `+${Math.floor(firstBonusMmk / 300).toLocaleString("en-US")} Token FREE added to your balance.`,
     seq: toastSeq,
   };
   toastTimer = window.setTimeout(hideToast, TOAST_MS);
@@ -741,8 +760,9 @@ function onTopupSheetClose(): void {
 
 /** D96: tokens landed mid-unlock — back to the wall for the one-tap unlock.
  * A plain rail top-up (no buy intent, no wall before) returns quietly. */
-function onTopupSheetPaid(balance: number): void {
+function onTopupSheetPaid(balance: number, firstBonusMmk = 0): void {
   balanceMmk.value = balance;
+  showFirstBonusToast(firstBonusMmk);
   topupSheetOpen.value = false;
   // D120: paid return reopens the pass confirm over the wall, never auto-debits.
   if (wallPassResume) {
@@ -774,6 +794,7 @@ async function refreshWalletQuiet(): Promise<void> {
     balanceMmk.value = wallet.balanceMmk;
     paymentInfo.value = wallet.paymentInfo;
     manualPay.value = wallet.manualPay !== false;
+    if (wallet.firstBonus) firstBonus.value = wallet.firstBonus;
   } catch {
     // catalog already gave payment info + balance; keep last good values
   }
@@ -855,6 +876,7 @@ async function onSubmitTopup(provider: TopupProvider): Promise<void> {
 async function onPaid(st: PaidState): Promise<void> {
   topupTxn.value = "";
   balanceMmk.value = st.balanceMmk;
+  showFirstBonusToast(st.firstBonusMmk ?? 0);
   await refreshCatalogQuiet();
   // D86: tokens landed. Back to the video wall for the one-tap unlock, else the list.
   if (topupReturn === "offshow" && selectedProfile.value) {
@@ -1139,6 +1161,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
       :balance-mmk="balanceMmk"
       :payment-info="paymentInfo"
       :manual-pay="manualPay"
+      :first-bonus-percent="firstBonusPercent"
       @close="onTopupSheetClose"
       @balance="balanceMmk = $event"
       @paid="onTopupSheetPaid"
@@ -1184,6 +1207,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     @back="exitTopup"
     @submit="onSubmitTopup"
     :manual-pay="manualPay"
+    :first-bonus-percent="firstBonusPercent"
     @paid="onPaid"
   />
 

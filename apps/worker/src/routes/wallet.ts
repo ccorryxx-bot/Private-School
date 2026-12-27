@@ -10,6 +10,7 @@ import type { Env } from "../env";
 import { deriveUserVideoState } from "../lib/entitlements";
 import { requireUser } from "../lib/guard";
 import { HttpError, json, readJson } from "../lib/http";
+import { getFirstBonusInfo } from "../lib/first-bonus";
 import { getPaymentInfo } from "../lib/settings";
 import {
   createTopup,
@@ -144,7 +145,17 @@ export async function handleTopupState(req: Request, env: Env, now: number): Pro
     videoState = (await deriveUserVideoState(env.DB, user.tg_id, state.videoId, now)).state;
   }
 
+  const bonusRow =
+    state.status === "confirmed"
+      ? await env.DB.prepare(
+          `SELECT amount_mmk FROM wallet_entries
+            WHERE kind = 'first_bonus' AND ref_type = 'topup' AND ref_id = ?1`,
+        )
+          .bind(state.id)
+          .first<{ amount_mmk: number }>()
+      : null;
   return json({
+    firstBonusMmk: bonusRow?.amount_mmk ?? 0,
     topupId: state.id,
     status: state.status,
     amountMmk: state.amountMmk,
@@ -159,15 +170,17 @@ export async function handleTopupState(req: Request, env: Env, now: number): Pro
 export async function handleWallet(req: Request, env: Env, now: number): Promise<Response> {
   const { user } = await requireUser(req, env, now);
 
-  const [paymentInfo, latest] = await Promise.all([
+  const [paymentInfo, latest, firstBonus] = await Promise.all([
     getPaymentInfo(env.DB),
     latestTopup(env.DB, user.tg_id),
+    getFirstBonusInfo(env.DB, user.tg_id),
   ]);
 
   return json({
     balanceMmk: user.balance_mmk,
     paymentInfo,
     manualPay: env.MANUAL_PAY_ENABLED !== "false",
+    firstBonus,
     latestTopup: latest
       ? { id: latest.id, status: latest.status, amountMmk: latest.amountMmk, createdAt: latest.createdAt }
       : null,

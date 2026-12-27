@@ -9,6 +9,7 @@ import {
   getMe,
   getOnShowSettings,
   getCheckinSettings,
+  getFirstBonusSettings,
   getPassSettings,
   getPaymentSettings,
   listProfiles,
@@ -26,6 +27,7 @@ import {
   setPublished,
   updateOnShowSettings,
   updateCheckinSettings,
+  updateFirstBonusSettings,
   updatePassSettings,
   updatePaymentSettings,
   uploadFileMultipart,
@@ -372,6 +374,7 @@ async function loadMe() {
     await loadOnShowSettings();
     await loadPassSettings();
     await loadCheckinSettings();
+    await loadFirstBonusSettings();
   } catch (err) {
     if (handle401(err)) return;
     meState.value = "error";
@@ -553,6 +556,49 @@ async function saveCheckinSettings() {
     if (!handle401(err)) checkinErr.value = humanError(err);
   } finally {
     checkinBusy.value = false;
+  }
+}
+
+// ----- First Top-Up Bonus percent (D123) -----
+const firstBonusSaved = ref<number | null>(null);
+const firstBonusDraft = ref(100);
+const firstBonusBusy = ref(false);
+const firstBonusErr = ref("");
+const firstBonusMsg = ref("");
+const firstBonusValid = computed(
+  () =>
+    Number.isInteger(firstBonusDraft.value) &&
+    firstBonusDraft.value >= 0 &&
+    firstBonusDraft.value <= 500,
+);
+const firstBonusDirty = computed(
+  () => firstBonusSaved.value !== null && firstBonusSaved.value !== firstBonusDraft.value,
+);
+
+async function loadFirstBonusSettings() {
+  try {
+    firstBonusSaved.value = (await getFirstBonusSettings()).firstBonus.percent;
+    firstBonusDraft.value = firstBonusSaved.value;
+  } catch (err) {
+    if (!handle401(err)) firstBonusErr.value = humanError(err);
+  }
+}
+
+async function saveFirstBonusSettings() {
+  if (firstBonusBusy.value || !firstBonusValid.value) return;
+  firstBonusBusy.value = true;
+  firstBonusErr.value = "";
+  firstBonusMsg.value = "";
+  try {
+    firstBonusSaved.value = (
+      await updateFirstBonusSettings(firstBonusDraft.value)
+    ).firstBonus.percent;
+    firstBonusDraft.value = firstBonusSaved.value;
+    firstBonusMsg.value = "သိမ်းပြီးပြီ — ပထမဆုံး top-up လုပ်သူတွေ ဒီ bonus နဲ့ ရမယ်";
+  } catch (err) {
+    if (!handle401(err)) firstBonusErr.value = humanError(err);
+  } finally {
+    firstBonusBusy.value = false;
   }
 }
 
@@ -1663,6 +1709,42 @@ onUnmounted(() => {
           @click="saveCheckinSettings"
         >
           <span v-if="checkinBusy" class="spinner" aria-hidden="true"></span>
+          သိမ်းမယ်
+        </button>
+      </div>
+
+      <!-- First Top-Up Bonus percent (D123): once per user, 100 = x2, 0 = off -->
+      <h2 class="section-title">🎁 First Top-Up Bonus</h2>
+      <div class="card">
+        <div class="field">
+          <label for="first-bonus-percent">
+            ပထမဆုံး top-up bonus (%) — 100 ဆိုရင် x2၊ 0 ဆိုရင် ပိတ်ထားတယ်၊ user တစ်ယောက် တစ်ခါပဲရမယ်
+          </label>
+          <input
+            id="first-bonus-percent"
+            v-model.number="firstBonusDraft"
+            class="input"
+            type="number"
+            min="0"
+            max="500"
+            step="1"
+            inputmode="numeric"
+            :disabled="firstBonusBusy"
+          />
+          <p v-if="!firstBonusValid" class="hint">0 ကနေ 500 ကြား ကိန်းပြည့် ထည့်ပါ</p>
+          <p v-else class="hint">
+            Membership ဝယ်တာက bonus မရဘူး၊ ဒါပေမယ့် bonus အခွင့်အရေးကိုတော့ သုံးပြီးသား ဖြစ်သွားမယ်
+          </p>
+        </div>
+        <p v-if="firstBonusErr" class="error-text" role="alert">{{ firstBonusErr }}</p>
+        <p v-if="firstBonusMsg" class="success-text">{{ firstBonusMsg }}</p>
+        <button
+          type="button"
+          class="btn btn-primary"
+          :disabled="firstBonusBusy || !firstBonusDirty || !firstBonusValid"
+          @click="saveFirstBonusSettings"
+        >
+          <span v-if="firstBonusBusy" class="spinner" aria-hidden="true"></span>
           သိမ်းမယ်
         </button>
       </div>

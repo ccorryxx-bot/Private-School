@@ -26,7 +26,7 @@ describe("telegram stars", () => {
     await paid("b");
     expect(api.checkouts).toEqual([true, false]);
     expect(api.refunds).toEqual(["b"]);
-    expect(await getBalance(env.DB, 7)).toBe(4000);
+    expect(await getBalance(env.DB, 7)).toBe(8000); // D123 first top-up bonus x2
     expect((await findStarOrder(env.DB, 1))?.status).toBe("paid");
   });
 });

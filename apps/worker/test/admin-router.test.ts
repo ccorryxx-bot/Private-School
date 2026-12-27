@@ -198,11 +198,11 @@ describe("POST /api/telegram/admin-actions (taps forwarded by admin-router)", ()
     seedTopup({ videoId: null, amount: 20000, txn: "5550001" });
     await tap(press(ADMIN_B, "ps_ok:1"));
     expect(topup()).toMatchObject({ status: "confirmed", decided_by: ADMIN_B });
-    expect(balance()).toBe(20000);
+    expect(balance()).toBe(40000); // D123 first top-up bonus x2
     await tap(press(ADMIN_A, "ps_ok:1"));
-    expect(balance()).toBe(20000);
+    expect(balance()).toBe(40000);
     expect(api.sent.filter((s) => s.chatId === USER).map((s) => s.text)).toEqual([
-      "Top-up confirmed. Balance: 20000 MMK.",
+      "Top-up confirmed. Balance: 40000 MMK.\n🎁 First top-up bonus: +66 Token added.",
     ]);
   });
 
@@ -274,11 +274,11 @@ describe("POST /api/telegram/admin-actions (taps forwarded by admin-router)", ()
     expect(first.status).toBe(500);
     expect(await first.json()).toEqual({ error: "retry" });
     expect(topup()?.status).toBe("confirmed");
-    expect(balance()).toBe(8000);
+    expect(balance()).toBe(16000); // D123 first top-up bonus x2
 
     const second = await tap(press(ADMIN_A, "ps_ok:1"));
     expect(second.status).toBe(200);
-    expect(balance()).toBe(8000);
+    expect(balance()).toBe(16000); // D123 first top-up bonus x2
     expect(routerApi.answers.at(-1)?.text).toBe("Top-up #1 already decided.");
   });
 });

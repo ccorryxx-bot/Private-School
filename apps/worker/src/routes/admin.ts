@@ -29,6 +29,11 @@ import { isValidShowtimeMin } from "../lib/showtime";
 import { getOnShowSettings, parseOnShowSettingsInput, updateOnShowSettings } from "../lib/onshow";
 import { getPassPrice, parsePassPriceInput, updatePassPrice } from "../lib/all-access";
 import { getCheckinRewards, parseCheckinRewardsInput, updateCheckinRewards } from "../lib/checkin";
+import {
+  getFirstBonusPercent,
+  parseFirstBonusPercentInput,
+  updateFirstBonusPercent,
+} from "../lib/first-bonus";
 import { getPaymentInfo, parsePaymentInfoInput, updatePaymentInfo } from "../lib/settings";
 import {
   getWatermarkDefault,
@@ -1403,6 +1408,22 @@ async function handlePutCheckinSettings(req: Request, env: Env, now: number): Pr
   return json({ checkin: { rewards: await getCheckinRewards(env.DB) } });
 }
 
+/** GET /admin/settings/first-bonus — D123 first top-up bonus percent (default 100 = x2). */
+async function handleGetFirstBonusSettings(req: Request, env: Env, now: number): Promise<Response> {
+  await requireAdmin(req, env, now);
+  return json({ firstBonus: { percent: await getFirstBonusPercent(env.DB) } });
+}
+
+/** PUT /admin/settings/first-bonus {percent} — 0..500, 0 disables (caps in lib/first-bonus). */
+async function handlePutFirstBonusSettings(req: Request, env: Env, now: number): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const body = await readJson(req);
+  const percent = parseFirstBonusPercentInput(body);
+  if (percent === null) throw new HttpError(400, "bad_settings");
+  await updateFirstBonusPercent(env.DB, percent, now);
+  return json({ firstBonus: { percent: await getFirstBonusPercent(env.DB) } });
+}
+
 /** GET /admin/profiles — every profile, in mini app grid order. */
 async function handleListProfiles(req: Request, env: Env, now: number): Promise<Response> {
   await requireAdmin(req, env, now);
@@ -1623,6 +1644,7 @@ async function handleDecidePayment(
     status: decision,
     videoUnlocked: res.purchase?.ok === true,
     balanceMmk: res.balanceAfterMmk,
+    firstBonusMmk: res.firstBonusMmk,
   });
 }
 
@@ -2090,6 +2112,10 @@ export async function handleAdmin(
   if (seg[0] === "admin" && seg.length === 3 && seg[1] === "settings" && seg[2] === "checkin") {
     if (method === "GET") return handleGetCheckinSettings(req, env, now);
     if (method === "PUT") return handlePutCheckinSettings(req, env, now);
+  }
+  if (seg[0] === "admin" && seg.length === 3 && seg[1] === "settings" && seg[2] === "first-bonus") {
+    if (method === "GET") return handleGetFirstBonusSettings(req, env, now);
+    if (method === "PUT") return handlePutFirstBonusSettings(req, env, now);
   }
   if (seg[0] === "admin" && seg.length === 3 && seg[1] === "settings" && seg[2] === "payment") {
     if (method === "GET") return handleGetPaymentSettings(req, env, now);

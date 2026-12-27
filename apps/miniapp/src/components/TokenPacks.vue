@@ -3,6 +3,12 @@ import TokenCoin from "./TokenCoin.vue";
 import { MEMBERSHIP, PACKS } from "../lib/tokens";
 import { hapticSelection } from "../telegram";
 
+/** D123: >0 while the first top-up bonus is available to this user. */
+const props = withDefaults(defineProps<{ firstBonusPercent?: number }>(), {
+  firstBonusPercent: 0,
+});
+const bonusTokens = (tokens: number) => Math.floor((tokens * props.firstBonusPercent) / 100);
+
 const amount = defineModel<string>({ required: true });
 if (amount.value !== String(MEMBERSHIP.mmk) && !PACKS.some((p) => String(p.mmk) === amount.value)) amount.value = "54000";
 
@@ -24,7 +30,17 @@ function pick(mmk: number): void {
       @click="pick(p.mmk)"
     >
       <TokenCoin :size="28" :beat="amount === String(p.mmk)" />
-      <b>{{ p.tokens.toLocaleString("en-US") }} Token</b>
+      <span class="pack-name">
+        <b>
+          {{ p.tokens.toLocaleString("en-US") }} Token
+          <span v-if="bonusTokens(p.tokens) > 0" class="bonus-total">
+            → {{ (p.tokens + bonusTokens(p.tokens)).toLocaleString("en-US") }} Token
+          </span>
+        </b>
+        <small v-if="bonusTokens(p.tokens) > 0" class="bonus-line">
+          🎁 First top-up: +{{ bonusTokens(p.tokens).toLocaleString("en-US") }} Token FREE
+        </small>
+      </span>
       <span v-if="p.save" class="save">Save {{ p.save }}%</span>
       <span class="price">{{ p.mmk.toLocaleString("en-US") }} MMK</span>
     </button>
@@ -56,6 +72,9 @@ function pick(mmk: number): void {
 .pack.on { border-color: #ff2d78; }
 .save { padding: 1px 8px; border-radius: 99px; background: var(--lime); color: #000; font-size: 11px; font-weight: 700; }
 .price { margin-left: auto; font-weight: 700; white-space: nowrap; }
+.pack-name { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-height: 48px; justify-content: center; }
+.bonus-total { color: #4ade80; }
+.bonus-line { font-size: 12px; font-weight: 700; color: #fde68a; }
 .vip {
   display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 14px;
   border: 2px solid transparent; border-radius: 16px; background: linear-gradient(100deg, #c4161c, #c2500a);

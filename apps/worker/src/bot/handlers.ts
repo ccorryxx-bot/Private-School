@@ -218,12 +218,16 @@ export function topupDecisionMessage(
   if (decision === "rejected") {
     return "Admin မှ တောင်းဆိုမှုကို ပယ်ဖျက်ထားပါသည်။ ငွေလွှဲပြီးပါက ထပ်မံတောင်းဆိုနိုင်ပါသည်။";
   }
-  if (res.purchase?.ok) return "Payment confirmed. Video unlocked.";
+  const bonusLine =
+    res.firstBonusMmk > 0
+      ? `\n🎁 First top-up bonus: +${Math.floor(res.firstBonusMmk / 300)} Token added.`
+      : "";
+  if (res.purchase?.ok) return `Payment confirmed. Video unlocked.${bonusLine}`;
   if (res.purchase) {
-    return `Payment confirmed. ${res.row.amount_mmk} MMK added to your balance. Balance: ${res.balanceAfterMmk} MMK.`;
+    return `Payment confirmed. ${res.row.amount_mmk} MMK added to your balance. Balance: ${res.balanceAfterMmk} MMK.${bonusLine}`;
   }
   if (!res.row.video_id && isMembershipPayment(res.row.amount_mmk)) return "Membership confirmed. 30 days added.";
-  return `Top-up confirmed. Balance: ${res.balanceAfterMmk} MMK.`;
+  return `Top-up confirmed. Balance: ${res.balanceAfterMmk} MMK.${bonusLine}`;
 }
 
 /** Sends the decision message to the paying user. Shared by the bot callbacks and the dashboard. */
