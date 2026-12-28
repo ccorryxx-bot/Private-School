@@ -5,7 +5,10 @@ import TokenCoin from "./TokenCoin.vue";
 import {
   ApiError,
   buyMoreBoost,
+  fetchMoreComments,
   fetchMoreLive,
+  postMoreComment,
+  type MoreComment,
   type MoreLiveModel,
   type MorePrices,
 } from "../api";
@@ -119,6 +122,8 @@ onMounted(() => {
   document.addEventListener("webkitfullscreenchange", syncFullscreen);
   window.addEventListener("resize", updateViewport);
   window.addEventListener("orientationchange", updateViewport);
+  window.visualViewport?.addEventListener("resize", syncChatKeyboard);
+  window.visualViewport?.addEventListener("scroll", syncChatKeyboard);
 });
 onBeforeUnmount(() => {
   if (timer !== null) window.clearInterval(timer);
@@ -130,6 +135,9 @@ onBeforeUnmount(() => {
   document.removeEventListener("webkitfullscreenchange", syncFullscreen);
   window.removeEventListener("resize", updateViewport);
   window.removeEventListener("orientationchange", updateViewport);
+  window.visualViewport?.removeEventListener("resize", syncChatKeyboard);
+  window.visualViewport?.removeEventListener("scroll", syncChatKeyboard);
+  stopChat();
   exitMoreFullscreen();
   if (selected.value) emit("room", false);
 });
@@ -167,6 +175,7 @@ function openRoom(model: MoreLiveModel): void {
   playerReady.value = false;
   playerStuck.value = false;
   emit("room", true);
+  startChat();
   void nextTick(() => window.scrollTo(0, 0));
   clearStuckTimer();
   stuckTimer = window.setTimeout(() => {
@@ -177,6 +186,7 @@ function openRoom(model: MoreLiveModel): void {
 function closeRoom(): void {
   hapticSelection();
   exitMoreFullscreen();
+  stopChat();
   selected.value = null;
   playerReady.value = false;
   playerStuck.value = false;
@@ -186,6 +196,129 @@ function closeRoom(): void {
 }
 
 
+
+
+// --- D146 own-UI Live Chat --------------------------------------------------
+// Owner picked mockup A: Private-School users comment under the room in our
+// UI (no Stripchat chat — it has no public API/widget event). Polls every
+// 10s while the room is open; paused in fullscreen and when hidden.
+const CHAT_POLL_MS = 10_000;
+const chatComments = ref<MoreComment[]>([]);
+const chatTotal = ref(0);
+const chatLoading = ref(false);
+const chatError = ref<string | null>(null);
+const chatDraft = ref("");
+const chatSending = ref(false);
+const chatListEl = ref<HTMLElement | null>(null);
+const chatKbInset = ref(0);
+let chatTimer: number | null = null;
+let chatTempId = 0;
+
+const CHAT_COLORS = ["#ff2d78", "#ff6eb1", "#ffbe3c", "#34c759", "#5ac8fa", "#bf5af2", "#ff9f0a"];
+function chatColor(name: string): string {
+  let h = 0;
+  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return CHAT_COLORS[h % CHAT_COLORS.length]!;
+}
+function chatTime(createdAt: number): string {
+  const d = new Date(createdAt * 1000);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+async function scrollChatDown(): Promise<void> {
+  await nextTick();
+  if (chatListEl.value) chatListEl.value.scrollTop = chatListEl.value.scrollHeight;
+}
+
+async function loadChat(initial = false): Promise<void> {
+  const model = selected.value?.username;
+  if (!model) return;
+  if (initial) chatLoading.value = true;
+  try {
+    const res = await fetchMoreComments(model);
+    if (selected.value?.username !== model) return; // room changed mid-flight
+    // Keep still-pending optimistic rows the server has not confirmed yet.
+    const pending = chatComments.value.filter((c) => c.id < 0);
+    chatComments.value = [...res.comments, ...pending];
+    chatTotal.value = res.total;
+    chatError.value = null;
+    if (initial) void scrollChatDown();
+  } catch (err) {
+    if ((err as { code?: string })?.code === "auth_expired") {
+      emit("authExpired");
+      return;
+    }
+    if (chatComments.value.length === 0) chatError.value = "Comments could not load.";
+  } finally {
+    chatLoading.value = false;
+  }
+}
+
+function startChat(): void {
+  stopChat();
+  chatComments.value = [];
+  chatTotal.value = 0;
+  chatError.value = null;
+  chatDraft.value = "";
+  void loadChat(true);
+  chatTimer = window.setInterval(() => {
+    if (isFullscreen.value || document.visibilityState !== "visible") return;
+    void loadChat();
+  }, CHAT_POLL_MS);
+}
+
+function stopChat(): void {
+  if (chatTimer !== null) window.clearInterval(chatTimer);
+  chatTimer = null;
+}
+
+async function sendChat(): Promise<void> {
+  const model = selected.value?.username;
+  const text = chatDraft.value.trim();
+  if (!model || !text || chatSending.value) return;
+  chatSending.value = true;
+  chatDraft.value = "";
+  const temp: MoreComment = {
+    id: --chatTempId,
+    username: "You",
+    text,
+    createdAt: Math.floor(Date.now() / 1000),
+    mine: true,
+  };
+  chatComments.value = [...chatComments.value, temp];
+  void scrollChatDown();
+  try {
+    const { comment } = await postMoreComment(model, text);
+    chatComments.value = chatComments.value.map((c) => (c.id === temp.id ? comment : c));
+    chatTotal.value += 1;
+    chatError.value = null;
+  } catch (err) {
+    chatComments.value = chatComments.value.filter((c) => c.id !== temp.id);
+    chatDraft.value = text; // never lose what they typed
+    hapticError();
+    const code = (err as { code?: string })?.code;
+    chatError.value =
+      code === "rate_limited"
+        ? "Slow down a little — try again in a minute."
+        : code === "links_not_allowed"
+          ? "Links are not allowed in chat."
+          : code === "auth_expired"
+            ? null
+            : "Message did not send. Try again.";
+    if (code === "auth_expired") emit("authExpired");
+  } finally {
+    chatSending.value = false;
+    void scrollChatDown();
+  }
+}
+
+// Keyboard-safe composer (D144 lesson): Telegram Android keeps the layout
+// viewport full-height under the keyboard, so lift the sticky composer by
+// the visual-viewport inset or the keyboard covers what is being typed.
+function syncChatKeyboard(): void {
+  const vv = window.visualViewport;
+  chatKbInset.value = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+}
 
 // --- D141 Boost + D142 free fullscreen/sound ------------------------------
 // Boost (pin grid top 1h) is the only token feature left. Confirm-first;
@@ -577,6 +710,57 @@ function showPreview(model: MoreLiveModel): boolean {
       <p v-if="playerStuck" class="player-stuck">
         The live player is taking long to start. Go back and try another model.
       </p>
+
+      <!-- D146 own-UI Live Chat (mockup A): our users only, no tip box. -->
+      <section v-if="!isFullscreen" class="chat" aria-label="Live Chat">
+        <div class="chat-head">
+          <h2 class="chat-title">Live Chat</h2>
+          <span v-if="chatTotal > 0" class="chat-count">{{ chatTotal }} comments</span>
+        </div>
+        <div ref="chatListEl" class="chat-list">
+          <p v-if="chatLoading && chatComments.length === 0" class="chat-state" aria-busy="true">
+            Loading comments…
+          </p>
+          <div v-else-if="chatError && chatComments.length === 0" class="chat-state">
+            <p>{{ chatError }}</p>
+            <button type="button" class="retry-btn chat-retry" @click="loadChat(true)">Try again</button>
+          </div>
+          <p v-else-if="chatComments.length === 0" class="chat-state">
+            No comments yet — say hi
+          </p>
+          <div v-for="comment in chatComments" :key="comment.id" class="chat-row">
+            <span class="chat-avatar" :style="{ background: chatColor(comment.username) }">
+              {{ initialOf(comment.username) }}
+            </span>
+            <span class="chat-body">
+              <span class="chat-name">
+                {{ comment.mine ? "You" : comment.username }}
+                <span class="chat-time">{{ chatTime(comment.createdAt) }}</span>
+              </span>
+              <span class="chat-text">{{ comment.text }}</span>
+            </span>
+          </div>
+        </div>
+        <p v-if="chatError && chatComments.length > 0" class="chat-error">{{ chatError }}</p>
+        <form
+          class="chat-composer"
+          :style="{ transform: chatKbInset > 0 ? `translateY(-${chatKbInset}px)` : undefined }"
+          @submit.prevent="sendChat"
+        >
+          <input
+            v-model="chatDraft"
+            class="chat-input"
+            type="text"
+            maxlength="300"
+            placeholder="Write a comment…"
+            autocomplete="off"
+            enterkeyhint="send"
+          />
+          <button type="submit" class="chat-send" :disabled="chatSending || !chatDraft.trim()">
+            Send
+          </button>
+        </form>
+      </section>
 
       <p class="more-foot">Back returns to the live grid.</p>
     </template>
@@ -1155,4 +1339,27 @@ function showPreview(model: MoreLiveModel): boolean {
 .sheet-cancel{display:block;margin:14px auto 0;min-height:48px;padding:10px 24px;border:none;background:transparent;color:rgba(255,255,255,.78);font-family:inherit;font-size:16px;font-weight:700;cursor:pointer}
 .picker-list{display:flex;flex-direction:column;gap:8px}
 .picker-row{display:flex;justify-content:space-between;align-items:center;min-height:52px;padding:10px 16px;border-radius:14px;background:rgba(28,28,40,.92);border:2px solid rgba(255,255,255,.12);color:#fff;font-family:inherit;font-size:16px;font-weight:700;cursor:pointer;touch-action:manipulation}
+
+/* D146 own-UI Live Chat */
+.chat{margin-top:24px}
+.chat-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:12px}
+.chat-title{margin:0;font-size:20px;font-weight:800;color:#fff}
+.chat-count{font-size:13px;font-weight:700;color:rgba(255,255,255,.55)}
+.chat-list{max-height:340px;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:14px;padding:2px 2px 6px}
+.chat-state{margin:10px 0;text-align:center;font-size:15px;color:rgba(255,255,255,.6)}
+.chat-retry{margin:12px auto 0}
+.chat-row{display:flex;gap:10px;align-items:flex-start}
+.chat-avatar{flex:none;width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:800;color:#fff}
+.chat-body{display:flex;flex-direction:column;gap:2px;min-width:0}
+.chat-name{font-size:14px;font-weight:800;color:#ff6eb1}
+.chat-time{margin-left:8px;font-size:12px;font-weight:600;color:rgba(255,255,255,.45)}
+.chat-text{font-size:15px;line-height:1.45;color:#fff;overflow-wrap:anywhere}
+.chat-error{margin:10px 2px 0;font-size:14px;font-weight:700;color:#ff7a90}
+.chat-composer{position:sticky;bottom:calc(10px + env(safe-area-inset-bottom,0px));display:flex;gap:10px;margin-top:14px;padding:8px 0;background:#0d0d14;transition:transform 150ms ease-out}
+.chat-input{flex:1;min-width:0;min-height:52px;padding:12px 18px;border-radius:var(--radius-pill);background:rgba(28,28,40,.92);border:2px solid rgba(255,255,255,.14);color:#fff;font-family:inherit;font-size:16px;outline:none}
+.chat-input:focus{border-color:#ff2d78}
+.chat-input::placeholder{color:rgba(255,255,255,.45)}
+.chat-send{flex:none;min-height:52px;padding:12px 24px;border:none;border-radius:var(--radius-pill);background:#ff2d78;color:#fff;font-family:inherit;font-size:16px;font-weight:800;cursor:pointer;touch-action:manipulation}
+.chat-send:disabled{opacity:.45}
+.chat-send:active:not(:disabled){transform:scale(.97)}
 </style>

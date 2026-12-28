@@ -787,6 +787,23 @@ export function buyMoreBoost(requestId: string, username: string): Promise<MoreB
   return apiJson("/api/more/boost", { method: "POST", body: JSON.stringify({ requestId, username }) });
 }
 
+/** D146 own-UI Live Chat: Private-School users comment per model username. */
+export interface MoreComment {
+  id: number;
+  username: string;
+  text: string;
+  createdAt: number;
+  mine: boolean;
+}
+
+export function fetchMoreComments(model: string): Promise<{ comments: MoreComment[]; total: number }> {
+  return apiJson(`/api/more/comments?model=${encodeURIComponent(model)}`);
+}
+
+export function postMoreComment(model: string, text: string): Promise<{ comment: MoreComment }> {
+  return apiJson("/api/more/comments", { method: "POST", body: JSON.stringify({ model, text }) });
+}
+
 /** D143 Support chat (Workers AI on the Worker; canned FAQ fallback server-side). */
 export interface SupportReply {
   reply: string;

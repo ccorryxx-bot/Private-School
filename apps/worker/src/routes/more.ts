@@ -9,6 +9,7 @@ import {
   loadActiveBoosts,
 } from "../lib/more-token";
 import { debitTokens, getBalance, TOKEN_MMK, type DebitKind } from "../lib/wallet";
+import { normalizeCommentBody } from "./comments";
 
 /**
  * D135 "More" tab (owner mockup A Live Grid): ~20 third-party live rooms
@@ -285,4 +286,87 @@ export async function handleMoreBoost(req: Request, env: Env, now: number): Prom
       return expiresAt;
     },
   });
+}
+
+// --- D146 own-UI Live Chat --------------------------------------------------
+// Owner picked mockup A: Private-School users comment under the More room
+// in OUR UI. No Stripchat chat is fetched (their chat has no public API /
+// widget event); comments are per model username, stored in more_comments.
+
+export const MORE_COMMENT_MAX_LEN = 300;
+export const MORE_COMMENT_RATE_MAX = 10;
+export const MORE_COMMENT_RATE_WINDOW_SEC = 60;
+export const MORE_COMMENT_LIST_LIMIT = 100;
+const MORE_COMMENT_LINK_RE = /(https?:\/\/|www\.|t\.me\/|telegram\.me\/)/i;
+
+interface MoreCommentRow {
+  id: number;
+  display_name: string;
+  body: string;
+  created_at: number;
+  tg_id: number;
+}
+
+function moreCommentDto(row: MoreCommentRow, viewerId: number) {
+  return {
+    id: row.id,
+    username: row.display_name?.trim() || "Guest",
+    text: row.body,
+    createdAt: row.created_at,
+    mine: row.tg_id === viewerId,
+  };
+}
+
+function parseModelParam(raw: unknown): string {
+  const model = typeof raw === "string" ? raw : "";
+  if (!MORE_USERNAME_RE.test(model)) throw new HttpError(400, "bad_username");
+  return model;
+}
+
+/** GET /api/more/comments?model= — latest 100 for that model, oldest first. */
+export async function handleMoreComments(req: Request, env: Env, now: number): Promise<Response> {
+  const model = parseModelParam(new URL(req.url).searchParams.get("model"));
+  const { user } = await requireUser(req, env, now);
+  const [list, count] = await env.DB.batch([
+    env.DB.prepare(
+      `SELECT id, display_name, body, created_at, tg_id FROM more_comments
+        WHERE model_lower = ?1 ORDER BY id DESC LIMIT ?2`,
+    ).bind(model.toLowerCase(), MORE_COMMENT_LIST_LIMIT),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM more_comments WHERE model_lower = ?1").bind(
+      model.toLowerCase(),
+    ),
+  ]);
+  const rows = ((list?.results as MoreCommentRow[] | undefined) ?? []).slice().reverse();
+  const total = (count?.results as { n: number }[] | undefined)?.[0]?.n ?? rows.length;
+  return json({ comments: rows.map((row) => moreCommentDto(row, user.tg_id)), total });
+}
+
+/** POST /api/more/comments {model, text} — 300-char cap, 10/min, no links. */
+export async function handlePostMoreComment(req: Request, env: Env, now: number): Promise<Response> {
+  const body = await readJson(req, 2048);
+  const model = parseModelParam(body.model);
+  const { user } = await requireUser(req, env, now);
+
+  const text = normalizeCommentBody(body.text);
+  if (!text) throw new HttpError(400, "bad_comment");
+  if (text.length > MORE_COMMENT_MAX_LEN) throw new HttpError(400, "comment_too_long");
+  if (MORE_COMMENT_LINK_RE.test(text)) throw new HttpError(400, "links_not_allowed");
+
+  const recent = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM more_comments WHERE tg_id = ?1 AND created_at > ?2",
+  )
+    .bind(user.tg_id, now - MORE_COMMENT_RATE_WINDOW_SEC)
+    .first<{ n: number }>();
+  if ((recent?.n ?? 0) >= MORE_COMMENT_RATE_MAX) throw new HttpError(429, "rate_limited");
+
+  const display = user.first_name?.trim() || user.username?.trim() || "Guest";
+  const row = await env.DB.prepare(
+    `INSERT INTO more_comments (model_username, model_lower, tg_id, display_name, body, created_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+     RETURNING id, display_name, body, created_at, tg_id`,
+  )
+    .bind(model, model.toLowerCase(), user.tg_id, display, text, now)
+    .first<MoreCommentRow>();
+  if (!row) throw new Error("more_comment_insert_failed");
+  return json({ comment: moreCommentDto(row, user.tg_id) }, 201);
 }
