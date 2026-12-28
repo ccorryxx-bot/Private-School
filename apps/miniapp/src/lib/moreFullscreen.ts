@@ -1,0 +1,78 @@
+/**
+ * D137 More room fullscreen: layered, guarded attempts because no single
+ * API is reliable inside Telegram's WebView (owner asked to expand the
+ * D136 in-app player; which layer wins on his Android is verify-on-device).
+ *
+ * Order: Telegram full-screen (hides the Telegram header) is combined with
+ * element fullscreen on the player wrap (fills the screen with the widget);
+ * if the element API is missing/rejects, the widget's own postMessage
+ * 'fullscreen' action is asked instead. Orientation lock to landscape is
+ * attempted after any layer succeeds. Pure orchestration with injected
+ * deps so the layer order is unit-tested without a DOM.
+ */
+
+export type MoreFullscreenLayer = "element" | "widget" | "telegram" | "none";
+
+export interface MoreFullscreenDeps {
+  /** Telegram WebApp.requestFullscreen; true only when WE switched it on. */
+  enterTelegram: () => boolean;
+  /** Player wrap requestFullscreen (webkit fallback inside); resolves success. */
+  enterElement: () => Promise<boolean>;
+  /** Widget postMessage fullscreen action; true when the message was sent. */
+  enterWidget: () => boolean;
+  /** Best-effort landscape lock; never throws. */
+  lockLandscape: () => void;
+}
+
+export interface MoreFullscreenResult {
+  layer: MoreFullscreenLayer;
+  /** We turned Telegram fullscreen on, so exit must turn it off again. */
+  telegramEntered: boolean;
+}
+
+export async function attemptMoreFullscreen(
+  deps: MoreFullscreenDeps,
+): Promise<MoreFullscreenResult> {
+  let telegramEntered = false;
+  try {
+    telegramEntered = deps.enterTelegram();
+  } catch {
+    telegramEntered = false;
+  }
+
+  let elementOk = false;
+  try {
+    elementOk = await deps.enterElement();
+  } catch {
+    elementOk = false;
+  }
+  if (elementOk) {
+    safeLock(deps);
+    return { layer: "element", telegramEntered };
+  }
+
+  let widgetOk = false;
+  try {
+    widgetOk = deps.enterWidget();
+  } catch {
+    widgetOk = false;
+  }
+  if (widgetOk) {
+    safeLock(deps);
+    return { layer: "widget", telegramEntered };
+  }
+
+  if (telegramEntered) {
+    safeLock(deps);
+    return { layer: "telegram", telegramEntered };
+  }
+  return { layer: "none", telegramEntered: false };
+}
+
+function safeLock(deps: MoreFullscreenDeps): void {
+  try {
+    deps.lockLandscape();
+  } catch {
+    // Orientation lock is best-effort; fullscreen already happened.
+  }
+}

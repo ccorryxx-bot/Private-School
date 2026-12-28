@@ -15,6 +15,9 @@ interface TelegramWebAppLike {
   isFullscreen?: boolean;
   requestFullscreen?: () => void;
   exitFullscreen?: () => void;
+  /** Bot API 8.0+: freezes rotation in the current orientation. */
+  lockOrientation?: () => void;
+  unlockOrientation?: () => void;
   /** Bot API 7.7+: stops the swipe-down-to-close gesture. */
   enableVerticalSwipes?: () => void;
   disableVerticalSwipes?: () => void;
@@ -217,6 +220,36 @@ export function enterTelegramFullscreen(): boolean {
 export function exitTelegramFullscreen(): void {
   try {
     webApp()?.exitFullscreen?.();
+  } catch {
+    // ignore
+  }
+}
+
+/** True while Telegram full-screen mode is on (Bot API 8.0+). */
+export function isTelegramFullscreen(): boolean {
+  try {
+    return !!webApp()?.isFullscreen;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Freeze rotation in the CURRENT orientation (Bot API 8.0+). Telegram has
+ * no API to rotate the phone for us; this only stops auto-rotate flipping
+ * back mid-show. No-op on older clients. Verify on device.
+ */
+export function lockTelegramOrientation(): void {
+  try {
+    webApp()?.lockOrientation?.();
+  } catch {
+    // ignore
+  }
+}
+
+export function unlockTelegramOrientation(): void {
+  try {
+    webApp()?.unlockOrientation?.();
   } catch {
     // ignore
   }

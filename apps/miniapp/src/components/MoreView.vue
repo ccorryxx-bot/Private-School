@@ -5,7 +5,16 @@ import TokenCoin from "./TokenCoin.vue";
 import { fetchMoreLive, type MoreLiveModel } from "../api";
 import { balanceTokens } from "../lib/tokens";
 import { MORE_PLAYER_ORIGIN, fallbackGradient, formatViewers, initialOf, morePlayerUrl } from "../lib/moreLive";
-import { hapticSelection, openExternal } from "../telegram";
+import { attemptMoreFullscreen } from "../lib/moreFullscreen";
+import {
+  enterTelegramFullscreen,
+  exitTelegramFullscreen,
+  hapticSelection,
+  isTelegramFullscreen,
+  lockTelegramOrientation,
+  openExternal,
+  unlockTelegramOrientation,
+} from "../telegram";
 
 /**
  * D135 More tab (owner mockup A Live Grid): ~20 third-party live rooms —
@@ -16,7 +25,9 @@ import { hapticSelection, openExternal } from "../telegram";
  * Player widget iframe, strict to the tapped model, with a visible
  * "Open on Stripchat" external fallback so nobody is stuck on a blank
  * frame. A failed refresh keeps the last good grid; a failed first load
- * shows an honest retry, never fake models.
+ * shows an honest retry, never fake models. D137: fullscreen expand on
+ * the room (owner ask) — layered Telegram/element/widget attempts, see
+ * lib/moreFullscreen.ts; which layer wins is verify-on-device.
  */
 defineProps<{ balanceMmk: number }>();
 const emit = defineEmits<{ topup: []; authExpired: []; room: [open: boolean] }>();
@@ -67,12 +78,17 @@ onMounted(() => {
   timer = window.setInterval(() => void load(), REFRESH_MS);
   document.addEventListener("visibilitychange", onVisibility);
   window.addEventListener("message", onPlayerMessage);
+  document.addEventListener("fullscreenchange", syncFullscreen);
+  document.addEventListener("webkitfullscreenchange", syncFullscreen);
 });
 onBeforeUnmount(() => {
   if (timer !== null) window.clearInterval(timer);
   clearStuckTimer();
   document.removeEventListener("visibilitychange", onVisibility);
   window.removeEventListener("message", onPlayerMessage);
+  document.removeEventListener("fullscreenchange", syncFullscreen);
+  document.removeEventListener("webkitfullscreenchange", syncFullscreen);
+  exitMoreFullscreen();
   if (selected.value) emit("room", false);
 });
 
@@ -115,6 +131,7 @@ function openRoom(model: MoreLiveModel): void {
 
 function closeRoom(): void {
   hapticSelection();
+  exitMoreFullscreen();
   selected.value = null;
   playerReady.value = false;
   playerStuck.value = false;
@@ -125,6 +142,125 @@ function closeRoom(): void {
 
 function openExternalRoom(): void {
   if (selected.value) openExternal(selected.value.url);
+}
+
+// --- D137 fullscreen expand -------------------------------------------------
+// Layered because no single API is reliable in Telegram's WebView:
+// Telegram full-screen (header off) + element fullscreen on the player
+// wrap, else the widget's own postMessage fullscreen action. Landscape
+// lock is best-effort after any layer wins. All guarded; if every layer
+// fails the button shows a hint instead of doing nothing.
+const playerWrap = ref<HTMLElement | null>(null);
+const playerFrame = ref<HTMLIFrameElement | null>(null);
+const isFullscreen = ref(false);
+const fsHint = ref(false);
+let tgFullscreenEntered = false;
+let fsHintTimer: number | null = null;
+
+type FsElement = HTMLElement & { webkitRequestFullscreen?: () => void };
+type FsDocument = Document & {
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => void;
+};
+
+function syncFullscreen(): void {
+  const d = document as FsDocument;
+  const active = d.fullscreenElement ?? d.webkitFullscreenElement ?? null;
+  if (active) {
+    isFullscreen.value = true;
+  } else if (isFullscreen.value && !isTelegramFullscreen()) {
+    isFullscreen.value = false;
+    unlockOrientation();
+  }
+}
+
+function unlockOrientation(): void {
+  unlockTelegramOrientation();
+  try {
+    screen.orientation?.unlock?.();
+  } catch {
+    // ignore
+  }
+}
+
+function showFsHint(): void {
+  fsHint.value = true;
+  if (fsHintTimer !== null) window.clearTimeout(fsHintTimer);
+  fsHintTimer = window.setTimeout(() => {
+    fsHint.value = false;
+    fsHintTimer = null;
+  }, 4000);
+}
+
+async function toggleFullscreen(): Promise<void> {
+  hapticSelection();
+  if (isFullscreen.value) {
+    exitMoreFullscreen();
+    return;
+  }
+  const result = await attemptMoreFullscreen({
+    enterTelegram: enterTelegramFullscreen,
+    enterElement: async () => {
+      const wrap = playerWrap.value as FsElement | null;
+      if (!wrap) return false;
+      if (typeof wrap.requestFullscreen === "function") {
+        await wrap.requestFullscreen();
+        return true;
+      }
+      if (typeof wrap.webkitRequestFullscreen === "function") {
+        wrap.webkitRequestFullscreen();
+        return true;
+      }
+      return false;
+    },
+    enterWidget: () => {
+      const frame = playerFrame.value;
+      if (!frame?.contentWindow) return false;
+      frame.contentWindow.postMessage(
+        { type: "stripchat-player", playerId: "more-room", action: "fullscreen" },
+        MORE_PLAYER_ORIGIN,
+      );
+      return true;
+    },
+    lockLandscape: () => {
+      lockTelegramOrientation();
+      try {
+        // ScreenOrientation.lock is missing from TS DOM lib; guarded cast.
+        const orientation = screen.orientation as
+          | (ScreenOrientation & { lock?: (mode: string) => Promise<void> })
+          | undefined;
+        if (orientation?.lock) {
+          void Promise.resolve(orientation.lock("landscape")).catch(() => undefined);
+        }
+      } catch {
+        // WebView may refuse; rotating the phone still works.
+      }
+    },
+  });
+  tgFullscreenEntered = result.telegramEntered;
+  if (result.layer === "none") {
+    showFsHint();
+    return;
+  }
+  isFullscreen.value = true;
+  fsHint.value = false;
+}
+
+/** Leave every fullscreen layer we may have entered; safe to call anytime. */
+function exitMoreFullscreen(): void {
+  try {
+    const d = document as FsDocument;
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    else d.webkitExitFullscreen?.();
+  } catch {
+    // ignore
+  }
+  if (tgFullscreenEntered) {
+    tgFullscreenEntered = false;
+    exitTelegramFullscreen();
+  }
+  unlockOrientation();
+  isFullscreen.value = false;
 }
 
 function onPlayerMessage(event: MessageEvent): void {
@@ -164,11 +300,25 @@ function showPreview(model: MoreLiveModel): boolean {
             <span>◉ {{ formatViewers(selected.viewers) }} watching</span>
           </span>
         </div>
+        <button
+          type="button"
+          class="fs-btn"
+          :aria-label="isFullscreen ? 'Exit fullscreen' : 'Fullscreen'"
+          @click="toggleFullscreen"
+        >
+          <svg v-if="!isFullscreen" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+          </svg>
+          <svg v-else width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+            <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
+          </svg>
+        </button>
       </header>
 
-      <div class="player-wrap">
+      <div ref="playerWrap" class="player-wrap">
         <iframe
           v-if="playerUrl"
+          ref="playerFrame"
           :key="playerUrl"
           class="player-frame"
           :src="playerUrl"
@@ -177,11 +327,27 @@ function showPreview(model: MoreLiveModel): boolean {
           allowfullscreen
           referrerpolicy="strict-origin-when-cross-origin"
         />
+        <button
+          v-if="isFullscreen"
+          type="button"
+          class="fs-exit"
+          aria-label="Exit fullscreen"
+          @click="toggleFullscreen"
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+            <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
+          </svg>
+        </button>
         <div v-if="!playerReady && !playerStuck" class="player-loading" aria-busy="true">
           <span class="player-spinner" />
           <span>Loading live room…</span>
         </div>
       </div>
+
+      <p v-if="fsHint" class="player-stuck">
+        Fullscreen could not start here — rotate your phone sideways, or open the room on
+        Stripchat below.
+      </p>
 
       <p v-if="playerStuck" class="player-stuck">
         The live player is taking long to start. It may be blocked here — open the room directly
@@ -518,6 +684,29 @@ function showPreview(model: MoreLiveModel): boolean {
   position: static;
 }
 
+.room-title {
+  flex: 1;
+}
+
+.fs-btn {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: rgba(28, 28, 40, 0.92);
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  color: #fff;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.fs-btn:active {
+  transform: scale(0.96);
+}
+
 .player-wrap {
   position: relative;
   aspect-ratio: 16 / 10;
@@ -532,6 +721,35 @@ function showPreview(model: MoreLiveModel): boolean {
   width: 100%;
   height: 100%;
   border: none;
+}
+
+/* D137: element fullscreen target is the wrap, so the widget fills the
+   whole screen on black (aspect-ratio box no longer applies). */
+.player-wrap:fullscreen,
+.player-wrap:-webkit-full-screen {
+  aspect-ratio: auto;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  background: #000;
+}
+
+.fs-exit {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  color: #fff;
+  cursor: pointer;
+  touch-action: manipulation;
 }
 
 .player-loading {
