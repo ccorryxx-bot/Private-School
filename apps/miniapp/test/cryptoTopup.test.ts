@@ -12,10 +12,15 @@ describe("D149 crypto top-up (B Crypto Hero)", () => {
     for (const p of CRYPTO_PACKS) expect(usdtForTokens(p.tokens, 4500)).toBe(String(p.usdt));
   });
 
-  it("TopupView: USDT/BTC hero, Wave/Stars small, BEP20 warning, quote flow, no KBZ", () => {
+  it("TopupView: USDT/Wave hero, BTC/Stars small (D150 swap), BEP20 warning, quote flow, no KBZ", () => {
     const view = read("../src/components/TopupView.vue");
     expect(view).toContain("hero-usdt");
-    expect(view).toContain("hero-btc");
+    expect(view).toContain("hero-wave");
+    expect(view).not.toContain("hero-btc");
+    expect(view.indexOf("hero-wave")).toBeLessThan(view.indexOf("small-row"));
+    expect(view).toContain("Bitcoin");
+    expect(view).toContain("5-digit Wave txn id");
+    expect(view).toContain("slice(0, 5)");
     expect(view).toContain("USDT · BEP20");
     expect(view).toContain("BEP20 network only — wrong network = lost funds");
     expect(view).toContain("Wave Money");
@@ -29,6 +34,7 @@ describe("D149 crypto top-up (B Crypto Hero)", () => {
       const src = read(`../src/components/${f}`);
       expect(src, f).not.toMatch(/kbz|kpay/i);
       expect(src, f).toContain("usdt");
+      if (f !== "TrustBadges.vue") expect(src, f).toContain("/^\\d{5}$/"); // D150 Wave txn id
     }
   });
 });

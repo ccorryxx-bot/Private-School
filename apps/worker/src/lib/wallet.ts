@@ -142,7 +142,8 @@ export function isTopupProvider(value: unknown): value is TopupProvider {
 
 /** Wave receipts are plain numbers; crypto TxIDs are hex (D149). */
 const DIGITS_ONLY_PROVIDERS: readonly TopupProvider[] = ["wave"];
-const DIGITS_TXN_RE = /^\d{4,64}$/;
+/** D150: Myanmar Wave txn ids are exactly 5 digits. */
+const DIGITS_TXN_RE = /^\d{5}$/;
 
 export type TopupTxnCheck =
   | { ok: true; txnRef: string }

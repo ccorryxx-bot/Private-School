@@ -80,7 +80,10 @@ describe("D149 txid + settings validation", () => {
     expect(normalizeTopupTxn("123456", "usdt").ok).toBe(false);
     expect(normalizeTopupTxn(BTC_TX.toUpperCase(), "btc")).toEqual({ ok: true, txnRef: BTC_TX });
     expect(normalizeTopupTxn("0x" + BTC_TX, "btc").ok).toBe(false);
-    expect(normalizeTopupTxn("123456", "wave")).toEqual({ ok: true, txnRef: "123456" });
+    expect(normalizeTopupTxn("12345", "wave")).toEqual({ ok: true, txnRef: "12345" });
+    expect(normalizeTopupTxn("123456", "wave").ok).toBe(false); // D150: exactly 5 digits
+    expect(normalizeTopupTxn("1234", "wave").ok).toBe(false);
+    expect(normalizeTopupTxn("12a45", "wave").ok).toBe(false);
   });
   it("settings: address formats + rate validated, defaults seeded", () => {
     expect(parsePaymentInfoInput({ usdtAddress: "0x123" })).toBeNull();

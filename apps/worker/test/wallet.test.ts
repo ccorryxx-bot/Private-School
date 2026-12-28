@@ -107,11 +107,11 @@ async function buy(token: string, videoId: string, at = NOW): Promise<Response> 
 
 describe("POST /api/topups", () => {
   it("requires auth and rejects banned users", async () => {
-    expect((await createTopup(null, { amountMmk: 5000, txnId: "1001" })).status).toBe(401);
+    expect((await createTopup(null, { amountMmk: 5000, txnId: "11001" })).status).toBe(401);
 
     const token = await login();
     db.exec("UPDATE users SET is_banned = 1 WHERE tg_id = 42");
-    const res = await createTopup(token, { amountMmk: 5000, txnId: "1001" });
+    const res = await createTopup(token, { amountMmk: 5000, txnId: "11001" });
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({ error: "banned" });
     expect(db.row("SELECT COUNT(*) AS n FROM topups")?.n).toBe(0);
@@ -120,7 +120,7 @@ describe("POST /api/topups", () => {
   it("creates a pending top-up with trimmed txn, caller bot_id, and notifies both admins through the router bot with ps_ok/ps_no buttons", async () => {
     const token = await login();
 
-    const res = await createTopup(token, { amountMmk: 20000, txnId: "  777001 " });
+    const res = await createTopup(token, { amountMmk: 20000, txnId: "  77701 " });
     expect(res.status).toBe(201);
     const body = (await res.json()) as { topupId: number; status: string; amountMmk: number; balanceMmk: number };
     expect(body).toMatchObject({ status: "pending", amountMmk: 20000, balanceMmk: 0 });
@@ -129,7 +129,7 @@ describe("POST /api/topups", () => {
       "SELECT txn_ref, amount_mmk, bot_id, status FROM topups WHERE id = ?1",
       body.topupId,
     );
-    expect(row).toEqual({ txn_ref: "777001", amount_mmk: 20000, bot_id: 123456, status: "pending" });
+    expect(row).toEqual({ txn_ref: "77701", amount_mmk: 20000, bot_id: 123456, status: "pending" });
 
     // Pending money has not moved yet.
     expect(balanceOf()).toBe(0);
@@ -142,7 +142,7 @@ describe("POST /api/topups", () => {
       expect(msg.text.startsWith("Payment Request Received!\n\n")).toBe(true);
       expect(msg.text).toContain(`Top-up #${body.topupId}`);
       expect(msg.text).toContain("20000");
-      expect(msg.text).toContain("777001");
+      expect(msg.text).toContain("77701");
       expect(msg.opts?.buttons?.[0]?.map((b) => b.callback_data)).toEqual([
         `ps_ok:${body.topupId}`,
         `ps_no:${body.topupId}`,
@@ -154,7 +154,7 @@ describe("POST /api/topups", () => {
     routerApi.blockedUsers.add(ADMIN_A);
     routerApi.blockedUsers.add(ADMIN_B);
     const token = await login();
-    const res = await createTopup(token, { amountMmk: 5000, txnId: "1007" });
+    const res = await createTopup(token, { amountMmk: 5000, txnId: "11007" });
     expect(res.status).toBe(201);
     expect(db.row<{ status: string }>("SELECT status FROM topups")?.status).toBe("pending");
   });
@@ -165,7 +165,7 @@ describe("POST /api/topups", () => {
       new Request("https://api.test/api/topups", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ provider: "wave", amountMmk: 5000, txnId: "1007" }),
+        body: JSON.stringify({ provider: "wave", amountMmk: 5000, txnId: "11007" }),
       }),
       env,
       NOW,
@@ -178,15 +178,15 @@ describe("POST /api/topups", () => {
   it("rejects amounts outside the documented bounds and non-integers", async () => {
     const token = await login();
     for (const amountMmk of [0, 999, 1_000_001, -5000, 5000.5, "5000", null, undefined]) {
-      const res = await createTopup(token, { amountMmk, txnId: "1002" });
+      const res = await createTopup(token, { amountMmk, txnId: "11002" });
       expect(res.status, String(amountMmk)).toBe(400);
       expect(await res.json()).toEqual({ error: "bad_amount" });
     }
     expect(db.row("SELECT COUNT(*) AS n FROM topups")?.n).toBe(0);
 
     // The boundaries themselves are accepted (spaced past the rate limit).
-    expect((await createTopup(token, { amountMmk: 1000, txnId: "1006" })).status).toBe(201);
-    expect((await createTopup(token, { amountMmk: 1_000_000, txnId: "1005" }, NOW + 61)).status).toBe(201);
+    expect((await createTopup(token, { amountMmk: 1000, txnId: "11006" })).status).toBe(201);
+    expect((await createTopup(token, { amountMmk: 1_000_000, txnId: "11005" }, NOW + 61)).status).toBe(201);
   });
 
   it("rejects txn ids that are not plain numbers (Wave) with txn_digits_only", async () => {
@@ -214,9 +214,9 @@ describe("POST /api/topups", () => {
 
   it("accepts a digits-only Wave txn id, trims whitespace, and rejects kbz (D149)", async () => {
     const token = await login();
-    expect((await createTopup(token, { provider: "wave", amountMmk: 5000, txnId: " \n 4455667788 \t" })).status).toBe(201);
+    expect((await createTopup(token, { provider: "wave", amountMmk: 5000, txnId: " \n 44556 \t" })).status).toBe(201);
     expect(db.row<{ txn_ref: string; provider: string }>("SELECT txn_ref, provider FROM topups")).toEqual({
-      txn_ref: "4455667788",
+      txn_ref: "44556",
       provider: "wave",
     });
     expect((await createTopup(token, { provider: "kbz", amountMmk: 5000, txnId: "1".repeat(64) }, NOW + 61)).status).toBe(400);
@@ -249,20 +249,20 @@ describe("POST /api/topups", () => {
 
   it("rate-limits a second top-up within 60 seconds", async () => {
     const token = await login();
-    expect((await createTopup(token, { amountMmk: 5000, txnId: "1009" })).status).toBe(201);
+    expect((await createTopup(token, { amountMmk: 5000, txnId: "11009" })).status).toBe(201);
 
-    const limited = await createTopup(token, { amountMmk: 5000, txnId: "1010" }, NOW + 30);
+    const limited = await createTopup(token, { amountMmk: 5000, txnId: "11010" }, NOW + 30);
     expect(limited.status).toBe(429);
     expect(await limited.json()).toEqual({ error: "rate_limited" });
 
-    expect((await createTopup(token, { amountMmk: 5000, txnId: "1010" }, NOW + 61)).status).toBe(201);
+    expect((await createTopup(token, { amountMmk: 5000, txnId: "11010" }, NOW + 61)).status).toBe(201);
   });
 });
 
 describe("top-up decisions and state polling", () => {
   it("confirm credits exactly once with a ledger row; a second decision is a no-op", async () => {
     const token = await login();
-    const created = (await (await createTopup(token, { amountMmk: 20000, txnId: "1003" })).json()) as {
+    const created = (await (await createTopup(token, { amountMmk: 20000, txnId: "11003" })).json()) as {
       topupId: number;
     };
 
@@ -303,7 +303,7 @@ describe("top-up decisions and state polling", () => {
 
   it("racing confirms settle exactly once at the module layer", async () => {
     const token = await login();
-    const created = (await (await createTopup(token, { amountMmk: 30000, txnId: "1011" })).json()) as {
+    const created = (await (await createTopup(token, { amountMmk: 30000, txnId: "11011" })).json()) as {
       topupId: number;
     };
 
@@ -318,7 +318,7 @@ describe("top-up decisions and state polling", () => {
 
   it("reject credits nothing and writes no ledger row", async () => {
     const token = await login();
-    const created = (await (await createTopup(token, { amountMmk: 8000, txnId: "1012" })).json()) as {
+    const created = (await (await createTopup(token, { amountMmk: 8000, txnId: "11012" })).json()) as {
       topupId: number;
     };
 
@@ -333,7 +333,7 @@ describe("top-up decisions and state polling", () => {
 
   it("state is ownership-scoped: another user's id and missing ids 404, anon 401", async () => {
     const tokenA = await login(42);
-    const created = (await (await createTopup(tokenA, { amountMmk: 5000, txnId: "1008" })).json()) as {
+    const created = (await (await createTopup(tokenA, { amountMmk: 5000, txnId: "11008" })).json()) as {
       topupId: number;
     };
 
@@ -347,7 +347,7 @@ describe("top-up decisions and state polling", () => {
   it("a confirmed top-up funds a balance buy end to end", async () => {
     seedVideo("v1");
     const token = await login();
-    const created = (await (await createTopup(token, { amountMmk: 20000, txnId: "1004" })).json()) as {
+    const created = (await (await createTopup(token, { amountMmk: 20000, txnId: "11004" })).json()) as {
       topupId: number;
     };
     await decideTopup(env.DB, created.topupId, "confirmed", ADMIN_A, NOW + 10);
@@ -380,7 +380,7 @@ describe("GET /api/wallet", () => {
       instructions: "",
     });
 
-    const created = (await (await createTopup(token, { amountMmk: 12345, txnId: "1013" })).json()) as {
+    const created = (await (await createTopup(token, { amountMmk: 12345, txnId: "11013" })).json()) as {
       topupId: number;
     };
     const after = (await (await wallet(token, NOW + 10)).json()) as {
@@ -592,7 +592,7 @@ describe("D86 tokens only (legacy D33 rows still confirm), auto-cancel and the a
 
   it("requires a provider on every request", async () => {
     const token = await login();
-    const res = await createTopup(token, { amountMmk: 5000, txnId: "2001", provider: "visa" });
+    const res = await createTopup(token, { amountMmk: 5000, txnId: "12001", provider: "visa" });
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: "bad_provider" });
   });
@@ -600,7 +600,7 @@ describe("D86 tokens only (legacy D33 rows still confirm), auto-cancel and the a
   it("direct MMK video payment is rejected tokens_only; a legacy pending row still confirms and buys", async () => {
     seedVideo("v1", 5000);
     const token = await login();
-    const res = await createTopup(token, { videoId: "v1", amountMmk: 5000, txnId: "2002", provider: "wave" });
+    const res = await createTopup(token, { videoId: "v1", amountMmk: 5000, txnId: "12002", provider: "wave" });
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ error: "tokens_only" });
     expect(db.row("SELECT COUNT(*) AS n FROM topups")?.n).toBe(0);
@@ -647,14 +647,14 @@ describe("D86 tokens only (legacy D33 rows still confirm), auto-cancel and the a
     seedVideo("v1", 5000);
     const token = await login();
     seedLegacyDirectPay("v1", 5000, "2003");
-    const dup = await createTopup(token, { videoId: "v1", txnId: "2004" }, NOW + 61);
+    const dup = await createTopup(token, { videoId: "v1", txnId: "12004" }, NOW + 61);
     expect(dup.status).toBe(409);
     expect(await dup.json()).toEqual({ error: "tokens_only" });
   });
 
   it("auto-cancels after 10 minutes: poll reports cancelled, an admin can no longer confirm, no money moves", async () => {
     const token = await login();
-    const created = (await (await createTopup(token, { amountMmk: 5000, txnId: "2009" })).json()) as { topupId: number };
+    const created = (await (await createTopup(token, { amountMmk: 5000, txnId: "12009" })).json()) as { topupId: number };
 
     const early = (await (await topupState(token, created.topupId, NOW + 599)).json()) as { status: string };
     expect(early.status).toBe("pending");
@@ -725,7 +725,7 @@ describe("D86 tokens only (legacy D33 rows still confirm), auto-cancel and the a
   it("admin queue drops auto-cancelled rows and a late confirm is refused", async () => {
     const e = passwordEnv();
     const token = await login();
-    const created = (await (await createTopup(token, { amountMmk: 5000, txnId: "2007" })).json()) as { topupId: number };
+    const created = (await (await createTopup(token, { amountMmk: 5000, txnId: "12007" })).json()) as { topupId: number };
     const adminTok = await adminToken(e);
     const listed = (await (await adminCall(e, adminTok, "GET", "/admin/topups", undefined, NOW + 700)).json()) as {
       payments: unknown[];

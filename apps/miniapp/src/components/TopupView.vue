@@ -116,7 +116,7 @@ function onTxnInput(e: Event): void {
     return;
   }
   const noSpace = el.value.replace(/\s+/g, "");
-  const digits = noSpace.replace(/\D+/g, "");
+  const digits = noSpace.replace(/\D+/g, "").slice(0, 5); // D150: Wave txn id is exactly 5 digits
   if (el.value !== digits) el.value = digits;
   txn.value = digits;
   if (digits !== noSpace) {
@@ -217,13 +217,13 @@ onBeforeUnmount(() => {
         <img :src="usdtLogo" alt="" width="54" height="54" />
         <span class="hero-main"><b>USDT · BEP20</b><small>1 USDT = {{ Math.floor((paymentInfo.usdtRateMmk || 4500) / 300) }} tokens · fastest</small></span>
       </button>
-      <button type="button" class="hero hero-btc" :class="{ on: method === 'btc' }" :aria-pressed="method === 'btc'" @click="pick('btc')">
-        <img :src="btcLogo" alt="" width="54" height="54" />
-        <span class="hero-main"><b>Bitcoin</b><small>Live rate · 15 min quote lock</small></span>
+      <button type="button" class="hero hero-wave" :class="{ on: method === 'wave' }" :aria-pressed="method === 'wave'" @click="pick('wave')">
+        <img :src="waveLogo" alt="" width="54" height="54" />
+        <span class="hero-main"><b>Wave Money</b><small>MMK · 5-digit txn id</small></span>
       </button>
       <div class="small-row">
-        <button type="button" class="small-method" :class="{ on: method === 'wave' }" :aria-pressed="method === 'wave'" @click="pick('wave')">
-          <img :src="waveLogo" alt="" width="28" height="28" /><span>Wave Money</span>
+        <button type="button" class="small-method" :class="{ on: method === 'btc' }" :aria-pressed="method === 'btc'" @click="pick('btc')">
+          <img :src="btcLogo" alt="" width="28" height="28" /><span>Bitcoin</span>
         </button>
         <button type="button" class="small-method" :class="{ on: method === 'stars' }" :aria-pressed="method === 'stars'" @click="pick('stars')">
           <img :src="starsLogo" alt="" width="28" height="28" /><span>Stars</span>
@@ -302,10 +302,10 @@ onBeforeUnmount(() => {
               class="text-input"
               type="text"
               :inputmode="isCrypto ? 'text' : 'numeric'"
-              maxlength="66"
+              :maxlength="isCrypto ? 66 : 5"
               autocomplete="off"
               spellcheck="false"
-              :placeholder="method === 'usdt' ? '0x… BEP20 TxID' : method === 'btc' ? 'BTC TxID' : 'Last 5 digits of receipt'"
+              :placeholder="method === 'usdt' ? '0x… BEP20 TxID' : method === 'btc' ? 'BTC TxID' : '5-digit Wave txn id'"
               @input="onTxnInput"
               @compositionend="onTxnInput"
             />
@@ -316,7 +316,7 @@ onBeforeUnmount(() => {
       <p v-if="error" class="error-text">{{ error }}</p>
 
       <div class="topup-foot rise d6">
-        <AppButton variant="primary" type="submit" block :loading="loading" :disabled="method === 'btc' && (!quote || quoteLeft <= 0)">
+        <AppButton variant="primary" type="submit" block :loading="loading" :disabled="(method === 'btc' && (!quote || quoteLeft <= 0)) || (method === 'wave' && !/^\d{5}$/.test(txn))">
           {{ method === 'btc' && quoteLeft <= 0 ? "Get new BTC quote" : "Send Request" }}
         </AppButton>
         <p class="trust-note">
@@ -836,8 +836,9 @@ onBeforeUnmount(() => {
 .hero img { border-radius:50%; object-fit:cover; }
 .hero-usdt { background:rgba(38,161,123,.16); }
 .hero-usdt.on { border-color:#26a17b; }
-.hero-btc { background:rgba(247,147,26,.14); }
-.hero-btc.on { border-color:#f7931a; }
+.hero-wave { background:rgba(255,197,61,.13); }
+.hero-wave.on { border-color:#ffc53d; }
+.hero-wave img { border-radius:14px; }
 .hero-main { display:flex; flex-direction:column; gap:3px; }
 .hero-main b { font-size:20px; }
 .hero-main small { color:rgba(255,255,255,.78); font-size:14px; font-weight:600; }

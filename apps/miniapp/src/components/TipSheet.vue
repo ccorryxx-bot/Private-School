@@ -51,6 +51,13 @@ const custom = ref("20");
 const step = ref<1 | 2>(1);
 const method = ref<TopupProvider | "stars">(props.manualPay ? "usdt" : "stars");
 const txnId = ref("");
+function onTxnInput(e: Event): void {
+  if (method.value === "usdt") return;
+  const el = e.target as HTMLInputElement;
+  const digits = el.value.replace(/\D+/g, "").slice(0, 5); // D150: Wave txn id is exactly 5 digits
+  if (el.value !== digits) el.value = digits;
+  txnId.value = digits;
+}
 const busy = ref(false);
 const note = ref("");
 const sent = ref(false);
@@ -115,9 +122,9 @@ function onStarsPaid(state: PaidState): void {
 async function submitBuy(): Promise<void> {
   if (busy.value || method.value === "stars") return;
   const txn = txnId.value.trim();
-  const txnOk = method.value === "usdt" ? /^0x[0-9a-fA-F]{64}$/.test(txn) : /^\d+$/.test(txn);
+  const txnOk = method.value === "usdt" ? /^0x[0-9a-fA-F]{64}$/.test(txn) : /^\d{5}$/.test(txn); // D150 Wave = 5 digits
   if (!txnOk) {
-    note.value = method.value === "usdt" ? "Enter the full BEP20 TxID (0x…)" : "Numbers only";
+    note.value = method.value === "usdt" ? "Enter the full BEP20 TxID (0x…)" : "Enter the 5-digit Wave txn id";
     hapticError();
     return;
   }
@@ -216,7 +223,7 @@ onUnmounted(() => window.clearInterval(pollTimer));
           <template v-else>
             <p class="tip-number">{{ payLabel }} · {{ payNumber }}</p>
             <p v-if="method === 'usdt'" class="note">Send {{ ((amount * 300) / (paymentInfo.usdtRateMmk || 4500)).toFixed(4).replace(/0+$/, "").replace(/\.$/, "") }} USDT · BEP20 only — wrong network = lost funds</p>
-            <input v-model="txnId" class="tip-txn" type="text" inputmode="text" :placeholder="method === 'usdt' ? 'BEP20 TxID (0x…) ထည့်ပါ' : 'Transaction ID ထည့်ပါ'" />
+            <input v-model="txnId" class="tip-txn" type="text" :inputmode="method === 'usdt' ? 'text' : 'numeric'" :maxlength="method === 'usdt' ? 66 : 5" @input="onTxnInput" :placeholder="method === 'usdt' ? 'BEP20 TxID (0x…) ထည့်ပါ' : 'Wave txn id ၅ လုံး ထည့်ပါ'" />
             <p v-if="note" class="tip-note">{{ note }}</p>
             <button type="button" class="tip-cta" :disabled="busy" @click="submitBuy">
               Confirm · {{ amount }} tk
