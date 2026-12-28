@@ -2,6 +2,7 @@ import type { Env } from "../env";
 import { requireUser, type UserRow } from "../lib/guard";
 import { HttpError, json, readJson } from "../lib/http";
 import {
+  SUPPORT_AUTO_REPLIES,
   SUPPORT_ESCALATION_REPLY,
   SUPPORT_FALLBACK_REPLY,
   SUPPORT_MODEL,
@@ -60,6 +61,24 @@ export async function handleSupportChat(req: Request, env: Env, now: number): Pr
   } catch {
     return serve(SUPPORT_FALLBACK_REPLY, "fallback", { fallback: true });
   }
+}
+
+/**
+ * D153 POST /api/support/chip — records a quick-chip auto-reply exchange.
+ * The reply itself is canned client-side; this never calls the AI. Only
+ * the three known chips are accepted, so clients cannot forge history.
+ */
+export async function handleSupportChip(req: Request, env: Env, now: number): Promise<Response> {
+  const { user } = await requireUser(req, env, now);
+  const body = await readJson(req, 4 * 1024);
+  const chip = typeof body.chip === "string" ? body.chip : "";
+  const reply = SUPPORT_AUTO_REPLIES[chip];
+  if (!reply) throw new HttpError(400, "bad_support_chip");
+  if (supportRateLimited(user.tg_id, now)) {
+    return json({ error: "support_rate_limited" }, 429);
+  }
+  await record(env, user, chip, reply, "auto", now);
+  return json({ ok: true, kind: "auto" });
 }
 
 async function record(

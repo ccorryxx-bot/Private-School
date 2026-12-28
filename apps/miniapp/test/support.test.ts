@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import {
+  SUPPORT_CHIP_REPLIES,
   SUPPORT_CHIPS,
   TERMS_SECTIONS,
   capSupportHistory,
@@ -44,6 +45,34 @@ describe("support FAB + terms (D143)", () => {
     // Sheet closes via backdrop self-click and close button.
     expect(fab).toContain("@click.self=\"closeSheet\"");
     expect(read("../src/api.ts")).toContain('"/api/support/chat"');
+  });
+
+  it("D153: chips are canned auto-replies, never sent to the AI", () => {
+    // Every chip has a deterministic reply with the Terms facts.
+    for (const chip of SUPPORT_CHIPS) {
+      expect(SUPPORT_CHIP_REPLIES[chip].length).toBeGreaterThan(40);
+    }
+    expect(SUPPORT_CHIP_REPLIES["My top-up is pending"]).toContain("within 10 minutes");
+    expect(SUPPORT_CHIP_REPLIES["My top-up is pending"]).toContain("/paysupport");
+    expect(SUPPORT_CHIP_REPLIES["How do I unlock a show?"]).toContain("Watch For");
+    expect(SUPPORT_CHIP_REPLIES["How do I unlock a show?"]).toContain("My Shows");
+    expect(SUPPORT_CHIP_REPLIES["Refund policy"]).toContain("final once a show plays");
+    expect(SUPPORT_CHIP_REPLIES["Refund policy"]).toContain("/paysupport");
+    const all = Object.values(SUPPORT_CHIP_REPLIES).join(" ");
+    expect(all).not.toContain("KBZ");
+
+    const fab = read("../src/components/SupportFab.vue");
+    // Chip tap goes to sendChip (canned), typed input still goes to send/AI.
+    expect(fab).toContain('@click="sendChip(chip)"');
+    expect(fab).not.toContain('@click="send(chip)"');
+    expect(fab).toContain("SUPPORT_CHIP_REPLIES[chip]");
+    expect(fab).toContain('@submit.prevent="send(draft)"');
+    expect(fab).toContain("sendSupportChat(message, history)");
+    // sendChip body itself must not call the AI endpoint.
+    const chipFn = fab.slice(fab.indexOf("function sendChip"), fab.indexOf("async function send("));
+    expect(chipFn).not.toContain("sendSupportChat");
+    expect(chipFn).toContain("recordSupportChip(chip)");
+    expect(read("../src/api.ts")).toContain('"/api/support/chip"');
   });
 
   it("D144: full-height keyboard-safe sheet + background scroll lock", () => {

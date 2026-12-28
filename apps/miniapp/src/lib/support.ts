@@ -14,6 +14,23 @@ export const SUPPORT_CHIPS = [
   "Refund policy",
 ] as const;
 
+export type SupportChip = (typeof SUPPORT_CHIPS)[number];
+
+/**
+ * D153: quick chips are deterministic auto-replies (owner) — tapping one
+ * never calls the AI endpoint; only text typed in the input box goes to
+ * the AI. Keep in sync with SUPPORT_AUTO_REPLIES in the Worker (it records
+ * the same exchange for the admin Support tab).
+ */
+export const SUPPORT_CHIP_REPLIES: Record<SupportChip, string> = {
+  "My top-up is pending":
+    "An admin confirms manual top-ups (USDT BEP20, BTC, Wave) usually within 10 minutes. Please double-check the TxID/txn id you submitted is correct. If it is not confirmed within 10 minutes the request auto-cancels — submit again with the same TxID. Still stuck? Send /paysupport in the bot chat with your TxID.",
+  "How do I unlock a show?":
+    "Open a room and tap Watch For. If your balance covers the price, tokens are deducted once and the show unlocks instantly. You can rewatch it from My Shows during its viewing window. Want everything? The All-Access Pass unlocks paid-show rooms for 24 hours.",
+  "Refund policy":
+    "Unlocks are final once a show plays. If a paid show fails to deliver, send /paysupport in the bot chat and we will make it right. Stars payment problems are also handled through /paysupport. A manual top-up that is not confirmed within 10 minutes auto-cancels, so you can submit it again with the same TxID.",
+};
+
 /** Last 6 turns go to the Worker; older context is dropped client-side too. */
 export function capSupportHistory(turns: SupportTurn[]): SupportTurn[] {
   return turns.slice(-6);

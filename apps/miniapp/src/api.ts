@@ -854,6 +854,14 @@ export function sendSupportChat(
   });
 }
 
+/** D153: records a chip auto-reply exchange for admin review. No AI call. */
+export function recordSupportChip(chip: string): Promise<{ ok: boolean }> {
+  return apiJson("/api/support/chip", {
+    method: "POST",
+    body: JSON.stringify({ chip }),
+  });
+}
+
 export function voteLoungePoll(profileId: string): Promise<{ poll: LoungePoll }> {
   return apiJson("/api/lounge/poll/vote", {
     method: "POST",

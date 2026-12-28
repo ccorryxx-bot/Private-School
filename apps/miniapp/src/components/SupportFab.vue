@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { sendSupportChat } from "../api";
+import { recordSupportChip, sendSupportChat } from "../api";
 import {
+  SUPPORT_CHIP_REPLIES,
   SUPPORT_CHIPS,
   SUPPORT_GREETING,
   TERMS_SECTIONS,
   capSupportHistory,
   supportSheetViewport,
+  type SupportChip,
   type SupportTurn,
 } from "../lib/support";
 import { hapticError } from "../telegram";
@@ -83,6 +85,19 @@ function closeSheet(): void {
 async function scrollDown(): Promise<void> {
   await nextTick();
   if (listEl.value) listEl.value.scrollTop = listEl.value.scrollHeight;
+}
+
+/**
+ * D153: chip taps are canned auto-replies — no AI call, instant answer.
+ * The exchange is recorded for the admin Support tab (best-effort).
+ * Only typed input goes through send() to the AI.
+ */
+function sendChip(chip: SupportChip): void {
+  if (sending.value) return;
+  turns.value.push({ role: "user", content: chip });
+  turns.value.push({ role: "assistant", content: SUPPORT_CHIP_REPLIES[chip] });
+  void recordSupportChip(chip).catch(() => undefined);
+  void scrollDown();
 }
 
 async function send(text: string): Promise<void> {
@@ -179,7 +194,7 @@ async function send(text: string): Promise<void> {
             type="button"
             class="support-chip"
             :disabled="sending"
-            @click="send(chip)"
+            @click="sendChip(chip)"
           >
             {{ chip }}
           </button>

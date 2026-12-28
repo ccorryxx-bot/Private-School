@@ -99,7 +99,22 @@ export function supportReplyText(result: unknown): string | null {
   return null;
 }
 
-export type SupportReplyKind = "ai" | "fallback" | "escalation";
+export type SupportReplyKind = "ai" | "fallback" | "escalation" | "auto";
+
+/**
+ * D153: quick-chip auto-replies (owner). Chips never reach the AI; the
+ * mini app shows these canned answers instantly and POSTs the chip here
+ * only so the exchange is recorded for the admin Support tab. Keep in
+ * sync with SUPPORT_CHIP_REPLIES in the mini app.
+ */
+export const SUPPORT_AUTO_REPLIES: Record<string, string> = {
+  "My top-up is pending":
+    "An admin confirms manual top-ups (USDT BEP20, BTC, Wave) usually within 10 minutes. Please double-check the TxID/txn id you submitted is correct. If it is not confirmed within 10 minutes the request auto-cancels — submit again with the same TxID. Still stuck? Send /paysupport in the bot chat with your TxID.",
+  "How do I unlock a show?":
+    "Open a room and tap Watch For. If your balance covers the price, tokens are deducted once and the show unlocks instantly. You can rewatch it from My Shows during its viewing window. Want everything? The All-Access Pass unlocks paid-show rooms for 24 hours.",
+  "Refund policy":
+    "Unlocks are final once a show plays. If a paid show fails to deliver, send /paysupport in the bot chat and we will make it right. Stars payment problems are also handled through /paysupport. A manual top-up that is not confirmed within 10 minutes auto-cancels, so you can submit it again with the same TxID.",
+};
 
 /**
  * D145: records one exchange (user message + assistant reply) for the admin

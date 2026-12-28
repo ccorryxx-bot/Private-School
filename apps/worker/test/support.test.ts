@@ -102,6 +102,41 @@ describe("support chat (D143)", () => {
   });
 });
 
+describe("support chip auto-replies (D153)", () => {
+  function chipReq(token?: string, body?: unknown): Request {
+    return new Request("https://api.test/api/support/chip", {
+      method: "POST",
+      headers: {
+        Origin: ORIGIN,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+      },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+  }
+
+  it("unauth 401; unknown chip 400; known chip records kind=auto without AI", async () => {
+    expect((await handle(chipReq(undefined, { chip: "Refund policy" }), makeEnv(db), NOW)).status).toBe(401);
+    const token = await login();
+    expect((await handle(chipReq(token, { chip: "free tokens pls" }), makeEnv(db), NOW)).status).toBe(400);
+    expect((await handle(chipReq(token, {}), makeEnv(db), NOW)).status).toBe(400);
+
+    const ai = fakeAi(async () => ({ response: "should not be used" }));
+    const res = await handle(chipReq(token, { chip: "My top-up is pending" }), makeEnv(db, { AI: ai }), NOW);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, kind: "auto" });
+    expect(ai.run).not.toHaveBeenCalled();
+
+    const rows = db.raw
+      .prepare("SELECT role, kind, content FROM support_messages ORDER BY id")
+      .all() as Array<{ role: string; kind: string; content: string }>;
+    expect(rows.map((r) => `${r.role}:${r.kind}`)).toEqual(["user:user", "assistant:auto"]);
+    expect(rows[0]?.content).toBe("My top-up is pending");
+    expect(rows[1]?.content).toContain("within 10 minutes");
+    expect(rows[1]?.content).toContain("/paysupport");
+  });
+});
+
 describe("support history + admin review (D145)", () => {
   const ADMIN_PASSWORD = "test-dashboard-password-at-least-long";
 

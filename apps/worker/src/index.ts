@@ -66,7 +66,7 @@ import {
   handleMoreStatus,
   handlePostMoreComment,
 } from "./routes/more";
-import { handleSupportChat } from "./routes/support";
+import { handleSupportChat, handleSupportChip } from "./routes/support";
 import { purgeClientEvents } from "./lib/client-events";
 import {
   defaultDeps,
@@ -100,6 +100,8 @@ const routes: Record<string, Handler> = {
   "POST /api/more/comments": handlePostMoreComment,
   // D143 Support FAB chat (Workers AI, FAQ-grounded, graceful fallback).
   "POST /api/support/chat": handleSupportChat,
+  // D153 quick-chip auto-replies: record-only, never calls the AI.
+  "POST /api/support/chip": handleSupportChip,
   "POST /api/lounge/poll/vote": handleLoungePollVote,
   "POST /api/lounge/poll/super-vote": handleLoungeSuperVote,
   "POST /api/lounge/remind": handleLoungeRemind,
