@@ -774,6 +774,21 @@ export function fetchMoreLive(): Promise<MoreLiveData> {
   return apiJson("/api/more/live");
 }
 
+/** D147 private/ticket handling: normalized room status lookup. */
+export type MoreRoomStatus = "public" | "private" | "groupShow" | "ticketShow" | "offline" | "unknown";
+
+export interface MoreStatusData {
+  model: string;
+  status: MoreRoomStatus;
+  public: boolean;
+  stale: boolean;
+  next: MoreLiveModel | null;
+}
+
+export function fetchMoreStatus(model: string): Promise<MoreStatusData> {
+  return apiJson(`/api/more/status?model=${encodeURIComponent(model)}`);
+}
+
 export interface MoreBuyResult {
   activeUntil: number;
   priceTokens: number;

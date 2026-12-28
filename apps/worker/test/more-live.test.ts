@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handle } from "../src";
-import { parseMoreLive } from "../src/lib/more-live";
-import { resetMoreLiveCache } from "../src/routes/more";
+import { normalizeMoreStatus, parseMoreFeed, parseMoreLive, pickNextMoreModel } from "../src/lib/more-live";
+import { MORE_FRESH_MS, resetMoreLiveCache } from "../src/routes/more";
 import { buildInitData, makeEnv, SqliteD1, userFields } from "./helpers";
 
 /**
@@ -126,7 +126,8 @@ describe("GET /api/more/live", () => {
     expect((await handle(req(), makeEnv(db), NOW)).status).toBe(401);
   });
 
-  it("proxies, filters and caches the upstream feed for 60s", async () => {
+  it("proxies, filters and caches the upstream feed for 30s (D147)", async () => {
+    expect(MORE_FRESH_MS).toBe(30_000);
     const fetchMock = vi.fn(async () =>
       Response.json({
         models: [
@@ -176,5 +177,151 @@ describe("GET /api/more/live", () => {
     const res = await handle(req(token), makeEnv(db), NOW);
     expect(res.status).toBe(502);
     expect(((await res.json()) as { error: string }).error).toBe("live_unavailable");
+  });
+});
+
+describe("D147 status normalization + feed statuses", () => {
+  it("normalizes explicit statuses, never guesses unknown into private", () => {
+    expect(normalizeMoreStatus({ status: "public", isLive: true })).toBe("public");
+    expect(normalizeMoreStatus({ status: "public", isLive: false })).toBe("offline");
+    expect(normalizeMoreStatus({ status: "private" })).toBe("private");
+    expect(normalizeMoreStatus({ status: "privateShow" })).toBe("private");
+    expect(normalizeMoreStatus({ status: "groupShow" })).toBe("groupShow");
+    expect(normalizeMoreStatus({ status: "ticketShow" })).toBe("ticketShow");
+    expect(normalizeMoreStatus({ status: "off" })).toBe("offline");
+    expect(normalizeMoreStatus({ status: "somethingNew", isLive: true })).toBe("unknown");
+    expect(normalizeMoreStatus({})).toBe("unknown");
+  });
+
+  it("feed retains non-public statuses while grid models stay public-only", () => {
+    const feed = parseMoreFeed({
+      models: [
+        upstreamModel({ username: "busy", viewersCount: 900 }),
+        upstreamModel({ username: "Privy", status: "private", viewersCount: 9999 }),
+        upstreamModel({ username: "tickety", status: "ticketShow", viewersCount: 8000 }),
+      ],
+    });
+    expect(feed.models.map((m) => m.username)).toEqual(["busy"]);
+    expect(feed.statuses.get("privy")).toBe("private");
+    expect(feed.statuses.get("tickety")).toBe("ticketShow");
+    expect(feed.statuses.get("busy")).toBe("public");
+    expect(feed.statuses.get("absent")).toBeUndefined();
+  });
+
+  it("pickNextMoreModel skips the current room, null when none left", () => {
+    const feed = parseMoreFeed({
+      models: [
+        upstreamModel({ username: "busy", viewersCount: 900 }),
+        upstreamModel({ username: "quiet", viewersCount: 10 }),
+      ],
+    });
+    expect(pickNextMoreModel(feed.models, "BUSY")?.username).toBe("quiet");
+    expect(pickNextMoreModel(feed.models, "someone_else")?.username).toBe("busy");
+    expect(pickNextMoreModel([], "busy")).toBeNull();
+  });
+});
+
+describe("GET /api/more/status (D147)", () => {
+  let db: SqliteD1;
+
+  function statusReq(model: string, token?: string): Request {
+    return new Request(`https://api.test/api/more/status?model=${encodeURIComponent(model)}`, {
+      headers: { Origin: ORIGIN, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    });
+  }
+  function liveReq(token: string): Request {
+    return new Request("https://api.test/api/more/live", {
+      headers: { Origin: ORIGIN, Authorization: `Bearer ${token}` },
+    });
+  }
+  async function login(): Promise<string> {
+    const initData = buildInitData(userFields(42, NOW - 5, "user42"));
+    const res = await handle(
+      new Request("https://api.test/api/auth", {
+        method: "POST",
+        headers: { Origin: ORIGIN, "Content-Type": "application/json" },
+        body: JSON.stringify({ initData }),
+      }),
+      makeEnv(db),
+      NOW,
+    );
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { token: string }).token;
+  }
+  function stubFeed(models: Record<string, unknown>[]): void {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ models })));
+  }
+
+  beforeEach(() => {
+    db = new SqliteD1();
+    resetMoreLiveCache();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetMoreLiveCache();
+  });
+
+  it("requires auth and a valid username", async () => {
+    expect((await handle(statusReq("busy"), makeEnv(db), NOW)).status).toBe(401);
+    const token = await login();
+    expect((await handle(statusReq("bad name!"), makeEnv(db), NOW)).status).toBe(400);
+    void token;
+  });
+
+  it("private model: public:false + next public room; absent: unknown", async () => {
+    stubFeed([
+      upstreamModel({ username: "busy", viewersCount: 900 }),
+      upstreamModel({ username: "quiet", viewersCount: 10 }),
+      upstreamModel({ username: "privy", status: "private", viewersCount: 9999 }),
+    ]);
+    const token = await login();
+
+    const priv = await handle(statusReq("Privy", token), makeEnv(db), NOW);
+    expect(priv.status).toBe(200);
+    const privBody = (await priv.json()) as {
+      status: string; public: boolean; next: { username: string } | null;
+    };
+    expect(privBody.status).toBe("private");
+    expect(privBody.public).toBe(false);
+    expect(privBody.next?.username).toBe("busy");
+
+    const absent = await handle(statusReq("not_in_feed", token), makeEnv(db), NOW);
+    const absentBody = (await absent.json()) as { status: string; public: boolean };
+    expect(absentBody.status).toBe("unknown");
+    expect(absentBody.public).toBe(false);
+
+    const pub = await handle(statusReq("busy", token), makeEnv(db), NOW);
+    const pubBody = (await pub.json()) as { status: string; public: boolean; next: unknown };
+    expect(pubBody.status).toBe("public");
+    expect(pubBody.public).toBe(true);
+    expect(pubBody.next).toBeNull();
+  });
+
+  it("boosted model going private unpins; public again re-pins in window", async () => {
+    const token = await login();
+    db.raw
+      .prepare(
+        "INSERT INTO more_boosts (tg_id, username_lower, username, tokens, created_at, expires_at) VALUES (42, 'privy', 'privy', 5, ?, ?)",
+      )
+      .run(NOW - 60, NOW + 3600);
+
+    stubFeed([
+      upstreamModel({ username: "busy", viewersCount: 900 }),
+      upstreamModel({ username: "privy", status: "ticketShow", viewersCount: 9999 }),
+    ]);
+    const whileTicket = await handle(liveReq(token), makeEnv(db), NOW);
+    const ticketBody = (await whileTicket.json()) as { models: { username: string }[] };
+    expect(ticketBody.models.map((m) => m.username)).toEqual(["busy"]);
+
+    resetMoreLiveCache();
+    stubFeed([
+      upstreamModel({ username: "busy", viewersCount: 900 }),
+      upstreamModel({ username: "privy", viewersCount: 10 }),
+    ]);
+    const backPublic = await handle(liveReq(token), makeEnv(db), NOW);
+    const backBody = (await backPublic.json()) as {
+      models: { username: string; boosted: boolean }[];
+    };
+    expect(backBody.models[0]).toMatchObject({ username: "privy", boosted: true });
   });
 });

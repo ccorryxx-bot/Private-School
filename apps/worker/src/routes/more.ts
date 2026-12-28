@@ -1,7 +1,12 @@
 import type { Env } from "../env";
 import { requireUser } from "../lib/guard";
 import { HttpError, json, readJson } from "../lib/http";
-import { parseMoreLive, type MoreLiveModel } from "../lib/more-live";
+import {
+  parseMoreFeed,
+  pickNextMoreModel,
+  type MoreFeed,
+  type MoreLiveModel,
+} from "../lib/more-live";
 import {
   MORE_BOOST_SEC,
   MORE_USERNAME_RE,
@@ -22,7 +27,8 @@ import { normalizeCommentBody } from "./comments";
  *
  * Why a Worker proxy (probed 2026-12-28): the public models feed sends
  * no CORS header, so a browser fetch from the mini-app origin is blocked.
- * One 60s cache serves every viewer. Trade-off: model country-blocks
+ * One 30s cache serves every viewer (D147; the feed itself refreshes
+ * ~30s). Trade-off: model country-blocks
  * apply to the Worker's egress geo, not the viewer's. Accepted.
  * Upstream stripchat.com first, xhamsterlive.com identical-feed fallback.
  */
@@ -31,7 +37,8 @@ const UPSTREAMS = [
   "https://stripchat.com/api/front/models?limit=60&offset=0&primaryTag=girls",
   "https://xhamsterlive.com/api/front/models?limit=60&offset=0&primaryTag=girls",
 ];
-const FRESH_MS = 60_000;
+/** D147: 30s freshness (was 60s) so private/ticket rooms leave fast. */
+export const MORE_FRESH_MS = 30_000;
 const STALE_MS = 10 * 60_000;
 const FETCH_TIMEOUT_MS = 8_000;
 /** Parse wider than the grid so a boosted model outside the viewer top-20 still pins. */
@@ -40,11 +47,11 @@ const GRID_LIMIT = 20;
 
 interface CacheEntry {
   atMs: number;
-  models: MoreLiveModel[];
+  feed: MoreFeed;
 }
 
 let cache: CacheEntry | null = null;
-let inflight: Promise<MoreLiveModel[]> | null = null;
+let inflight: Promise<MoreFeed> | null = null;
 
 /** Test seam: drop the module cache between cases. */
 export function resetMoreLiveCache(): void {
@@ -52,7 +59,7 @@ export function resetMoreLiveCache(): void {
   inflight = null;
 }
 
-async function fetchUpstream(): Promise<MoreLiveModel[]> {
+async function fetchUpstream(): Promise<MoreFeed> {
   let lastError: unknown = null;
   for (const url of UPSTREAMS) {
     try {
@@ -65,9 +72,9 @@ async function fetchUpstream(): Promise<MoreLiveModel[]> {
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       });
       if (!res.ok) throw new Error(`upstream ${res.status}`);
-      const models = parseMoreLive(await res.json(), PARSE_LIMIT);
-      if (models.length === 0) throw new Error("upstream empty");
-      return models;
+      const feed = parseMoreFeed(await res.json(), PARSE_LIMIT);
+      if (feed.models.length === 0) throw new Error("upstream empty");
+      return feed;
     } catch (err) {
       lastError = err;
     }
@@ -75,22 +82,22 @@ async function fetchUpstream(): Promise<MoreLiveModel[]> {
   throw lastError ?? new Error("upstream unavailable");
 }
 
-async function loadModels(nowMs: number): Promise<{ models: MoreLiveModel[]; stale: boolean }> {
-  if (cache && nowMs - cache.atMs < FRESH_MS) return { models: cache.models, stale: false };
+async function loadFeed(nowMs: number): Promise<{ feed: MoreFeed; stale: boolean }> {
+  if (cache && nowMs - cache.atMs < MORE_FRESH_MS) return { feed: cache.feed, stale: false };
   if (!inflight) {
     inflight = fetchUpstream()
-      .then((models) => {
-        cache = { atMs: Date.now(), models };
-        return models;
+      .then((feed) => {
+        cache = { atMs: Date.now(), feed };
+        return feed;
       })
       .finally(() => {
         inflight = null;
       });
   }
   try {
-    return { models: await inflight, stale: false };
+    return { feed: await inflight, stale: false };
   } catch {
-    if (cache && nowMs - cache.atMs < STALE_MS) return { models: cache.models, stale: true };
+    if (cache && nowMs - cache.atMs < STALE_MS) return { feed: cache.feed, stale: true };
     throw new HttpError(502, "live_unavailable");
   }
 }
@@ -98,12 +105,13 @@ async function loadModels(nowMs: number): Promise<{ models: MoreLiveModel[]; sta
 /** GET /api/more/live — grid + boosts + Boost price. */
 export async function handleMoreLive(req: Request, env: Env, now: number): Promise<Response> {
   const { user } = await requireUser(req, env, now);
-  const [{ models, stale }, boosts, prices] = await Promise.all([
-    loadModels(Date.now()),
+  const [{ feed, stale }, boosts, prices] = await Promise.all([
+    loadFeed(Date.now()),
+    // (feed.models below; statuses stay server-side for D147 lookups)
     loadActiveBoosts(env.DB, now, user.tg_id),
     getMorePrices(env.DB),
   ]);
-  const enriched = models.map((model) => {
+  const enriched = feed.models.map((model) => {
     const boost = boosts.get(model.username.toLowerCase());
     return {
       ...model,
@@ -128,6 +136,36 @@ export async function handleMoreLive(req: Request, env: Env, now: number): Promi
     stale,
     fetchedAt: cache ? Math.floor(cache.atMs / 1000) : now,
     prices,
+  });
+}
+
+/** GET /api/more/status?model= — D147 in-room / tap revalidation lookup.
+ * Same 30s cached feed as the grid; non-public models are never in the
+ * grid payload, only their normalized status is reported here. A model
+ * absent from the feed is honestly "unknown" (public:false), never
+ * guessed private/offline. `next` is the busiest other public room. */
+export async function handleMoreStatus(req: Request, env: Env, now: number): Promise<Response> {
+  const model = parseModelParam(new URL(req.url).searchParams.get("model"));
+  await requireUser(req, env, now);
+  const { feed, stale } = await loadFeed(Date.now());
+  const status = feed.statuses.get(model.toLowerCase()) ?? "unknown";
+  const isPublic = status === "public";
+  const next = isPublic ? null : pickNextMoreModel(feed.models, model);
+  return json({
+    model,
+    status,
+    public: isPublic,
+    stale,
+    next: next
+      ? {
+          ...next,
+          boosted: false,
+          boostTokens: 0,
+          boostExpiresAt: null,
+          topSupporter: null,
+          topIsMe: false,
+        }
+      : null,
   });
 }
 

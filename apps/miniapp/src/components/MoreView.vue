@@ -7,10 +7,12 @@ import {
   buyMoreBoost,
   fetchMoreComments,
   fetchMoreLive,
+  fetchMoreStatus,
   postMoreComment,
   type MoreComment,
   type MoreLiveModel,
   type MorePrices,
+  type MoreRoomStatus,
 } from "../api";
 import { moreRequestId } from "../lib/moreToken";
 import { balanceTokens } from "../lib/tokens";
@@ -29,7 +31,7 @@ import {
 
 /**
  * D135 More tab (owner mockup A Live Grid): ~20 third-party live rooms —
- * real preview, username, viewers, LIVE badge — refreshed every minute
+ * real preview, username, viewers, LIVE badge — refreshed every 30s (D147)
  * while open so the faces rotate. Non-commercial alive-feel only: no tip
  * box, no chat, no commission. D136: a tap opens the room IN-APP (owner
  * call — external browser broke the flow) via the platform's official
@@ -53,7 +55,8 @@ import {
 const props = defineProps<{ balanceMmk: number }>();
 const emit = defineEmits<{ topup: []; authExpired: []; room: [open: boolean]; balance: [mmk: number] }>();
 
-const REFRESH_MS = 60_000;
+// D147: 30s grid freshness (was 60s) so private/ticket rooms leave fast.
+const REFRESH_MS = 30_000;
 
 const models = ref<MoreLiveModel[]>([]);
 // D141 Boost price (admin-editable; default until load). D142: fullscreen
@@ -107,7 +110,8 @@ function retry(): void {
 }
 
 function onVisibility(): void {
-  if (document.visibilityState === "visible") void load();
+  // D147: grid refresh pauses while a room is open (room poll covers it).
+  if (document.visibilityState === "visible" && !selected.value) void load();
 }
 
 onMounted(() => {
@@ -115,7 +119,9 @@ onMounted(() => {
   void load();
   // Retries the free unmute once the post-play guard window passes.
   tickTimer = window.setInterval(syncSound, 1000);
-  timer = window.setInterval(() => void load(), REFRESH_MS);
+  timer = window.setInterval(() => {
+    if (!selected.value && document.visibilityState === "visible") void load();
+  }, REFRESH_MS);
   document.addEventListener("visibilitychange", onVisibility);
   window.addEventListener("message", onPlayerMessage);
   document.addEventListener("fullscreenchange", syncFullscreen);
@@ -138,6 +144,7 @@ onBeforeUnmount(() => {
   window.visualViewport?.removeEventListener("resize", syncChatKeyboard);
   window.visualViewport?.removeEventListener("scroll", syncChatKeyboard);
   stopChat();
+  stopStatusPoll();
   exitMoreFullscreen();
   if (selected.value) emit("room", false);
 });
@@ -159,7 +166,7 @@ function clearStuckTimer(): void {
   stuckTimer = null;
 }
 
-function openRoom(model: MoreLiveModel): void {
+function openRoom(model: MoreLiveModel, opts: { keepGridScroll?: boolean } = {}): void {
   hapticSelection();
   if (!morePlayerUrl(model.username)) {
     // Username outside the validated charset — never build a player URL
@@ -167,8 +174,11 @@ function openRoom(model: MoreLiveModel): void {
     // makes this unreachable in practice; the card simply does nothing.
     return;
   }
-  gridScrollY = window.scrollY;
+  if (!opts.keepGridScroll) gridScrollY = window.scrollY;
   selected.value = model;
+  goneStatus.value = null;
+  goneNext.value = null;
+  unknownStreak = 0;
   soundOn.value = false;
   soundApplied = false;
   firstPlayAt = 0;
@@ -176,6 +186,7 @@ function openRoom(model: MoreLiveModel): void {
   playerStuck.value = false;
   emit("room", true);
   startChat();
+  startStatusPoll();
   void nextTick(() => window.scrollTo(0, 0));
   clearStuckTimer();
   stuckTimer = window.setTimeout(() => {
@@ -187,6 +198,9 @@ function closeRoom(): void {
   hapticSelection();
   exitMoreFullscreen();
   stopChat();
+  stopStatusPoll();
+  goneStatus.value = null;
+  goneNext.value = null;
   selected.value = null;
   playerReady.value = false;
   playerStuck.value = false;
@@ -197,6 +211,111 @@ function closeRoom(): void {
 
 
 
+
+// --- D147 private/ticket room handling --------------------------------------
+// Models can leave public mid-watch (private / ticket / group / offline)
+// with no warning. The room polls status every 15s: an explicit non-public
+// status shows the gone overlay immediately; "unknown" (absent from feed)
+// needs 2 consecutive readings so feed flicker never kicks a viewer out.
+// A failed poll keeps watching — no false overlay. Grid taps revalidate
+// first; a failed check opens anyway (widget strict=1 is the fallback).
+const STATUS_POLL_MS = 15_000;
+const goneStatus = ref<MoreRoomStatus | null>(null);
+const goneNext = ref<MoreLiveModel | null>(null);
+const gridNote = ref<string | null>(null);
+let statusTimer: number | null = null;
+let unknownStreak = 0;
+let tapChecking = false;
+
+const goneTitle = computed(() => {
+  switch (goneStatus.value) {
+    case "ticketShow":
+      return "She started a ticket show";
+    case "groupShow":
+      return "She started a group show";
+    case "offline":
+      return "She went offline";
+    case "unknown":
+      return "This room is no longer live";
+    default:
+      return "She went private";
+  }
+});
+
+function showGone(status: MoreRoomStatus, next: MoreLiveModel | null): void {
+  goneStatus.value = status;
+  goneNext.value = next;
+  soundOn.value = false;
+  postPlayer("mute");
+  exitMoreFullscreen();
+}
+
+async function checkRoomStatus(): Promise<void> {
+  const model = selected.value?.username;
+  if (!model || document.visibilityState !== "visible") return;
+  try {
+    const res = await fetchMoreStatus(model);
+    if (selected.value?.username !== model) return; // room changed mid-flight
+    if (res.public) {
+      unknownStreak = 0;
+      goneStatus.value = null;
+      goneNext.value = null;
+      return;
+    }
+    if (res.status === "unknown") {
+      unknownStreak += 1;
+      if (unknownStreak >= 2) showGone(res.status, res.next);
+      return;
+    }
+    unknownStreak = 0;
+    showGone(res.status, res.next);
+  } catch (err) {
+    if ((err as { code?: string })?.code === "auth_expired") emit("authExpired");
+    // Any other failure: keep watching, retry on the next poll.
+  }
+}
+
+function startStatusPoll(): void {
+  stopStatusPoll();
+  statusTimer = window.setInterval(() => void checkRoomStatus(), STATUS_POLL_MS);
+}
+
+function stopStatusPoll(): void {
+  if (statusTimer !== null) window.clearInterval(statusTimer);
+  statusTimer = null;
+}
+
+function openNextLive(): void {
+  const next = goneNext.value;
+  if (!next) return;
+  hapticSelection();
+  // Chat switches with the room (startChat in openRoom); grid scroll kept.
+  openRoom(next, { keepGridScroll: true });
+}
+
+/** Grid tap: revalidate against the cached feed before opening. */
+async function tapModel(model: MoreLiveModel): Promise<void> {
+  if (tapChecking) return;
+  tapChecking = true;
+  try {
+    const res = await fetchMoreStatus(model.username);
+    if (!res.public) {
+      gridNote.value = `${model.username} is no longer in a public room — grid refreshed.`;
+      void load();
+      return;
+    }
+  } catch (err) {
+    if ((err as { code?: string })?.code === "auth_expired") {
+      emit("authExpired");
+      return;
+    }
+    // Check failed: open anyway, the strict widget shows its own message.
+  } finally {
+    tapChecking = false;
+  }
+  gridNote.value = null;
+  openRoom(model);
+}
 
 // --- D146 own-UI Live Chat --------------------------------------------------
 // Owner picked mockup A: Private-School users comment under the room in our
@@ -687,6 +806,15 @@ function showPreview(model: MoreLiveModel): boolean {
             <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
           </svg>
         </button>
+        <!-- D147 gone overlay: she left the public room mid-watch. -->
+        <div v-if="goneStatus" class="gone-overlay" role="alert">
+          <p class="gone-title">{{ goneTitle }}</p>
+          <p class="gone-sub">This room is not public anymore. Pick another live room — it is free.</p>
+          <button v-if="goneNext" type="button" class="gone-next" @click="openNextLive">
+            Next live model · {{ goneNext.username }}
+          </button>
+          <button type="button" class="gone-back" @click="closeRoom">Back to grid</button>
+        </div>
       </div>
 
       <div class="room-actions">
@@ -769,7 +897,7 @@ function showPreview(model: MoreLiveModel): boolean {
     <header class="more-head">
       <div>
         <h1 class="more-title">More · Live Now</h1>
-        <p class="more-sub">{{ models.length || 20 }} models live · updates every minute</p>
+        <p class="more-sub">{{ models.length || 20 }} models live · updates every 30 seconds</p>
       </div>
       <button type="button" class="balance-chip" @click="emit('topup')">
         <TokenCoin :size="18" />
@@ -802,6 +930,7 @@ function showPreview(model: MoreLiveModel): boolean {
     </div>
 
     <template v-else>
+      <p v-if="gridNote" class="grid-note" role="status">{{ gridNote }}</p>
       <div class="grid">
         <button
           v-for="model in models"
@@ -809,7 +938,7 @@ function showPreview(model: MoreLiveModel): boolean {
           type="button"
           class="card"
           :aria-label="`Watch ${model.username} live`"
-          @click="openRoom(model)"
+          @click="tapModel(model)"
         >
           <span class="thumb" :style="{ background: fallbackGradient(model.username) }">
             <img
@@ -1362,4 +1491,13 @@ function showPreview(model: MoreLiveModel): boolean {
 .chat-send{flex:none;min-height:52px;padding:12px 24px;border:none;border-radius:var(--radius-pill);background:#ff2d78;color:#fff;font-family:inherit;font-size:16px;font-weight:800;cursor:pointer;touch-action:manipulation}
 .chat-send:disabled{opacity:.45}
 .chat-send:active:not(:disabled){transform:scale(.97)}
+
+/* D147 gone overlay + grid note */
+.gone-overlay{position:absolute;inset:0;z-index:4;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;background:rgba(5,5,10,.88)}
+.gone-title{margin:0;font-size:24px;font-weight:800;color:#fff}
+.gone-sub{margin:0 0 8px;font-size:15px;line-height:1.5;color:rgba(255,255,255,.72);max-width:320px}
+.gone-next{min-height:54px;padding:12px 26px;border:none;border-radius:var(--radius-pill);background:#ff2d78;color:#fff;font-family:inherit;font-size:16px;font-weight:800;cursor:pointer;touch-action:manipulation}
+.gone-next:active{transform:scale(.97)}
+.gone-back{min-height:48px;padding:10px 22px;border:2px solid rgba(255,255,255,.28);border-radius:var(--radius-pill);background:transparent;color:#fff;font-family:inherit;font-size:15px;font-weight:800;cursor:pointer;touch-action:manipulation}
+.grid-note{margin:0 0 16px;padding:12px 16px;border-radius:14px;background:rgba(255,45,120,.14);border:2px solid rgba(255,45,120,.4);color:#fff;font-size:14px;font-weight:700}
 </style>

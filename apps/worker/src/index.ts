@@ -59,7 +59,13 @@ import type { StreamKind } from "./lib/stream-token";
 import { apiServerTiming, logApiTiming, withDbMetrics, type DbMetrics } from "./lib/db-metrics";
 import { handleHls, HLS_ROUTE_RE } from "./routes/hls";
 import { handleTrack } from "./routes/track";
-import { handleMoreBoost, handleMoreComments, handleMoreLive, handlePostMoreComment } from "./routes/more";
+import {
+  handleMoreBoost,
+  handleMoreComments,
+  handleMoreLive,
+  handleMoreStatus,
+  handlePostMoreComment,
+} from "./routes/more";
 import { handleSupportChat } from "./routes/support";
 import { purgeClientEvents } from "./lib/client-events";
 import {
@@ -85,6 +91,8 @@ const routes: Record<string, Handler> = {
   "GET /api/lounge": handleLounge,
   // D135 More tab live grid; D141 Boost (D142: fullscreen+sound free).
   "GET /api/more/live": handleMoreLive,
+  // D147 private/ticket handling: room status lookup + tap revalidate.
+  "GET /api/more/status": handleMoreStatus,
   "POST /api/more/boost": handleMoreBoost,
   // D146 own-UI Live Chat under the More room (our users only).
   "GET /api/more/comments": handleMoreComments,
