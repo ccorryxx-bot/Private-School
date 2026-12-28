@@ -2,6 +2,8 @@ import type { Env } from "../env";
 import { requireAdmin } from "../lib/admin-auth";
 import { CLIENT_EVENT_NAMES } from "../lib/client-events";
 import { HttpError, json } from "../lib/http";
+import { yangonDayStart } from "../lib/showtime";
+import { TOKEN_MMK } from "../lib/wallet";
 
 /**
  * Read-only admin views (D58): GET /admin/tracking (client_events, D51) and GET /admin/users.
@@ -458,6 +460,110 @@ export async function handleAdminSupportThread(
       kind: r.kind,
       content: r.content,
       createdAt: r.created_at,
+    })),
+  });
+}
+
+// ---------------------------------------------------------------- bot stats
+
+interface BotStatsSummaryRow {
+  total: number;
+  joined_today: number;
+  joined_7d: number;
+  joined_30d: number;
+  payers: number;
+  age_confirmed: number;
+}
+interface BotStatsUserRow {
+  tg_id: number;
+  username: string | null;
+  first_name: string | null;
+  first_seen_at: number;
+  balance_mmk: number;
+  age_confirmed: number;
+  payer: number;
+}
+
+const BOT_STATS_LIMIT = 100;
+
+/** Payer = ever paid real money in (same trio as checkin hasToppedUp). */
+const PAYER_EXISTS = `(
+  EXISTS (SELECT 1 FROM topups t WHERE t.tg_id = u.tg_id AND t.status = 'confirmed')
+  OR EXISTS (SELECT 1 FROM star_orders s WHERE s.tg_id = u.tg_id AND s.status = 'paid')
+  OR EXISTS (SELECT 1 FROM wallet_entries w WHERE w.tg_id = u.tg_id AND w.kind = 'topup')
+)`;
+
+/**
+ * GET /admin/bot-stats?q= — D156 Bot Stats tab: user counts (total, joined
+ * today Asia/Yangon, 7d, 30d, payers, age-confirmed) + latest 100 joined
+ * with join times. Search filters the recent list only, never the counts.
+ */
+export async function handleAdminBotStats(req: Request, env: Env, now: number): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const url = new URL(req.url);
+  const qRaw = (url.searchParams.get("q") ?? "").trim().replace(/^@/, "");
+  if (qRaw.length > 50) throw new HttpError(400, "bad_q");
+
+  const where: string[] = [];
+  const binds: unknown[] = [];
+  if (qRaw !== "") {
+    if (/^\d{1,15}$/.test(qRaw)) {
+      binds.push(Number(qRaw));
+      where.push(`u.tg_id = ?${binds.length}`);
+    } else {
+      binds.push(`%${escapeLike(qRaw)}%`);
+      const p = `?${binds.length}`;
+      where.push(`(u.username LIKE ${p} ESCAPE '\\' OR u.first_name LIKE ${p} ESCAPE '\\')`);
+    }
+  }
+  const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
+  const todayStart = yangonDayStart(now);
+
+  const db = env.DB;
+  const out = await db.batch([
+    db
+      .prepare(
+        `SELECT
+           (SELECT count(*) FROM users) AS total,
+           (SELECT count(*) FROM users WHERE first_seen_at >= ?1) AS joined_today,
+           (SELECT count(*) FROM users WHERE first_seen_at >= ?2) AS joined_7d,
+           (SELECT count(*) FROM users WHERE first_seen_at >= ?3) AS joined_30d,
+           (SELECT count(*) FROM users u WHERE ${PAYER_EXISTS}) AS payers,
+           (SELECT count(*) FROM users WHERE age_confirmed_at IS NOT NULL) AS age_confirmed`,
+      )
+      .bind(todayStart, now - 7 * DAY, now - 30 * DAY),
+    db
+      .prepare(
+        `SELECT u.tg_id, u.username, u.first_name, u.first_seen_at, u.balance_mmk,
+                (u.age_confirmed_at IS NOT NULL) AS age_confirmed,
+                ${PAYER_EXISTS} AS payer
+           FROM users u ${whereSql}
+          ORDER BY u.first_seen_at DESC, u.tg_id DESC
+          LIMIT ${BOT_STATS_LIMIT}`,
+      )
+      .bind(...binds),
+  ]);
+
+  const s = (out[0]?.results?.[0] ?? {}) as Partial<BotStatsSummaryRow>;
+  const rows = (out[1]?.results ?? []) as BotStatsUserRow[];
+  return json({
+    serverNow: now,
+    summary: {
+      total: s.total ?? 0,
+      joinedToday: s.joined_today ?? 0,
+      joined7d: s.joined_7d ?? 0,
+      joined30d: s.joined_30d ?? 0,
+      payers: s.payers ?? 0,
+      ageConfirmed: s.age_confirmed ?? 0,
+    },
+    users: rows.map((u) => ({
+      tgId: u.tg_id,
+      username: u.username,
+      firstName: u.first_name,
+      firstSeenAt: u.first_seen_at,
+      balanceTokens: Math.floor(u.balance_mmk / TOKEN_MMK),
+      ageConfirmed: u.age_confirmed === 1,
+      payer: u.payer === 1,
     })),
   });
 }

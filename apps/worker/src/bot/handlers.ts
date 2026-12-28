@@ -18,6 +18,8 @@ import {
 } from "../lib/wallet";
 import { addBots, listBotsText, removeBot, type BotDeps } from "./multi";
 import { syncMenus } from "./sync";
+import { mainBotId } from "../lib/bots";
+import { recordBotStart } from "../lib/bot-users";
 import { sendWelcome } from "../lib/welcome";
 import type { NoticeApi, TgApi } from "./tg-api";
 
@@ -25,7 +27,7 @@ export interface TgUpdate {
   update_id: number;
   message?: {
     message_id: number;
-    from?: { id: number; username?: string };
+    from?: { id: number; username?: string; first_name?: string };
     chat: { id: number; type: string };
     text?: string;
     successful_payment?: SuccessfulPayment;
@@ -300,6 +302,18 @@ export async function handleUpdate(
 
   // Public commands
   if (cmd === "/start") {
+    // D156: count bot starters in Bot Stats even before they open the app.
+    // Best effort — a failed upsert must never block the welcome.
+    try {
+      await recordBotStart(
+        env.DB,
+        { tgId: fromId, username: msg.from.username, firstName: msg.from.first_name },
+        mainBotId(env),
+        now,
+      );
+    } catch (err) {
+      console.warn("record_bot_start_failed", err instanceof Error ? err.message : String(err));
+    }
     // D155: Rich Welcome (A Full) with plain-text fallback inside sendWelcome.
     await sendWelcome(api, env.DB, chatId, fromId, now, env.MINI_APP_URL);
     return;

@@ -7,6 +7,7 @@ import {
   verifyDashboardPassword,
 } from "../lib/admin-auth";
 import {
+  handleAdminBotStats,
   handleAdminLoveNotes,
   handleAdminSupportConversations,
   handleAdminSupportThread,
@@ -2298,6 +2299,10 @@ export async function handleAdmin(
   }
   if (seg[0] === "admin" && seg.length === 2 && seg[1] === "users" && method === "GET") {
     return handleAdminUsers(req, env, now);
+  }
+  // D156: Bot Stats tab (counts + recent joined with join times).
+  if (seg[0] === "admin" && seg.length === 2 && seg[1] === "bot-stats" && method === "GET") {
+    return handleAdminBotStats(req, env, now);
   }
   if (seg[0] === "admin" && seg.length === 2 && seg[1] === "love-notes" && method === "GET") {
     return handleAdminLoveNotes(req, env, now);

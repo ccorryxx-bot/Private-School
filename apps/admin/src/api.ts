@@ -910,6 +910,37 @@ export function getSupportConversations(q: string): Promise<SupportConversations
   return apiJson(`/admin/support/conversations${suffix}`);
 }
 
+/** D156 Bot Stats tab: counts + latest joined users with join times. */
+export interface BotStatsUser {
+  tgId: number;
+  username: string | null;
+  firstName: string | null;
+  firstSeenAt: number;
+  balanceTokens: number;
+  ageConfirmed: boolean;
+  payer: boolean;
+}
+
+export interface BotStatsResponse {
+  serverNow: number;
+  summary: {
+    total: number;
+    joinedToday: number;
+    joined7d: number;
+    joined30d: number;
+    payers: number;
+    ageConfirmed: number;
+  };
+  users: BotStatsUser[];
+}
+
+export function getBotStats(q: string): Promise<BotStatsResponse> {
+  const qs = new URLSearchParams();
+  if (q.trim()) qs.set("q", q.trim());
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return apiJson(`/admin/bot-stats${suffix}`);
+}
+
 export function getSupportThread(tgId: number): Promise<SupportThreadResponse> {
   return apiJson(`/admin/support/conversations/${tgId}`);
 }
