@@ -190,10 +190,11 @@ onUnmounted(() => window.clearInterval(pollTimer));
             class="tip-chip"
             :class="{ on: amount === n }"
             @click="pick(n)"
-          >{{ n }}</button>
+          ><TokenCoin :size="19" />{{ n }}</button>
         </div>
         <label class="tip-custom">
           Custom:
+          <TokenCoin :size="19" />
           <input v-model="custom" type="number" min="1" max="5000" inputmode="numeric" @input="onCustom" />
           tk
         </label>
@@ -262,6 +263,7 @@ onUnmounted(() => window.clearInterval(pollTimer));
 .tip-q { margin: 18px 0 10px; font-size: 16px; font-weight: 900; }
 .tip-chips { display: flex; gap: 7px; flex-wrap: wrap; }
 .tip-chip {
+  display: inline-flex; align-items: center; gap: 7px;
   padding: 10px 15px; border-radius: 12px; cursor: pointer;
   border: 2px solid #3a2a33; background: #241a20; color: #fff;
   font: inherit; font-weight: 900;
