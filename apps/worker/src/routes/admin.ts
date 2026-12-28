@@ -6,7 +6,13 @@ import {
   requireProcessor,
   verifyDashboardPassword,
 } from "../lib/admin-auth";
-import { handleAdminLoveNotes, handleAdminTracking, handleAdminUsers } from "./admin-insights";
+import {
+  handleAdminLoveNotes,
+  handleAdminSupportConversations,
+  handleAdminSupportThread,
+  handleAdminTracking,
+  handleAdminUsers,
+} from "./admin-insights";
 import { bytesToHex } from "../lib/encoding";
 import { dispatchProcessPendingWorkflow } from "../lib/github-dispatch";
 import { HLS_MAX_RUNGS, HLS_PREFIX_RE, HLS_RUNG_RE, previewSegments } from "../lib/hls";
@@ -2290,6 +2296,19 @@ export async function handleAdmin(
   }
   if (seg[0] === "admin" && seg.length === 2 && seg[1] === "love-notes" && method === "GET") {
     return handleAdminLoveNotes(req, env, now);
+  }
+  // D145: Support tab history review.
+  if (
+    seg[0] === "admin" && seg.length === 3 && seg[1] === "support" &&
+    seg[2] === "conversations" && method === "GET"
+  ) {
+    return handleAdminSupportConversations(req, env, now);
+  }
+  if (
+    seg[0] === "admin" && seg.length === 4 && seg[1] === "support" &&
+    seg[2] === "conversations" && method === "GET"
+  ) {
+    return handleAdminSupportThread(req, env, now, seg[3] ?? "");
   }
   if (seg[0] === "admin" && seg.length === 2 && seg[1] === "topups" && method === "GET") {
     return handleListPayments(req, env, now);

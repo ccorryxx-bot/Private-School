@@ -1,5 +1,5 @@
 import type { Env } from "../env";
-import { requireUser } from "../lib/guard";
+import { requireUser, type UserRow } from "../lib/guard";
 import { HttpError, json, readJson } from "../lib/http";
 import {
   SUPPORT_ESCALATION_REPLY,
@@ -8,15 +8,21 @@ import {
   SUPPORT_SYSTEM_PROMPT,
   needsEscalation,
   parseSupportInput,
+  recordSupportExchange,
   supportRateLimited,
   supportReplyText,
+  type SupportReplyKind,
 } from "../lib/support";
 
 /**
  * D143 POST /api/support/chat — Workers AI (Gemma) support, FAQ-grounded.
  * Degrades to a canned FAQ reply when the AI binding is missing, the model
  * errors, or the daily free neurons are exhausted — never a 500 to the user.
- * Chat content is not stored.
+ *
+ * D145: every served exchange (ai / fallback / escalation) is recorded in
+ * support_messages for the admin Support tab. Recording is best-effort and
+ * never blocks or breaks the reply. Rate-limited bursts are not recorded
+ * (storage-spam guard; the served replies before them already are).
  */
 export async function handleSupportChat(req: Request, env: Env, now: number): Promise<Response> {
   const { user } = await requireUser(req, env, now);
@@ -25,10 +31,20 @@ export async function handleSupportChat(req: Request, env: Env, now: number): Pr
   if (supportRateLimited(user.tg_id, now)) {
     return json({ error: "support_rate_limited", reply: SUPPORT_FALLBACK_REPLY }, 429);
   }
+
+  const serve = async (
+    reply: string,
+    kind: SupportReplyKind,
+    extra: Record<string, unknown> = {},
+  ): Promise<Response> => {
+    await record(env, user, input.message, reply, kind, now);
+    return json({ reply, ...extra });
+  };
+
   if (needsEscalation(input.message)) {
-    return json({ reply: SUPPORT_ESCALATION_REPLY, escalate: true });
+    return serve(SUPPORT_ESCALATION_REPLY, "escalation", { escalate: true });
   }
-  if (!env.AI) return json({ reply: SUPPORT_FALLBACK_REPLY, fallback: true });
+  if (!env.AI) return serve(SUPPORT_FALLBACK_REPLY, "fallback", { fallback: true });
   try {
     const result: unknown = await env.AI.run(SUPPORT_MODEL, {
       messages: [
@@ -39,9 +55,32 @@ export async function handleSupportChat(req: Request, env: Env, now: number): Pr
       max_tokens: 300,
     });
     const reply = supportReplyText(result);
-    if (!reply) return json({ reply: SUPPORT_FALLBACK_REPLY, fallback: true });
-    return json({ reply: reply.slice(0, 1500) });
+    if (!reply) return serve(SUPPORT_FALLBACK_REPLY, "fallback", { fallback: true });
+    return serve(reply.slice(0, 1500), "ai");
   } catch {
-    return json({ reply: SUPPORT_FALLBACK_REPLY, fallback: true });
+    return serve(SUPPORT_FALLBACK_REPLY, "fallback", { fallback: true });
+  }
+}
+
+async function record(
+  env: Env,
+  user: UserRow,
+  message: string,
+  reply: string,
+  kind: SupportReplyKind,
+  now: number,
+): Promise<void> {
+  try {
+    await recordSupportExchange(env.DB, {
+      tgId: user.tg_id,
+      username: user.username,
+      displayName: user.first_name ?? null,
+      message,
+      reply,
+      kind,
+      now,
+    });
+  } catch (err) {
+    console.warn("support_record_failed", err instanceof Error ? err.message : String(err));
   }
 }

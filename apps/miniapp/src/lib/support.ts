@@ -44,7 +44,7 @@ export const TERMS_SECTIONS: TermsSection[] = [
   },
   {
     title: "Support",
-    body: "Chat here for quick answers any time. For payment or account problems, send /paysupport in the bot chat and an admin will check. Never share your password or OTP — we will never ask for them.",
+    body: "Chat here for quick answers any time. Support chats may be reviewed by an admin to help resolve your issue. For payment or account problems, send /paysupport in the bot chat and an admin will check. Never share your password or OTP — we will never ask for them.",
   },
 ];
 

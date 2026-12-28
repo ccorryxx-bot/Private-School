@@ -351,3 +351,113 @@ export async function handleAdminLoveNotes(req: Request, env: Env, now: number):
     tips: tipsRes?.results ?? [],
   });
 }
+
+/**
+ * D145 admin Support tab: conversation list grouped by user (latest first)
+ * + one user's full thread. Read-only review of support_messages.
+ */
+const SUPPORT_CONV_LIMIT = 100;
+const SUPPORT_THREAD_LIMIT = 500;
+
+interface SupportConvRow {
+  tg_id: number;
+  username: string | null;
+  display_name: string | null;
+  message_count: number;
+  escalation_count: number;
+  last_at: number;
+  last_role: string;
+  last_kind: string;
+  last_content: string;
+}
+
+/** GET /admin/support/conversations?q= — grouped by user, newest activity first. */
+export async function handleAdminSupportConversations(
+  req: Request,
+  env: Env,
+  now: number,
+): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const url = new URL(req.url);
+  const q = (url.searchParams.get("q") ?? "").trim().slice(0, 100);
+  const like = `%${q.replace(/[%_\\]/g, "\\$&")}%`;
+  const { results } = await env.DB.prepare(
+    `SELECT m.tg_id,
+            COALESCE(u.username, m.username) AS username,
+            COALESCE(u.first_name, m.display_name) AS display_name,
+            count(*) AS message_count,
+            sum(m.kind = 'escalation') AS escalation_count,
+            max(m.created_at) AS last_at,
+            (SELECT role FROM support_messages WHERE tg_id = m.tg_id ORDER BY id DESC LIMIT 1) AS last_role,
+            (SELECT kind FROM support_messages WHERE tg_id = m.tg_id ORDER BY id DESC LIMIT 1) AS last_kind,
+            (SELECT content FROM support_messages WHERE tg_id = m.tg_id ORDER BY id DESC LIMIT 1) AS last_content
+       FROM support_messages m
+       LEFT JOIN users u ON u.tg_id = m.tg_id
+      WHERE ?1 = ''
+         OR CAST(m.tg_id AS TEXT) LIKE ?2 ESCAPE '\\'
+         OR COALESCE(u.username, m.username, '') LIKE ?2 ESCAPE '\\'
+         OR COALESCE(u.first_name, m.display_name, '') LIKE ?2 ESCAPE '\\'
+         OR EXISTS (SELECT 1 FROM support_messages s WHERE s.tg_id = m.tg_id AND s.content LIKE ?2 ESCAPE '\\')
+      GROUP BY m.tg_id
+      ORDER BY last_at DESC, m.tg_id DESC
+      LIMIT ${SUPPORT_CONV_LIMIT}`,
+  )
+    .bind(q, like)
+    .all<SupportConvRow>();
+  return json({
+    serverNow: now,
+    conversations: results.map((r) => ({
+      tgId: r.tg_id,
+      username: r.username,
+      displayName: r.display_name,
+      messageCount: r.message_count,
+      escalationCount: r.escalation_count,
+      lastAt: r.last_at,
+      lastRole: r.last_role,
+      lastKind: r.last_kind,
+      lastContent: r.last_content,
+    })),
+  });
+}
+
+interface SupportMsgRow {
+  id: number;
+  role: string;
+  kind: string;
+  content: string;
+  created_at: number;
+}
+
+/** GET /admin/support/conversations/:tgId — full thread, chronological (latest 500). */
+export async function handleAdminSupportThread(
+  req: Request,
+  env: Env,
+  now: number,
+  tgIdRaw: string,
+): Promise<Response> {
+  await requireAdmin(req, env, now);
+  if (!/^[0-9]{1,19}$/.test(tgIdRaw)) throw new HttpError(400, "bad_user_id");
+  const tgId = Number(tgIdRaw);
+  const [userRes, msgRes] = await env.DB.batch([
+    env.DB.prepare("SELECT tg_id, username, first_name FROM users WHERE tg_id = ?1").bind(tgId),
+    env.DB.prepare(
+      `SELECT id, role, kind, content, created_at FROM support_messages
+        WHERE tg_id = ?1 ORDER BY id DESC LIMIT ${SUPPORT_THREAD_LIMIT}`,
+    ).bind(tgId),
+  ]);
+  const user = (userRes?.results as Array<{ tg_id: number; username: string | null; first_name: string | null }> | undefined)?.[0];
+  const rows = ((msgRes?.results ?? []) as SupportMsgRow[]).slice().reverse();
+  return json({
+    serverNow: now,
+    user: user
+      ? { tgId: user.tg_id, username: user.username, displayName: user.first_name }
+      : { tgId, username: null, displayName: null },
+    messages: rows.map((r) => ({
+      id: r.id,
+      role: r.role,
+      kind: r.kind,
+      content: r.content,
+      createdAt: r.created_at,
+    })),
+  });
+}

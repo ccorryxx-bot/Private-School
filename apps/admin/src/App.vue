@@ -52,6 +52,7 @@ import MarkImage from "./components/MarkImage.vue";
 import PreProfilePanel from "./components/PreProfilePanel.vue";
 import ExtraMediaPanel from "./components/ExtraMediaPanel.vue";
 import PaymentsQueue from "./components/PaymentsQueue.vue";
+import SupportPanel from "./components/SupportPanel.vue";
 import TrackingPanel from "./components/TrackingPanel.vue";
 import UsersPanel from "./components/UsersPanel.vue";
 import TokenPriceAlert from "./components/TokenPriceAlert.vue";
@@ -76,10 +77,10 @@ const meState = ref<MeState>("loading");
 
 // D58: dashboard tabs. The Tracking and Users panels mount the first time they are opened and then stay
 // mounted (v-show), so switching tabs never interrupts an upload that is running on the Content tab.
-type Tab = "content" | "profiles" | "pre" | "ticket" | "showtime" | "lineup" | "payment" | "users" | "tracking";
+type Tab = "content" | "profiles" | "pre" | "ticket" | "showtime" | "lineup" | "payment" | "users" | "tracking" | "support";
 function tabFromHash(): Tab {
   const h = window.location.hash.replace("#", "");
-  return h === "profiles" || h === "pre" || h === "ticket" || h === "showtime" || h === "lineup" || h === "payment" || h === "users" || h === "tracking" ? h : "content";
+  return h === "profiles" || h === "pre" || h === "ticket" || h === "showtime" || h === "lineup" || h === "payment" || h === "users" || h === "tracking" || h === "support" ? h : "content";
 }
 const tab = ref<Tab>(tabFromHash());
 // Ticket Show tab reuses the upload form and video list, filtered to ticket videos.
@@ -91,7 +92,7 @@ const shownVideos = computed(() =>
 );
 /** D105: an extra-media upload is running in ExtraMediaPanel. */
 const extraBusy = ref(false);
-const seenTabs = reactive({ users: tab.value === "users", tracking: tab.value === "tracking" });
+const seenTabs = reactive({ users: tab.value === "users", tracking: tab.value === "tracking", support: tab.value === "support" });
 function selectTab(next: Tab): void {
   // A half-made draft belongs to the form it was started in: no switching between the two types mid-upload.
   const form = (t: Tab) => t === "content" || t === "ticket";
@@ -103,7 +104,7 @@ function selectTab(next: Tab): void {
     }
   }
   tab.value = next;
-  if (next === "users" || next === "tracking") seenTabs[next] = true;
+  if (next === "users" || next === "tracking" || next === "support") seenTabs[next] = true;
   window.history.replaceState(
     null,
     "",
@@ -1849,6 +1850,16 @@ onUnmounted(() => {
         >
           Tracking
         </button>
+        <button
+          type="button"
+          role="tab"
+          class="preset"
+          :class="{ 'preset-on': tab === 'support' }"
+          :aria-selected="tab === 'support'"
+          @click="selectTab('support')"
+        >
+          💬 Support
+        </button>
       </div>
 
       <PreProfilePanel
@@ -1871,6 +1882,12 @@ onUnmounted(() => {
         v-if="seenTabs.tracking"
         v-show="tab === 'tracking'"
         :active="tab === 'tracking'"
+        @unauthorized="handle401(new ApiError(401, 'unauthorized', ''))"
+      />
+      <SupportPanel
+        v-if="seenTabs.support"
+        v-show="tab === 'support'"
+        :active="tab === 'support'"
         @unauthorized="handle401(new ApiError(401, 'unauthorized', ''))"
       />
 

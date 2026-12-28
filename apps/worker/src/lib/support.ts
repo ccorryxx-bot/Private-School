@@ -1,7 +1,11 @@
 /**
  * D143 Support chat (Workers AI / Gemma). Answers ONLY from the app FAQ
  * facts below; payment disputes and anything unsure escalate to the bot's
- * /paysupport. Chat content is never stored (no D1 writes here).
+ * /paysupport.
+ *
+ * D145: every served turn is recorded in support_messages so the admin can
+ * review history in the dashboard Support tab (Terms copy discloses this).
+ * Recording is best-effort — a storage failure never breaks the reply.
  */
 
 export const SUPPORT_MODEL = "@cf/google/gemma-4-26b-a4b-it";
@@ -93,4 +97,35 @@ export function supportReplyText(result: unknown): string | null {
     if (msg && typeof msg.content === "string" && msg.content.trim()) return msg.content.trim();
   }
   return null;
+}
+
+export type SupportReplyKind = "ai" | "fallback" | "escalation";
+
+/**
+ * D145: records one exchange (user message + assistant reply) for the admin
+ * Support tab. Content is capped again here so storage stays bounded even if
+ * a caller forgets. Throws on DB failure — callers catch (best-effort).
+ */
+export async function recordSupportExchange(
+  db: D1Database,
+  input: {
+    tgId: number;
+    username: string | null;
+    displayName: string | null;
+    message: string;
+    reply: string;
+    kind: SupportReplyKind;
+    now: number;
+  },
+): Promise<void> {
+  const insert =
+    "INSERT INTO support_messages (tg_id, username, display_name, role, kind, content, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
+  await db.batch([
+    db
+      .prepare(insert)
+      .bind(input.tgId, input.username, input.displayName, "user", "user", input.message.slice(0, SUPPORT_MAX_MESSAGE), input.now),
+    db
+      .prepare(insert)
+      .bind(input.tgId, input.username, input.displayName, "assistant", input.kind, input.reply.slice(0, 1500), input.now),
+  ]);
 }

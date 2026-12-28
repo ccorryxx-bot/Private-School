@@ -869,6 +869,47 @@ export function getUsers(q: string, filter: UserFilter, limit: number, offset: n
   return apiJson(`/admin/users?${qs.toString()}`);
 }
 
+/** D145 Support tab: conversation list + thread (admin review of support chat history). */
+export interface SupportConversation {
+  tgId: number;
+  username: string | null;
+  displayName: string | null;
+  messageCount: number;
+  escalationCount: number;
+  lastAt: number;
+  lastRole: string;
+  lastKind: string;
+  lastContent: string;
+}
+
+export interface SupportConversationsResponse {
+  serverNow: number;
+  conversations: SupportConversation[];
+}
+
+export interface SupportThreadResponse {
+  serverNow: number;
+  user: { tgId: number; username: string | null; displayName: string | null };
+  messages: Array<{
+    id: number;
+    role: string;
+    kind: string;
+    content: string;
+    createdAt: number;
+  }>;
+}
+
+export function getSupportConversations(q: string): Promise<SupportConversationsResponse> {
+  const qs = new URLSearchParams();
+  if (q.trim()) qs.set("q", q.trim());
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return apiJson(`/admin/support/conversations${suffix}`);
+}
+
+export function getSupportThread(tgId: number): Promise<SupportThreadResponse> {
+  return apiJson(`/admin/support/conversations/${tgId}`);
+}
+
 export function absUrl(path: string | null): string | null {
   return path ? `${API_BASE}${path}` : null;
 }

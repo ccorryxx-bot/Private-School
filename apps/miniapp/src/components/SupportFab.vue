@@ -12,8 +12,8 @@ import {
 import { hapticError } from "../telegram";
 
 /**
- * D143 Support FAB (owner mockup A): pink ? button bottom-right above the
- * nav, Lounge top-level only (mounted by LoungeView). Tap opens the support
+ * D143 Support FAB (owner mockup A): bottom-right above the nav, Lounge
+ * top-level only (mounted by LoungeView). Tap opens the support
  * chat sheet (mockup B sheet) with Terms inside. Chat is Workers AI on the
  * Worker; this component keeps turns in memory only.
  *
@@ -111,8 +111,33 @@ async function send(text: string): Promise<void> {
 
 <template>
   <div v-if="!open" class="support-fab-wrap">
+    <!-- D145 Blob Buddy (owner picked B): animated full-body character. -->
     <button type="button" class="support-fab" aria-label="Support" @click="open = true">
-      <span class="support-fab-q" aria-hidden="true">?</span>
+      <span class="blob" aria-hidden="true">
+        <span class="blob-spark s1">✦</span>
+        <span class="blob-spark s2">✦</span>
+        <span class="blob-head">
+          <span class="blob-band"></span>
+          <span class="blob-ear l"></span>
+          <span class="blob-ear r"></span>
+          <span class="blob-face">
+            <span class="blob-eye l"></span>
+            <span class="blob-eye r"></span>
+            <span class="blob-cheek l"></span>
+            <span class="blob-cheek r"></span>
+            <span class="blob-smile"></span>
+          </span>
+          <span class="blob-mic"><i></i></span>
+        </span>
+        <span class="blob-body">
+          <span class="blob-arm l"></span>
+          <span class="blob-belly"><i></i></span>
+          <span class="blob-arm r"></span>
+          <span class="blob-foot l"></span>
+          <span class="blob-foot r"></span>
+        </span>
+        <span class="blob-shadow"></span>
+      </span>
     </button>
     <span class="support-fab-label">Support</span>
   </div>
@@ -180,37 +205,251 @@ async function send(text: string): Promise<void> {
 <style scoped>
 .support-fab-wrap {
   position: fixed;
-  right: 18px;
-  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  right: 14px;
+  bottom: calc(92px + env(safe-area-inset-bottom, 0px));
   z-index: 40;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+  pointer-events: none;
 }
 .support-fab {
-  width: 60px;
-  height: 60px;
-  border-radius: 50%;
+  pointer-events: auto;
+  width: 76px;
+  min-height: 88px;
+  padding: 0;
   border: none;
-  background: #ff2d78;
-  color: #fff;
+  background: none;
   cursor: pointer;
-  box-shadow: 0 8px 24px rgba(255, 45, 120, 0.45);
   touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
-.support-fab:active {
-  transform: scale(0.96);
-}
-.support-fab-q {
-  font-size: 30px;
-  font-weight: 800;
-  line-height: 1;
+.support-fab:active .blob {
+  transform: scale(0.94);
 }
 .support-fab-label {
   font-size: 12px;
   font-weight: 700;
   color: rgba(255, 255, 255, 0.72);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
+}
+/* D145 Blob Buddy: pink blob head looking left/right, headphones + gold mic,
+   pink body with black belly + pulsing gold light, waving arm, feet. */
+.blob {
+  position: relative;
+  display: block;
+  width: 68px;
+  margin: 0 auto;
+  animation: blob-bob 2.8s ease-in-out infinite;
+}
+.blob-head {
+  position: relative;
+  display: block;
+  width: 58px;
+  height: 54px;
+  margin: 0 auto;
+  background: radial-gradient(circle at 35% 28%, #ff8fbf, #ff2d78 62%, #c2185b);
+  border-radius: 48% 52% 46% 54% / 52% 48% 54% 46%;
+  animation: blob-turn 3.6s ease-in-out infinite;
+  transform-origin: 50% 90%;
+  z-index: 2;
+}
+.blob-face {
+  position: absolute;
+  left: 9px;
+  right: 9px;
+  top: 13px;
+  bottom: 8px;
+  background: #14060d;
+  border-radius: 46% 54% 50% 50% / 54% 52% 48% 46%;
+  animation: blob-look 3.6s ease-in-out infinite;
+}
+.blob-eye {
+  position: absolute;
+  top: 12px;
+  width: 7px;
+  height: 10px;
+  border-radius: 4px;
+  background: #ff6eb1;
+  animation: blob-blink 3.4s infinite;
+}
+.blob-eye.l { left: 9px; }
+.blob-eye.r { right: 9px; }
+.blob-cheek {
+  position: absolute;
+  top: 25px;
+  width: 9px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgba(255, 110, 177, 0.55);
+}
+.blob-cheek.l { left: 3px; }
+.blob-cheek.r { right: 3px; }
+.blob-smile {
+  position: absolute;
+  left: 50%;
+  top: 22px;
+  width: 16px;
+  height: 9px;
+  margin-left: -8px;
+  border-bottom: 3px solid #fff;
+  border-radius: 50%;
+}
+.blob-band {
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  top: -6px;
+  height: 27px;
+  border: 4px solid #111;
+  border-bottom: none;
+  border-radius: 32px 32px 0 0;
+}
+.blob-ear {
+  position: absolute;
+  top: 20px;
+  width: 12px;
+  height: 23px;
+  background: #111;
+  border: 3px solid #ff2d78;
+  border-radius: 7px;
+  z-index: 3;
+}
+.blob-ear.l { left: -8px; }
+.blob-ear.r { right: -8px; }
+.blob-mic {
+  position: absolute;
+  right: 0;
+  bottom: 9px;
+  width: 19px;
+  height: 4px;
+  background: #111;
+  border-radius: 2px;
+  transform: rotate(-18deg);
+  z-index: 3;
+}
+.blob-mic i {
+  position: absolute;
+  left: -5px;
+  top: -3px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ffc53d;
+  box-shadow: 0 0 8px #ffc53d;
+}
+.blob-body {
+  position: relative;
+  display: block;
+  width: 42px;
+  height: 33px;
+  margin: -4px auto 0;
+  background: radial-gradient(circle at 40% 25%, #ff8fbf, #e91e63 70%);
+  border-radius: 46% 54% 42% 42% / 58% 58% 40% 40%;
+}
+.blob-belly {
+  position: absolute;
+  left: 50%;
+  top: 8px;
+  width: 22px;
+  height: 18px;
+  margin-left: -11px;
+  background: #14060d;
+  border-radius: 50%;
+}
+.blob-belly i {
+  position: absolute;
+  left: 50%;
+  top: 4px;
+  width: 9px;
+  height: 9px;
+  margin-left: -4px;
+  border-radius: 50%;
+  background: #ffc53d;
+  box-shadow: 0 0 8px #ffc53d;
+  animation: blob-pulse 1.8s ease-in-out infinite;
+}
+.blob-arm {
+  position: absolute;
+  top: 5px;
+  width: 9px;
+  height: 22px;
+  background: #e91e63;
+  border-radius: 5px;
+}
+.blob-arm.l {
+  left: -12px;
+  transform-origin: 50% 4px;
+  animation: blob-wave 3.6s ease-in-out infinite;
+}
+.blob-arm.r {
+  right: -12px;
+  transform: rotate(-24deg);
+}
+.blob-foot {
+  position: absolute;
+  bottom: -7px;
+  width: 16px;
+  height: 9px;
+  background: #111;
+  border: 2px solid #ff2d78;
+  border-radius: 6px;
+}
+.blob-foot.l { left: 1px; }
+.blob-foot.r { right: 1px; }
+.blob-shadow {
+  display: block;
+  width: 46px;
+  height: 8px;
+  margin: 8px auto 0;
+  background: rgba(0, 0, 0, 0.55);
+  border-radius: 50%;
+  animation: blob-shadow 2.8s ease-in-out infinite;
+}
+.blob-spark {
+  position: absolute;
+  color: #ffc53d;
+  font-size: 11px;
+  z-index: 4;
+  animation: blob-spark 1.8s ease-in-out infinite;
+}
+.blob-spark.s1 { left: -2px; top: 0; }
+.blob-spark.s2 { right: -2px; top: 14px; animation-delay: 0.7s; }
+@keyframes blob-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+@keyframes blob-turn {
+  0%, 100% { transform: rotate(-6deg) translateX(-3px); }
+  25%, 75% { transform: rotate(0) translateX(0); }
+  50% { transform: rotate(6deg) translateX(3px); }
+}
+@keyframes blob-look {
+  0%, 100% { transform: translateX(-4px); }
+  50% { transform: translateX(4px); }
+}
+@keyframes blob-blink {
+  0%, 46%, 54%, 100% { transform: scaleY(1); }
+  50% { transform: scaleY(0.12); }
+}
+@keyframes blob-wave {
+  0%, 55%, 100% { transform: rotate(24deg); }
+  65% { transform: rotate(62deg); }
+  75% { transform: rotate(30deg); }
+  85% { transform: rotate(62deg); }
+}
+@keyframes blob-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.35); opacity: 0.75; }
+}
+@keyframes blob-shadow {
+  0%, 100% { transform: scaleX(1); opacity: 0.8; }
+  50% { transform: scaleX(0.78); opacity: 0.5; }
+}
+@keyframes blob-spark {
+  0%, 100% { opacity: 0.25; transform: scale(0.7) rotate(0); }
+  50% { opacity: 1; transform: scale(1.25) rotate(25deg); }
 }
 .support-backdrop {
   position: fixed;
@@ -384,7 +623,15 @@ async function send(text: string): Promise<void> {
   overscroll-behavior: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .support-sheet {
+  .support-sheet,
+  .blob,
+  .blob-head,
+  .blob-face,
+  .blob-eye,
+  .blob-arm.l,
+  .blob-belly i,
+  .blob-shadow,
+  .blob-spark {
     animation: none;
   }
 }

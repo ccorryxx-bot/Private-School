@@ -101,3 +101,107 @@ describe("support chat (D143)", () => {
     expect((await handle(req(token, { message: "hi" }), makeEnv(db), NOW)).status).toBe(429);
   });
 });
+
+describe("support history + admin review (D145)", () => {
+  const ADMIN_PASSWORD = "test-dashboard-password-at-least-long";
+
+  async function adminToken(): Promise<string> {
+    const res = await handle(
+      new Request("https://api.test/admin/login", {
+        method: "POST",
+        body: JSON.stringify({ password: ADMIN_PASSWORD }),
+      }),
+      makeEnv(db, { ADMIN_DASHBOARD_PASSWORD: ADMIN_PASSWORD }),
+      NOW,
+    );
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { token: string }).token;
+  }
+
+  function adminGet(path: string, token?: string): Promise<Response> {
+    return handle(
+      new Request(`https://api.test${path}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      }),
+      makeEnv(db, { ADMIN_DASHBOARD_PASSWORD: ADMIN_PASSWORD }),
+      NOW,
+    );
+  }
+
+  function rows(): Array<{ tg_id: number; role: string; kind: string; content: string }> {
+    return db.raw
+      .prepare("SELECT tg_id, role, kind, content FROM support_messages ORDER BY id")
+      .all() as Array<{ tg_id: number; role: string; kind: string; content: string }>;
+  }
+
+  it("records ai, fallback and escalation exchanges", async () => {
+    const token = await login();
+    const ai = fakeAi(async () => ({ response: "Unlock is instant." }));
+    expect((await handle(req(token, { message: "how to unlock?" }), makeEnv(db, { AI: ai }), NOW)).status).toBe(200);
+    expect((await handle(req(token, { message: "top-up pending" }), makeEnv(db), NOW)).status).toBe(200);
+    expect(
+      (await handle(req(token, { message: "refund please, payment not received" }), makeEnv(db, { AI: ai }), NOW)).status,
+    ).toBe(200);
+    const all = rows();
+    expect(all.map((r) => `${r.role}:${r.kind}`)).toEqual([
+      "user:user",
+      "assistant:ai",
+      "user:user",
+      "assistant:fallback",
+      "user:user",
+      "assistant:escalation",
+    ]);
+    expect(all[0]?.content).toBe("how to unlock?");
+    expect(all[1]?.content).toBe("Unlock is instant.");
+    expect(all.every((r) => r.tg_id === 42)).toBe(true);
+  });
+
+  it("admin conversations: auth, grouping, latest-first, escalation count, search; thread chronological", async () => {
+    const t42 = await login(42);
+    const t43 = await login(43);
+    const ai = fakeAi(async () => ({ response: "ok" }));
+    await handle(req(t42, { message: "first question" }), makeEnv(db, { AI: ai }), NOW);
+    await handle(req(t43, { message: "refund, payment not received" }), makeEnv(db, { AI: ai }), NOW + 60);
+    await handle(req(t42, { message: "second question" }), makeEnv(db, { AI: ai }), NOW + 120);
+
+    expect((await adminGet("/admin/support/conversations")).status).toBe(401);
+    expect((await adminGet("/admin/support/conversations/42")).status).toBe(401);
+    const admin = await adminToken();
+
+    const list = (await (await adminGet("/admin/support/conversations", admin)).json()) as {
+      conversations: Array<Record<string, unknown>>;
+    };
+    expect(list.conversations).toHaveLength(2);
+    // Latest activity first: user 42 spoke last.
+    expect(list.conversations[0]).toMatchObject({
+      tgId: 42,
+      username: "user42",
+      messageCount: 4,
+      escalationCount: 0,
+      lastContent: "ok",
+    });
+    expect(list.conversations[1]).toMatchObject({ tgId: 43, messageCount: 2, escalationCount: 1 });
+
+    const searched = (await (
+      await adminGet("/admin/support/conversations?q=second%20question", admin)
+    ).json()) as { conversations: Array<{ tgId: number }> };
+    expect(searched.conversations.map((c) => c.tgId)).toEqual([42]);
+    const byName = (await (
+      await adminGet("/admin/support/conversations?q=user43", admin)
+    ).json()) as { conversations: Array<{ tgId: number }> };
+    expect(byName.conversations.map((c) => c.tgId)).toEqual([43]);
+
+    const thread = (await (await adminGet("/admin/support/conversations/42", admin)).json()) as {
+      user: { tgId: number; username: string };
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(thread.user).toMatchObject({ tgId: 42, username: "user42" });
+    expect(thread.messages.map((m) => m.content)).toEqual([
+      "first question",
+      "ok",
+      "second question",
+      "ok",
+    ]);
+    expect((await adminGet("/admin/support/conversations/nope", admin)).status).toBe(400);
+  });
+});

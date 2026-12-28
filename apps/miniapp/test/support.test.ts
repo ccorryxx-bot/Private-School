@@ -24,6 +24,8 @@ describe("support FAB + terms (D143)", () => {
     expect(terms).toContain("10 minutes");
     expect(terms).toContain("/paysupport");
     expect(terms).toContain("does not pay the model");
+    // D145: history is stored for admin review — Terms must disclose it.
+    expect(terms).toContain("may be reviewed by an admin");
   });
 
   it("FAB mounts only in Lounge; sheet has terms toggle + send flow", () => {
@@ -74,7 +76,28 @@ describe("support FAB + terms (D143)", () => {
     // FAB hides while sheet open; X exits.
     expect(fab).toContain('<div v-if="!open" class="support-fab-wrap">');
     expect(fab).toContain('aria-label="Close support" @click="closeSheet"');
-    // Current ? FAB kept (icon redesign pending owner mockup choice).
-    expect(fab).toContain("support-fab-q");
+    // D145 Blob Buddy (owner picked B): full-body animated character, no ? FAB.
+    expect(fab).not.toContain("support-fab-q");
+    for (const cls of [
+      "blob-head",
+      "blob-face",
+      "blob-ear",
+      "blob-mic",
+      "blob-body",
+      "blob-belly",
+      "blob-arm l",
+      "blob-foot",
+      "blob-spark",
+      "blob-shadow",
+      "@keyframes blob-look",
+      "@keyframes blob-wave",
+      "@keyframes blob-blink",
+    ]) {
+      expect(fab).toContain(cls);
+    }
+    // Pointer events only on the button; reduced motion respected.
+    expect(fab).toContain("pointer-events: none;");
+    expect(fab).toContain("pointer-events: auto;");
+    expect(fab).toContain("prefers-reduced-motion");
   });
 });
