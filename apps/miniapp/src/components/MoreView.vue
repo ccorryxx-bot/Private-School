@@ -12,7 +12,6 @@ import {
   hapticSelection,
   isTelegramFullscreen,
   lockTelegramOrientation,
-  openExternal,
   unlockTelegramOrientation,
 } from "../telegram";
 
@@ -22,9 +21,10 @@ import {
  * while open so the faces rotate. Non-commercial alive-feel only: no tip
  * box, no chat, no commission. D136: a tap opens the room IN-APP (owner
  * call — external browser broke the flow) via the platform's official
- * Player widget iframe, strict to the tapped model, with a visible
- * "Open on Stripchat" external fallback so nobody is stuck on a blank
- * frame. A failed refresh keeps the last good grid; a failed first load
+ * Player widget iframe, strict to the tapped model. D139 (owner): the
+ * video is not clickable at all — a transparent shield covers the whole
+ * player so no tap reaches the widget (its own controls included), and
+ * there is no external-open button; Back is the way out. A failed refresh keeps the last good grid; a failed first load
  * shows an honest retry, never fake models. D137: fullscreen expand on
  * the room (owner ask) — layered Telegram/element/widget attempts, see
  * lib/moreFullscreen.ts; which layer wins is verify-on-device. D138:
@@ -121,8 +121,8 @@ function openRoom(model: MoreLiveModel): void {
   hapticSelection();
   if (!morePlayerUrl(model.username)) {
     // Username outside the validated charset — never build a player URL
-    // from it; the external room page is the safe path.
-    openExternal(model.url);
+    // from it, and never leave the app for it (D139). Worker validation
+    // makes this unreachable in practice; the card simply does nothing.
     return;
   }
   gridScrollY = window.scrollY;
@@ -148,9 +148,6 @@ function closeRoom(): void {
   void nextTick(() => window.scrollTo(0, gridScrollY));
 }
 
-function openExternalRoom(): void {
-  if (selected.value) openExternal(selected.value.url);
-}
 
 // --- D137 fullscreen expand -------------------------------------------------
 // Layered because no single API is reliable in Telegram's WebView:
@@ -309,7 +306,7 @@ function showPreview(model: MoreLiveModel): boolean {
 
 <template>
   <div class="screen more">
-    <!-- D136 in-app room: official Player widget + external fallback. -->
+    <!-- D136 in-app room: official Player widget behind a D139 click shield. -->
     <template v-if="selected">
       <header class="room-head">
         <button type="button" class="back-btn" aria-label="Back to live grid" @click="closeRoom">
@@ -350,6 +347,10 @@ function showPreview(model: MoreLiveModel): boolean {
           allowfullscreen
           referrerpolicy="strict-origin-when-cross-origin"
         />
+        <!-- D139 click shield: swallows every tap over the video so the
+             widget can never navigate the user out. Our controls live
+             outside the stage, above this. -->
+        <div class="player-shield" aria-hidden="true" @click.stop.prevent @touchstart.stop.prevent />
         <div v-if="!playerReady && !playerStuck" class="player-loading" aria-busy="true">
           <span class="player-spinner" />
           <span>Loading live room…</span>
@@ -369,18 +370,13 @@ function showPreview(model: MoreLiveModel): boolean {
       </div>
 
       <p v-if="fsHint" class="player-stuck">
-        Fullscreen could not start here — rotate your phone sideways, or open the room on
-        Stripchat below.
+        Fullscreen could not start here — rotate your phone sideways and try again.
       </p>
 
       <p v-if="playerStuck" class="player-stuck">
-        The live player is taking long to start. It may be blocked here — open the room directly
-        instead.
+        The live player is taking long to start. Go back and try another model.
       </p>
 
-      <button type="button" class="external-btn" @click="openExternalRoom">
-        Open on Stripchat ↗
-      </button>
       <p class="more-foot">Back returns to the live grid.</p>
     </template>
 
@@ -445,7 +441,6 @@ function showPreview(model: MoreLiveModel): boolean {
           </span>
           <span class="name-row">
             <span class="name">{{ model.username }}</span>
-            <span class="ext" aria-hidden="true">↗</span>
           </span>
         </button>
       </div>
@@ -608,13 +603,6 @@ function showPreview(model: MoreLiveModel): boolean {
   text-overflow: ellipsis;
 }
 
-.ext {
-  flex: none;
-  color: rgba(255, 255, 255, 0.55);
-  font-size: 16px;
-  font-weight: 700;
-}
-
 .more-foot {
   text-align: center;
   font-size: 14px;
@@ -745,6 +733,19 @@ function showPreview(model: MoreLiveModel): boolean {
   width: 100%;
   height: 100%;
   border: none;
+  /* D139: belt and braces with the shield — the widget gets no taps. */
+  pointer-events: none;
+}
+
+/* D139 transparent shield over the whole player (inside the stage, so
+   it covers normal, fullscreen and rotated states alike). */
+.player-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: transparent;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 /* D137: element fullscreen target is the wrap, so the widget fills the
@@ -842,29 +843,6 @@ function showPreview(model: MoreLiveModel): boolean {
   line-height: 1.5;
   color: rgba(255, 255, 255, 0.82);
   margin: 18px 2px 0;
-}
-
-.external-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  min-height: 54px;
-  margin-top: 20px;
-  padding: 12px 22px;
-  border-radius: var(--radius-pill);
-  background: rgba(28, 28, 40, 0.92);
-  border: 2px solid rgba(255, 255, 255, 0.2);
-  color: #fff;
-  font-family: inherit;
-  font-size: 16px;
-  font-weight: 800;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-
-.external-btn:active {
-  transform: scale(0.98);
 }
 
 @keyframes player-spin {
