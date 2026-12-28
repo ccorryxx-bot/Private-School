@@ -1547,13 +1547,13 @@ async function handlePutFirstBonusSettings(req: Request, env: Env, now: number):
   return json({ firstBonus: { percent: await getFirstBonusPercent(env.DB) } });
 }
 
-/** GET /admin/settings/more — D141 More token prices (Watch Pass/Sound/Boost). */
+/** GET /admin/settings/more — More Boost price (D142: fullscreen+sound free). */
 async function handleGetMoreSettings(req: Request, env: Env, now: number): Promise<Response> {
   await requireAdmin(req, env, now);
   return json({ more: await getMorePrices(env.DB) });
 }
 
-/** PUT /admin/settings/more {pass10m,pass1h,passTonight,sound,boost} — whole tokens. */
+/** PUT /admin/settings/more {boost} — whole tokens. */
 async function handlePutMoreSettings(req: Request, env: Env, now: number): Promise<Response> {
   await requireAdmin(req, env, now);
   const body = await readJson(req);

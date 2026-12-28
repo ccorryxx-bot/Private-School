@@ -694,12 +694,8 @@ export function updatePassSettings(priceTokens: number): Promise<{ pass: { price
   });
 }
 
-''/** D141 More token prices (Watch Pass tiers / Sound / Boost), tokens. */
+/** More Boost price, tokens (D142: fullscreen + sound free). */
 export interface MorePrices {
-  pass10m: number;
-  pass1h: number;
-  passTonight: number;
-  sound: number;
   boost: number;
 }
 

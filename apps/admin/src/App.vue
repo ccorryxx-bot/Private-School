@@ -524,16 +524,12 @@ async function savePassSettings() {
   }
 }
 
-// ----- More token prices (D141) -----
+// ----- More Boost price (D141; D142 fullscreen+sound free) -----
 const MORE_FIELDS: { key: keyof MorePrices; label: string }[] = [
-  { key: "pass10m", label: "Watch Pass 10 min" },
-  { key: "pass1h", label: "Watch Pass 1 hour" },
-  { key: "passTonight", label: "Watch Pass Tonight" },
-  { key: "sound", label: "Sound Unlock" },
   { key: "boost", label: "Boost" },
 ];
 const moreSaved = ref<MorePrices | null>(null);
-const moreDraft = ref<MorePrices>({ pass10m: 5, pass1h: 15, passTonight: 30, sound: 3, boost: 5 });
+const moreDraft = ref<MorePrices>({ boost: 5 });
 const moreBusy = ref(false);
 const moreErr = ref("");
 const moreMsg = ref("");
@@ -2119,11 +2115,11 @@ onUnmounted(() => {
         </button>
       </div>
 
-      <!-- More token prices (D141): Watch Pass / Sound / Boost, tokens -->
+      <!-- More Boost price (D141; D142 fullscreen+sound free), tokens -->
       <h2 class="section-title">🔴 More Token Prices</h2>
       <div class="card">
         <div class="field">
-          <label>More tab token စျေးများ (token) — Watch Pass က Fullscreen+Sound၊ Sound က model တစ်ယောက် 1 နာရီ၊ Boost က grid ထိပ် 1 နာရီ pin</label>
+          <label>More tab Boost စျေး (token) — Boost က grid ထိပ် 1 နာရီ pin၊ Fullscreen+Sound က free</label>
           <div style="display: flex; gap: 8px; flex-wrap: wrap">
             <label
               v-for="field in MORE_FIELDS"

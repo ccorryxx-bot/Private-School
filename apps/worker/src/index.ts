@@ -59,7 +59,7 @@ import type { StreamKind } from "./lib/stream-token";
 import { apiServerTiming, logApiTiming, withDbMetrics, type DbMetrics } from "./lib/db-metrics";
 import { handleHls, HLS_ROUTE_RE } from "./routes/hls";
 import { handleTrack } from "./routes/track";
-import { handleMoreBoost, handleMoreLive, handleMorePassBuy, handleMoreSoundBuy } from "./routes/more";
+import { handleMoreBoost, handleMoreLive } from "./routes/more";
 import { purgeClientEvents } from "./lib/client-events";
 import {
   defaultDeps,
@@ -82,10 +82,8 @@ const routes: Record<string, Handler> = {
   "POST /api/first-access": handleFirstAccess,
   "POST /api/love-note": handleLoveNote,
   "GET /api/lounge": handleLounge,
-  // D135 More tab live grid; D141 token features (pass/sound/boost).
+  // D135 More tab live grid; D141 Boost (D142: fullscreen+sound free).
   "GET /api/more/live": handleMoreLive,
-  "POST /api/more/pass": handleMorePassBuy,
-  "POST /api/more/sound": handleMoreSoundBuy,
   "POST /api/more/boost": handleMoreBoost,
   "POST /api/lounge/poll/vote": handleLoungePollVote,
   "POST /api/lounge/poll/super-vote": handleLoungeSuperVote,

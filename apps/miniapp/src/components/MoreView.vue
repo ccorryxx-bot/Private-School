@@ -5,15 +5,11 @@ import TokenCoin from "./TokenCoin.vue";
 import {
   ApiError,
   buyMoreBoost,
-  buyMorePass,
-  buyMoreSound,
   fetchMoreLive,
   type MoreLiveModel,
-  type MorePassTier,
   type MorePrices,
-  type MoreViewer,
 } from "../api";
-import { formatCountdown, morePassActive, morePassUntil, moreRequestId, moreSoundActive } from "../lib/moreToken";
+import { moreRequestId } from "../lib/moreToken";
 import { balanceTokens } from "../lib/tokens";
 import { MORE_PLAYER_ORIGIN, fallbackGradient, formatViewers, initialOf, morePlayerUrl } from "../lib/moreLive";
 import { MORE_FS_STAGE_SCALE, attemptMoreFullscreen, shouldRotateMoreStage } from "../lib/moreFullscreen";
@@ -57,10 +53,11 @@ const emit = defineEmits<{ topup: []; authExpired: []; room: [open: boolean]; ba
 const REFRESH_MS = 60_000;
 
 const models = ref<MoreLiveModel[]>([]);
-// D141 token state (server entitlements + admin prices; defaults until load).
-const viewer = ref<MoreViewer>({ morePassUntil: 0, allAccessUntil: 0, sound: {} });
-const prices = ref<MorePrices>({ pass10m: 5, pass1h: 15, passTonight: 30, sound: 3, boost: 5 });
-const nowSec = ref(Math.floor(Date.now() / 1000));
+// D141 Boost price (admin-editable; default until load). D142: fullscreen
+// and sound are free for everyone — no token gates.
+const prices = ref<MorePrices>({ boost: 5 });
+/** Free sound toggle, default muted; reset per room. */
+const soundOn = ref(false);
 let tickTimer: number | null = null;
 const loading = ref(true);
 const error = ref<string | null>(null);
@@ -75,7 +72,6 @@ async function load(): Promise<void> {
   try {
     const res = await fetchMoreLive();
     models.value = res.models;
-    if (res.viewer) viewer.value = res.viewer;
     if (res.prices) prices.value = res.prices;
     if (pendingRestore.value?.sheet) {
       const pending = pendingRestore.value;
@@ -114,11 +110,8 @@ function onVisibility(): void {
 onMounted(() => {
   restorePending();
   void load();
-  tickTimer = window.setInterval(() => {
-    nowSec.value = Math.floor(Date.now() / 1000);
-    syncSound();
-    if (isFullscreen.value && !passActive.value) exitMoreFullscreen();
-  }, 1000);
+  // Retries the free unmute once the post-play guard window passes.
+  tickTimer = window.setInterval(syncSound, 1000);
   timer = window.setInterval(() => void load(), REFRESH_MS);
   document.addEventListener("visibilitychange", onVisibility);
   window.addEventListener("message", onPlayerMessage);
@@ -168,6 +161,7 @@ function openRoom(model: MoreLiveModel): void {
   }
   gridScrollY = window.scrollY;
   selected.value = model;
+  soundOn.value = false;
   soundApplied = false;
   firstPlayAt = 0;
   playerReady.value = false;
@@ -193,35 +187,26 @@ function closeRoom(): void {
 
 
 
-// --- D141 token features ----------------------------------------------------
-// Watch Pass (fullscreen+sound, all models), Sound Unlock (per model 1h),
-// Boost (pin grid top 1h). Confirm-first; insufficient -> Top Up page and
-// back to the same confirm (pending state survives the unmount via
-// sessionStorage; never auto-debit). Tokens unlock OUR features only.
-const passActive = computed(() => morePassActive(viewer.value, nowSec.value));
-const passUntil = computed(() => morePassUntil(viewer.value));
-const soundActive = computed(
-  () => !!selected.value && moreSoundActive(viewer.value, selected.value.username, nowSec.value),
-);
+// --- D141 Boost + D142 free fullscreen/sound ------------------------------
+// Boost (pin grid top 1h) is the only token feature left. Confirm-first;
+// insufficient -> Top Up page and back to the same confirm (pending state
+// survives the unmount via sessionStorage; never auto-debit). Tokens
+// unlock OUR features only. Fullscreen expands directly and the sound
+// chip toggles mute/unmute free (default muted).
+function toggleSound(): void {
+  hapticSelection();
+  soundOn.value = !soundOn.value;
+  syncSound(true);
+}
 
-type SheetKind = "pass" | "sound" | "boost" | "boost-picker";
+type SheetKind = "boost" | "boost-picker";
 const sheet = ref<SheetKind | null>(null);
-const passTier = ref<MorePassTier>("1h");
 const boostTarget = ref<MoreLiveModel | null>(null);
 const buying = ref(false);
 const buyError = ref<string | null>(null);
 let pendingRequestId = "";
 
-const PASS_TIERS: { tier: MorePassTier; label: string; priceKey: keyof MorePrices }[] = [
-  { tier: "10m", label: "10 minutes", priceKey: "pass10m" },
-  { tier: "1h", label: "1 hour", priceKey: "pass1h" },
-  { tier: "tonight", label: "Tonight (till 6 AM)", priceKey: "passTonight" },
-];
-const sheetPrice = computed(() => {
-  if (sheet.value === "pass") return prices.value[PASS_TIERS.find((t) => t.tier === passTier.value)!.priceKey];
-  if (sheet.value === "sound") return prices.value.sound;
-  return prices.value.boost;
-});
+const sheetPrice = computed(() => prices.value.boost);
 const canAfford = computed(() => props.balanceMmk >= sheetPrice.value * 300);
 
 function openSheet(kind: SheetKind, target: MoreLiveModel | null = null): void {
@@ -245,7 +230,6 @@ function goTopup(): void {
       PENDING_KEY,
       JSON.stringify({
         sheet: sheet.value,
-        passTier: passTier.value,
         username: (boostTarget.value ?? selected.value)?.username ?? null,
         inRoom: !!selected.value,
       }),
@@ -268,12 +252,11 @@ function restorePending(): void {
   try {
     const pending = JSON.parse(raw) as {
       sheet: SheetKind | null;
-      passTier: MorePassTier;
       username: string | null;
       inRoom: boolean;
     };
-    if (!pending.sheet) return;
-    passTier.value = pending.passTier ?? "1h";
+    // D142: stale pass/sound pending states from D141 are dropped.
+    if (pending.sheet !== "boost" && pending.sheet !== "boost-picker") return;
     // Room/grid data reloads async; reopen the confirm once models land.
     pendingRestore.value = pending;
   } catch {
@@ -291,24 +274,7 @@ async function confirmBuy(): Promise<void> {
   buying.value = true;
   buyError.value = null;
   try {
-    if (sheet.value === "pass") {
-      const res = await buyMorePass(pendingRequestId, passTier.value);
-      viewer.value = { ...viewer.value, morePassUntil: Math.max(viewer.value.morePassUntil, res.activeUntil) };
-      emit("balance", res.balanceMmk);
-      sheet.value = null;
-      hapticSuccess();
-      syncSound(true);
-    } else if (sheet.value === "sound" && selected.value) {
-      const res = await buyMoreSound(pendingRequestId, selected.value.username);
-      viewer.value = {
-        ...viewer.value,
-        sound: { ...viewer.value.sound, [selected.value.username.toLowerCase()]: res.activeUntil },
-      };
-      emit("balance", res.balanceMmk);
-      sheet.value = null;
-      hapticSuccess();
-      syncSound(true);
-    } else if (sheet.value === "boost" && boostTarget.value) {
+    if (sheet.value === "boost" && boostTarget.value) {
       const res = await buyMoreBoost(pendingRequestId, boostTarget.value.username);
       emit("balance", res.balanceMmk);
       sheet.value = null;
@@ -333,8 +299,9 @@ async function confirmBuy(): Promise<void> {
   }
 }
 
-// Sound: default muted. Mute on ready; unmute only when entitled, ~1s
-// after the first play event (earlier unmute freezes mobile players).
+// Sound (free, D142): default muted. Mute on ready; unmute on the user's
+// toggle, ~1s after the first play event (earlier unmute freezes mobile
+// players); the 1s tick retries until the guard window passes.
 let soundApplied = false;
 let firstPlayAt = 0;
 function postPlayer(action: string): void {
@@ -345,7 +312,7 @@ function postPlayer(action: string): void {
 }
 function syncSound(force = false): void {
   if (!selected.value || !playerReady.value) return;
-  const want = soundActive.value;
+  const want = soundOn.value;
   if (want === soundApplied && !force) return;
   if (want && firstPlayAt && Date.now() - firstPlayAt < 1000) return; // tick retries
   postPlayer(want ? "unmute" : "mute");
@@ -412,11 +379,6 @@ function showFsHint(): void {
 
 async function toggleFullscreen(): Promise<void> {
   hapticSelection();
-  if (!isFullscreen.value && !passActive.value) {
-    // D141: fullscreen is a Watch Pass feature.
-    openSheet("pass");
-    return;
-  }
   if (isFullscreen.value) {
     exitMoreFullscreen();
     return;
@@ -499,7 +461,7 @@ function onPlayerMessage(event: MessageEvent): void {
     playerStuck.value = false;
     clearStuckTimer();
     if (data.event === "play" && !firstPlayAt) firstPlayAt = Date.now();
-    if (!soundActive.value) postPlayer("mute");
+    if (!soundOn.value) postPlayer("mute");
     syncSound();
   } else if (data.event === "error" && !playerReady.value) {
     playerStuck.value = true;
@@ -574,8 +536,9 @@ function showPreview(model: MoreLiveModel): boolean {
         </div>
         <template v-if="isFullscreen">
           <span class="fs-live-chip">● LIVE · {{ selected.username }}</span>
-          <span v-if="passActive" class="fs-pass-chip">Pass {{ formatCountdown(passUntil, nowSec) }} left</span>
-          <span class="fs-sound-chip">{{ soundActive ? "Sound on" : "Sound off" }}</span>
+          <button type="button" class="fs-sound-chip" @click="toggleSound">
+            {{ soundOn ? "Sound on" : "Sound off" }}
+          </button>
           <button type="button" class="fs-boost-pill" @click="openSheet('boost', selected)">
             ⚡ Boost · {{ prices.boost }} tk
           </button>
@@ -595,22 +558,17 @@ function showPreview(model: MoreLiveModel): boolean {
 
       <div class="room-actions">
         <button
-          v-if="!soundActive"
           type="button"
           class="sound-chip"
-          @click="openSheet('sound')"
+          :class="{ 'sound-on': soundOn }"
+          @click="toggleSound"
         >
-          Sound · {{ prices.sound }} tk
+          {{ soundOn ? "Sound on" : "Sound off" }}
         </button>
-        <span v-else class="sound-chip sound-on">Sound on</span>
         <button type="button" class="room-boost" @click="openSheet('boost', selected)">
           ⚡ Boost {{ selected.username }} · {{ prices.boost }} tk
         </button>
       </div>
-      <button v-if="!passActive" type="button" class="pass-cta" @click="openSheet('pass')">
-        Watch Pass — Fullscreen + Sound
-      </button>
-      <p v-else class="pass-active-line">Watch Pass active · {{ formatCountdown(passUntil, nowSec) }} left</p>
 
       <p v-if="fsHint" class="player-stuck">
         Fullscreen could not start here — rotate your phone sideways and try again.
@@ -698,37 +656,10 @@ function showPreview(model: MoreLiveModel): boolean {
     </template>
     </template>
 
-    <!-- D141 confirm sheet: pass tiers / sound / boost / boost picker. -->
+    <!-- D141 Boost confirm sheet / boost picker. -->
     <div v-if="sheet" class="sheet-backdrop" @click.self="closeSheet">
       <div class="sheet" role="dialog" aria-modal="true">
-        <template v-if="sheet === 'pass'">
-          <h2 class="sheet-title">Watch Pass</h2>
-          <p class="sheet-sub">Fullscreen + Sound, all models</p>
-          <button
-            v-for="t in PASS_TIERS"
-            :key="t.tier"
-            type="button"
-            class="tier-row"
-            :class="{ selected: passTier === t.tier }"
-            @click="passTier = t.tier"
-          >
-            <span>{{ t.label }}</span>
-            <span class="tier-price">{{ prices[t.priceKey] }} tk</span>
-          </button>
-          <button type="button" class="sheet-cta" :disabled="buying" @click="confirmBuy">
-            {{ buying ? "Unlocking…" : canAfford ? `Unlock · ${sheetPrice} tk` : "Top Up to Unlock" }}
-          </button>
-          <p class="sheet-note">Balance {{ balanceTokens(balanceMmk) }} tk · All-Access Pass = free</p>
-        </template>
-        <template v-else-if="sheet === 'sound'">
-          <h2 class="sheet-title">Sound Unlock</h2>
-          <p class="sheet-sub">Sound in {{ selected?.username }}'s room for 1 hour</p>
-          <button type="button" class="sheet-cta" :disabled="buying" @click="confirmBuy">
-            {{ buying ? "Unlocking…" : canAfford ? `Unlock · ${sheetPrice} tk` : "Top Up to Unlock" }}
-          </button>
-          <p class="sheet-note">Balance {{ balanceTokens(balanceMmk) }} tk · Watch Pass includes sound</p>
-        </template>
-        <template v-else-if="sheet === 'boost-picker'">
+        <template v-if="sheet === 'boost-picker'">
           <h2 class="sheet-title">Boost a model</h2>
           <p class="sheet-sub">Pins to the top of the grid for 1 hour · {{ prices.boost }} tk</p>
           <div class="picker-list">
@@ -1200,27 +1131,22 @@ function showPreview(model: MoreLiveModel): boolean {
   }
 }
 
-/* D141 token features */
+/* D141 Boost + D142 free sound/fullscreen */
 .boosted-badge{position:absolute;top:10px;left:86px;padding:4px 10px;border-radius:8px;background:#ffbe3c;color:#1a1200;font-size:13px;font-weight:800;letter-spacing:.03em}
 .supporter{font-size:13px;font-weight:700;color:#ffbe3c;padding:0 2px}
 .boost-cta{display:block;width:100%;min-height:56px;margin-top:26px;border:none;border-radius:var(--radius-pill);background:#ff2d78;color:#fff;font-family:inherit;font-size:17px;font-weight:800;cursor:pointer;touch-action:manipulation}
 .boost-cta:active{transform:scale(.98)}
 .room-actions{display:flex;align-items:center;gap:12px;margin-top:16px;flex-wrap:wrap}
 .sound-chip{min-height:48px;padding:10px 18px;border-radius:var(--radius-pill);background:rgba(0,0,0,.85);border:2px solid rgba(255,255,255,.2);color:#fff;font-family:inherit;font-size:15px;font-weight:800;cursor:pointer;touch-action:manipulation}
-.sound-on{cursor:default;color:#3cdc8c}
+.sound-on{color:#3cdc8c}
 .room-boost{min-height:48px;padding:10px 6px;border:none;background:transparent;color:#ffbe3c;font-family:inherit;font-size:16px;font-weight:800;cursor:pointer;touch-action:manipulation}
-.pass-cta{display:block;width:100%;min-height:56px;margin-top:14px;border:none;border-radius:var(--radius-pill);background:#ff2d78;color:#fff;font-family:inherit;font-size:16px;font-weight:800;cursor:pointer;touch-action:manipulation}
-.pass-active-line{margin:14px 2px 0;font-size:15px;font-weight:700;color:#3cdc8c}
 .fs-live-chip{position:absolute;top:calc(16px + env(safe-area-inset-top,0px));left:16px;z-index:3;padding:6px 12px;border-radius:8px;background:#ff283c;color:#fff;font-size:14px;font-weight:800}
-.fs-pass-chip{position:absolute;top:calc(58px + env(safe-area-inset-top,0px));left:16px;z-index:3;padding:6px 12px;border-radius:8px;background:#1fae6b;color:#fff;font-size:14px;font-weight:800}
-.fs-sound-chip{position:absolute;left:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:3;padding:12px 20px;border-radius:var(--radius-pill);background:rgba(0,0,0,.82);color:#fff;font-size:15px;font-weight:800}
+.fs-sound-chip{position:absolute;left:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:3;min-height:48px;padding:12px 20px;border:none;border-radius:var(--radius-pill);background:rgba(0,0,0,.82);color:#fff;font-family:inherit;font-size:15px;font-weight:800;cursor:pointer;touch-action:manipulation}
 .fs-boost-pill{position:absolute;right:84px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:3;min-height:48px;padding:10px 20px;border:none;border-radius:var(--radius-pill);background:#ff2d78;color:#fff;font-family:inherit;font-size:15px;font-weight:800;cursor:pointer;touch-action:manipulation}
 .sheet-backdrop{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.62);display:flex;align-items:flex-end;justify-content:center}
 .sheet{width:100%;max-width:520px;max-height:88dvh;overflow-y:auto;background:#181222;border-radius:28px 28px 0 0;padding:26px 22px calc(22px + env(safe-area-inset-bottom,0px));box-sizing:border-box}
 .sheet-title{margin:0;text-align:center;font-size:26px;font-weight:800;color:#fff}
 .sheet-sub{margin:8px 0 20px;text-align:center;font-size:15px;color:rgba(255,255,255,.66)}
-.tier-row{display:flex;justify-content:space-between;align-items:center;width:100%;min-height:64px;margin-bottom:12px;padding:14px 18px;border-radius:16px;background:rgba(28,28,40,.92);border:2px solid rgba(255,255,255,.14);color:#fff;font-family:inherit;font-size:17px;font-weight:700;cursor:pointer;touch-action:manipulation;box-sizing:border-box}
-.tier-row.selected{border-color:#ff2d78}
 .tier-price{color:#ffbe3c;font-weight:800}
 .sheet-cta{display:block;width:100%;min-height:58px;margin-top:8px;border:none;border-radius:var(--radius-pill);background:#ff2d78;color:#fff;font-family:inherit;font-size:17px;font-weight:800;cursor:pointer;touch-action:manipulation}
 .sheet-cta:disabled{opacity:.6}

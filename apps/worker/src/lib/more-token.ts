@@ -1,42 +1,25 @@
 /**
- * D141 More token features: Watch Pass (fullscreen+sound, all models),
- * Sound Unlock (per model, 1h), Boost (pin to grid top, 1h). Prices are
- * admin-editable settings with owner-approved defaults. Tokens unlock
- * OUR app features only — copy must never imply the model is paid/tipped.
+ * D141 More Boost (pin to grid top, 1h); D142 removed the Watch Pass and
+ * Sound Unlock token gates — fullscreen and sound are free for everyone
+ * in More rooms (owner reversal). Boost price is an admin-editable
+ * setting. Tokens unlock OUR app features only — copy must never imply
+ * the model is paid/tipped. Pass/sound tables and ledger kinds from
+ * D141 stay dormant for history; nothing sells them anymore.
  */
 
 export interface MorePrices {
-  pass10m: number;
-  pass1h: number;
-  passTonight: number;
-  sound: number;
   boost: number;
 }
 
 export const MORE_PRICE_DEFAULTS: MorePrices = {
-  pass10m: 5,
-  pass1h: 15,
-  passTonight: 30,
-  sound: 3,
   boost: 5,
 };
 export const MORE_PRICE_MAX = 10_000;
 
 const PRICE_KEYS: Record<keyof MorePrices, string> = {
-  pass10m: "more_pass_10m_tokens",
-  pass1h: "more_pass_1h_tokens",
-  passTonight: "more_pass_tonight_tokens",
-  sound: "more_sound_tokens",
   boost: "more_boost_tokens",
 };
 
-export type MorePassTier = "10m" | "1h" | "tonight";
-export const MORE_PASS_TIERS: Record<MorePassTier, { sec: number; priceKey: keyof MorePrices }> = {
-  "10m": { sec: 10 * 60, priceKey: "pass10m" },
-  "1h": { sec: 60 * 60, priceKey: "pass1h" },
-  tonight: { sec: 0, priceKey: "passTonight" },
-};
-export const MORE_SOUND_SEC = 60 * 60;
 export const MORE_BOOST_SEC = 60 * 60;
 
 export const MORE_USERNAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -66,7 +49,7 @@ export async function getMorePrices(db: D1Database): Promise<MorePrices> {
   return parseMorePrices(res.results ?? []);
 }
 
-/** Validates a PUT body with all five prices; null = invalid. */
+/** Validates a PUT body with the Boost price; null = invalid. */
 export function parseMorePricesInput(body: Record<string, unknown>): MorePrices | null {
   const out = { ...MORE_PRICE_DEFAULTS };
   for (const field of Object.keys(PRICE_KEYS) as (keyof MorePrices)[]) {
@@ -86,26 +69,6 @@ export async function updateMorePrices(db: D1Database, prices: MorePrices, now: 
       .bind(PRICE_KEYS[field], String(prices[field]), now),
   );
   await db.batch(statements);
-}
-
-/**
- * Next 06:00 Asia/Yangon (UTC+6:30, no DST) strictly after `now` (epoch sec).
- * Yangon wall time = UTC + 23400s; work in that shifted frame, then shift back.
- */
-export function nextYangon6am(now: number): number {
-  const OFFSET = 6 * 3600 + 30 * 60;
-  const wall = now + OFFSET;
-  const dayStart = Math.floor(wall / 86400) * 86400;
-  const today6 = dayStart + 6 * 3600;
-  const targetWall = wall < today6 ? today6 : today6 + 86400;
-  return targetWall - OFFSET;
-}
-
-/** New pass expiry: extend from max(now, current); Tonight at least till 06:00. */
-export function morePassExpiry(tier: MorePassTier, currentUntil: number, now: number): number {
-  const base = Math.max(now, currentUntil);
-  if (tier === "tonight") return Math.max(base, nextYangon6am(now));
-  return base + MORE_PASS_TIERS[tier].sec;
 }
 
 export interface MoreBoostInfo {

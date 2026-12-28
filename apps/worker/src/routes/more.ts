@@ -4,14 +4,9 @@ import { HttpError, json, readJson } from "../lib/http";
 import { parseMoreLive, type MoreLiveModel } from "../lib/more-live";
 import {
   MORE_BOOST_SEC,
-  MORE_PASS_TIERS,
-  MORE_SOUND_SEC,
   MORE_USERNAME_RE,
   getMorePrices,
   loadActiveBoosts,
-  morePassExpiry,
-  nextYangon6am,
-  type MorePassTier,
 } from "../lib/more-token";
 import { debitTokens, getBalance, TOKEN_MMK, type DebitKind } from "../lib/wallet";
 
@@ -19,10 +14,10 @@ import { debitTokens, getBalance, TOKEN_MMK, type DebitKind } from "../lib/walle
  * D135 "More" tab (owner mockup A Live Grid): ~20 third-party live rooms
  * (preview, name, viewers) rotating while open; D136 tap opens the room
  * in-app via the official Player widget behind a D139 click shield.
- * D141 (owner approved all-in-one mockup): token features on top —
- * Watch Pass (fullscreen+sound, all models), Sound Unlock (per model),
- * Boost (pin to grid top). Tokens unlock OUR app features only; nothing
- * is paid/tipped to the model and copy never implies otherwise.
+ * D141 token features, D142 reversal (owner): fullscreen and sound are
+ * FREE for everyone — no Watch Pass, no Sound Unlock. Only Boost (pin
+ * to grid top) costs tokens. Tokens unlock OUR app features only;
+ * nothing is paid/tipped to the model and copy never implies otherwise.
  *
  * Why a Worker proxy (probed 2026-12-28): the public models feed sends
  * no CORS header, so a browser fetch from the mini-app origin is blocked.
@@ -99,38 +94,12 @@ async function loadModels(nowMs: number): Promise<{ models: MoreLiveModel[]; sta
   }
 }
 
-interface ViewerState {
-  morePassUntil: number;
-  allAccessUntil: number;
-  sound: Record<string, number>;
-}
-
-async function loadViewerState(db: D1Database, tgId: number, passUntil: number, now: number): Promise<ViewerState> {
-  const [userRow, soundRes] = await db.batch([
-    db.prepare("SELECT more_pass_until FROM users WHERE tg_id = ?1").bind(tgId),
-    db
-      .prepare("SELECT username_lower, expires_at FROM more_sound WHERE tg_id = ?1 AND expires_at > ?2")
-      .bind(tgId, now),
-  ]);
-  const morePassUntil = (userRow?.results?.[0] as { more_pass_until?: number } | undefined)?.more_pass_until ?? 0;
-  const sound: Record<string, number> = {};
-  for (const row of (soundRes?.results ?? []) as { username_lower: string; expires_at: number }[]) {
-    sound[row.username_lower] = row.expires_at;
-  }
-  return {
-    morePassUntil: morePassUntil > now ? morePassUntil : 0,
-    allAccessUntil: passUntil > now ? passUntil : 0,
-    sound,
-  };
-}
-
-/** GET /api/more/live — grid + boosts + viewer entitlements + prices. */
+/** GET /api/more/live — grid + boosts + Boost price. */
 export async function handleMoreLive(req: Request, env: Env, now: number): Promise<Response> {
   const { user } = await requireUser(req, env, now);
-  const [{ models, stale }, boosts, viewer, prices] = await Promise.all([
+  const [{ models, stale }, boosts, prices] = await Promise.all([
     loadModels(Date.now()),
     loadActiveBoosts(env.DB, now, user.tg_id),
-    loadViewerState(env.DB, user.tg_id, user.pass_until, now),
     getMorePrices(env.DB),
   ]);
   const enriched = models.map((model) => {
@@ -157,12 +126,11 @@ export async function handleMoreLive(req: Request, env: Env, now: number): Promi
     models: grid,
     stale,
     fetchedAt: cache ? Math.floor(cache.atMs / 1000) : now,
-    viewer,
     prices,
   });
 }
 
-// --- D141 purchases ---------------------------------------------------------
+// --- D141 Boost purchase (D142: pass/sound sales removed) -------------------
 // Claim-first like All-Access (D120): the more_purchases row is inserted
 // under UNIQUE(tg_id, request_id) before the debit, so a double tap or
 // retry replays the original result and never debits twice. Insufficient
@@ -283,93 +251,6 @@ function parseUsername(body: Record<string, unknown>): string {
   const username = typeof body.username === "string" ? body.username : "";
   if (!MORE_USERNAME_RE.test(username)) throw new HttpError(400, "bad_username");
   return username;
-}
-
-/** POST /api/more/pass {requestId, tier} — Watch Pass; All-Access holders free. */
-export async function handleMorePassBuy(req: Request, env: Env, now: number): Promise<Response> {
-  const body = await readJson(req, 1024);
-  const requestId = parseRequestId(body);
-  const tier = body.tier as MorePassTier;
-  if (!(tier in MORE_PASS_TIERS)) throw new HttpError(400, "bad_tier");
-  const { user } = await requireUser(req, env, now);
-  const viewer = await loadViewerState(env.DB, user.tg_id, user.pass_until, now);
-  if (viewer.allAccessUntil > now) {
-    return json({
-      activeUntil: Math.max(viewer.allAccessUntil, viewer.morePassUntil),
-      priceTokens: 0,
-      balanceMmk: await getBalance(env.DB, user.tg_id),
-      free: true,
-    });
-  }
-  const prices = await getMorePrices(env.DB);
-  const tokens = prices[MORE_PASS_TIERS[tier].priceKey];
-  return runPurchase(env, {
-    tgId: user.tg_id,
-    requestId,
-    kind: "more_pass",
-    tokens,
-    username: null,
-    tier,
-    now,
-    apply: async () => {
-      const row =
-        tier === "tonight"
-          ? await env.DB.prepare(
-              `UPDATE users SET more_pass_until = MAX(more_pass_until, ?2)
-                WHERE tg_id = ?1 RETURNING more_pass_until`,
-            )
-              .bind(user.tg_id, nextYangon6am(now))
-              .first<{ more_pass_until: number }>()
-          : await env.DB.prepare(
-              `UPDATE users SET more_pass_until = MAX(more_pass_until, ?2) + ?3
-                WHERE tg_id = ?1 RETURNING more_pass_until`,
-            )
-              .bind(user.tg_id, now, MORE_PASS_TIERS[tier].sec)
-              .first<{ more_pass_until: number }>();
-      return row?.more_pass_until ?? morePassExpiry(tier, viewer.morePassUntil, now);
-    },
-  });
-}
-
-/** POST /api/more/sound {requestId, username} — 1h sound; pass holders free. */
-export async function handleMoreSoundBuy(req: Request, env: Env, now: number): Promise<Response> {
-  const body = await readJson(req, 1024);
-  const requestId = parseRequestId(body);
-  const username = parseUsername(body);
-  const { user } = await requireUser(req, env, now);
-  const viewer = await loadViewerState(env.DB, user.tg_id, user.pass_until, now);
-  const passUntil = Math.max(viewer.morePassUntil, viewer.allAccessUntil);
-  if (passUntil > now) {
-    return json({
-      activeUntil: passUntil,
-      priceTokens: 0,
-      balanceMmk: await getBalance(env.DB, user.tg_id),
-      free: true,
-    });
-  }
-  const prices = await getMorePrices(env.DB);
-  return runPurchase(env, {
-    tgId: user.tg_id,
-    requestId,
-    kind: "more_sound",
-    tokens: prices.sound,
-    username,
-    tier: null,
-    now,
-    apply: async () => {
-      const row = await env.DB.prepare(
-        `INSERT INTO more_sound (tg_id, username_lower, username, expires_at)
-         VALUES (?1, ?2, ?3, ?4 + ?5)
-         ON CONFLICT (tg_id, username_lower) DO UPDATE SET
-           username = excluded.username,
-           expires_at = MAX(more_sound.expires_at, ?4) + ?5
-         RETURNING expires_at`,
-      )
-        .bind(user.tg_id, username.toLowerCase(), username, now, MORE_SOUND_SEC)
-        .first<{ expires_at: number }>();
-      return row?.expires_at ?? now + MORE_SOUND_SEC;
-    },
-  });
 }
 
 /** POST /api/more/boost {requestId, username} — pin model to grid top 1h. */
