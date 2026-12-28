@@ -23,7 +23,7 @@ const TIER_NAME: Record<string, string> = {
   honors: "Honors",
   "ai-generation": "AI Generation",
 };
-const PROVIDER_NAME = { kbz: "KBZ Pay", wave: "Wave Money" } as const;
+const PROVIDER_NAME = { kbz: "KBZ Pay (legacy)", wave: "Wave Money", usdt: "USDT (BEP20)", btc: "BTC" } as const;
 
 const payments = ref<PendingPayment[]>([]);
 const loaded = ref(false);
@@ -157,6 +157,10 @@ onUnmounted(() => {
         <div class="pay-meta">
           <span class="pay-amount">{{ fmtMmk(p.amountMmk) }}</span>
           <span class="pay-txn">Txn <code>{{ p.txnRef }}</code></span>
+          <span v-if="p.cryptoAmount" class="pay-txn">
+            Expected <strong>{{ p.cryptoAmount }} {{ p.provider === "btc" ? "BTC" : "USDT" }}</strong>
+            <a v-if="p.explorerUrl" :href="p.explorerUrl" target="_blank" rel="noopener">Check on explorer ↗</a>
+          </span>
         </div>
 
         <div class="pay-actions">

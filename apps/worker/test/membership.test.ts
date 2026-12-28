@@ -10,7 +10,7 @@ describe("membership top-up", () => {
     const db = new SqliteD1();
     db.exec(`INSERT INTO users (tg_id, first_seen_at) VALUES (42, ${NOW})`);
     const d1 = db as unknown as D1Database;
-    const made = await createTopup(d1, { tgId: 42, amountMmk: 115_000, txnRef: "12345", botId: null, now: NOW, provider: "kbz", videoId: null });
+    const made = await createTopup(d1, { tgId: 42, amountMmk: 115_000, txnRef: "12345", botId: null, now: NOW, provider: "wave", videoId: null });
     if (!made.ok) throw new Error(made.reason);
     await decideTopup(d1, made.id, "confirmed", ADMIN_A, NOW);
     await decideTopup(d1, made.id, "confirmed", ADMIN_A, NOW);

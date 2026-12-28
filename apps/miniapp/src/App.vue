@@ -123,8 +123,9 @@ const selectedOnShow = computed(
     resolveOnShowIds(profiles.value).has(selectedProfile.value.id),
 );
 const paymentInfo = ref<PaymentInfo>({
-  kbzLabel: "",
-  kbzNumber: "",
+  btcAddress: "",
+  usdtAddress: "",
+  usdtRateMmk: 4500,
   waveLabel: "",
   waveNumber: "",
   instructions: "",
@@ -819,7 +820,7 @@ async function refreshWalletQuiet(): Promise<void> {
   }
 }
 
-async function onSubmitTopup(provider: TopupProvider): Promise<void> {
+async function onSubmitTopup(provider: TopupProvider, meta?: { tokens?: number; quoteId?: string }): Promise<void> {
   if (topupLoading.value) return;
   topupError.value = null;
   const txnId = topupTxn.value.trim();
@@ -828,10 +829,20 @@ async function onSubmitTopup(provider: TopupProvider): Promise<void> {
     showAlert("Enter the receipt ID");
     return;
   }
-  // KBZ Pay / Wave receipts are numbers only (the Worker checks again: txn_digits_only).
-  if (!/^\d+$/.test(txnId)) {
+  // Wave receipts are numbers only; crypto TxIDs are hex (Worker checks again).
+  if (provider === "wave" && !/^\d+$/.test(txnId)) {
     hapticError();
     showAlert("Numbers only");
+    return;
+  }
+  if (provider === "usdt" && !/^0x[0-9a-fA-F]{64}$/.test(txnId)) {
+    hapticError();
+    showAlert("Enter the full BEP20 TxID (0x…)");
+    return;
+  }
+  if (provider === "btc" && !/^[0-9a-fA-F]{64}$/.test(txnId)) {
+    hapticError();
+    showAlert("Enter the full BTC TxID");
     return;
   }
   const amount = Number(topupAmount.value.replace(/[,\s]/g, ""));
@@ -844,7 +855,7 @@ async function onSubmitTopup(provider: TopupProvider): Promise<void> {
   topupLoading.value = true;
   hideToast();
   try {
-    const res = await createTopup({ provider, txnId, amountMmk: amount });
+    const res = await createTopup({ provider, txnId, amountMmk: amount, tokens: meta?.tokens, quoteId: meta?.quoteId });
     pendingTopupId.value = res.topupId;
     screen.value = "topup-waiting";
     startTopupPolling();
@@ -866,6 +877,12 @@ async function onSubmitTopup(provider: TopupProvider): Promise<void> {
         break;
       case "txn_digits_only":
         topupError.value = "Numbers only";
+        break;
+      case "quote_expired":
+        topupError.value = "BTC quote expired — get a new quote";
+        break;
+      case "method_unavailable":
+        topupError.value = "This method is unavailable right now";
         break;
       case "rate_limited":
         topupError.value = "Please wait and try again";

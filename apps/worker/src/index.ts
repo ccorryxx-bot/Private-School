@@ -10,7 +10,7 @@ import {
   handleListComments,
   handlePostComment,
 } from "./routes/comments";
-import { handleCreateTopup, handleTip, handleTopupState, handleWallet, TOPUP_STATE_ROUTE_RE } from "./routes/wallet";
+import { handleBtcQuote, handleCreateTopup, handleTip, handleTopupState, handleWallet, TOPUP_STATE_ROUTE_RE } from "./routes/wallet";
 import { handleFirstAccess, handleLoveNote } from "./routes/offshow";
 import { handleLounge, handleLoungeCheckin, handleLoungePollVote, handleLoungeRemind, handleLoungeSuperVote, handleRoomStat } from "./routes/lounge";
 import { handlePassBuy } from "./routes/pass";
@@ -85,6 +85,7 @@ const routes: Record<string, Handler> = {
   "POST /api/age-confirm": handleAgeConfirm,
   "POST /api/pay": handlePay,
   "POST /api/topups": handleCreateTopup,
+  "POST /api/topups/btc-quote": handleBtcQuote,
   "POST /api/tip": handleTip,
   "POST /api/first-access": handleFirstAccess,
   "POST /api/love-note": handleLoveNote,

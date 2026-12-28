@@ -7,7 +7,7 @@
  * balance_mmk >= amount is the gate, so concurrent buys cannot overdraw.
  */
 
-import { expireEntitlement, normalizeTxnId } from "./entitlements";
+import { expireEntitlement } from "./entitlements";
 import { firstBonusMmk, getFirstBonusPercent } from "./first-bonus";
 import { extendMembership, isMembershipPayment } from "./membership";
 import { roomPayStatement } from "./lineup";
@@ -131,14 +131,17 @@ export function creditFor(paidMmk: number): number {
 /** A pending top-up/payment nobody decided within this long is auto-cancelled (D33). */
 export const TOPUP_EXPIRY_SEC = 10 * 60;
 
-export type TopupProvider = "kbz" | "wave";
+/** D149: KBZ removed; new requests are Wave / USDT (BEP20) / BTC only. */
+export type TopupProvider = "wave" | "usdt" | "btc";
+/** Legacy rows may still carry kbz; they confirm as before, never created. */
+export type StoredTopupProvider = TopupProvider | "kbz";
 
 export function isTopupProvider(value: unknown): value is TopupProvider {
-  return value === "kbz" || value === "wave";
+  return value === "wave" || value === "usdt" || value === "btc";
 }
 
-/** KBZ Pay and Wave receipts are plain numbers, so their txn id must be digits only. */
-const DIGITS_ONLY_PROVIDERS: readonly TopupProvider[] = ["kbz", "wave"];
+/** Wave receipts are plain numbers; crypto TxIDs are hex (D149). */
+const DIGITS_ONLY_PROVIDERS: readonly TopupProvider[] = ["wave"];
 const DIGITS_TXN_RE = /^\d{4,64}$/;
 
 export type TopupTxnCheck =
@@ -154,9 +157,15 @@ export type TopupTxnCheck =
 export function normalizeTopupTxn(raw: unknown, provider: TopupProvider): TopupTxnCheck {
   if (typeof raw !== "string") return { ok: false, error: "bad_txn_id" };
   const trimmed = raw.trim();
-  if (!DIGITS_ONLY_PROVIDERS.includes(provider)) {
-    const legacy = normalizeTxnId(trimmed);
-    return legacy ? { ok: true, txnRef: legacy } : { ok: false, error: "bad_txn_id" };
+  if (provider === "usdt") {
+    return /^0x[0-9a-fA-F]{64}$/.test(trimmed)
+      ? { ok: true, txnRef: trimmed.toLowerCase() }
+      : { ok: false, error: "bad_txn_id" };
+  }
+  if (provider === "btc") {
+    return /^[0-9a-fA-F]{64}$/.test(trimmed)
+      ? { ok: true, txnRef: trimmed.toLowerCase() }
+      : { ok: false, error: "bad_txn_id" };
   }
   if (trimmed === "") return { ok: false, error: "bad_txn_id" };
   if (/\D/.test(trimmed)) return { ok: false, error: "txn_digits_only" };
@@ -173,7 +182,9 @@ export interface PendingTopupRow {
   amount_mmk: number;
   txn_ref: string;
   created_at: number;
-  provider: TopupProvider | null;
+  provider: StoredTopupProvider | null;
+  crypto_amount: string | null;
+  crypto_rate: string | null;
   video_id: string | null;
   video_title: string | null;
   label: string | null;
@@ -188,6 +199,7 @@ export interface DecidedTopupRow {
   amount_mmk: number;
   txn_ref: string;
   bot_id: number | null;
+  provider: StoredTopupProvider | null;
   video_id: string | null;
   created_at: number;
 }
@@ -271,6 +283,9 @@ export async function createTopup(
     now: number;
     provider: TopupProvider;
     videoId?: string | null;
+    /** D149 expected crypto send amount/rate the admin verifies on-chain. */
+    cryptoAmount?: string | null;
+    cryptoRate?: string | null;
   },
 ): Promise<CreateTopupResult> {
   await expireStaleTopups(db, input.now);
@@ -304,8 +319,8 @@ export async function createTopup(
   try {
     const row = await db
       .prepare(
-        `INSERT INTO topups (tg_id, bot_id, amount_mmk, txn_ref, status, created_at, provider, video_id)
-         VALUES (?1, ?2, ?3, ?4, 'pending', ?5, ?6, ?7)
+        `INSERT INTO topups (tg_id, bot_id, amount_mmk, txn_ref, status, created_at, provider, video_id, crypto_amount, crypto_rate)
+         VALUES (?1, ?2, ?3, ?4, 'pending', ?5, ?6, ?7, ?8, ?9)
          RETURNING id`,
       )
       .bind(
@@ -316,6 +331,8 @@ export async function createTopup(
         input.now,
         input.provider,
         input.videoId ?? null,
+        input.cryptoAmount ?? null,
+        input.cryptoRate ?? null,
       )
       .first<{ id: number }>();
     return { ok: true, id: row!.id };
@@ -328,7 +345,7 @@ export async function createTopup(
 
 const PENDING_TOPUP_SELECT = `
   SELECT t.id, t.tg_id, u.username, u.first_name, t.bot_id, t.amount_mmk, t.txn_ref, t.created_at,
-         t.provider, t.video_id, v.title AS video_title, COALESCE(v.label, p.label) AS label,
+         t.provider, t.crypto_amount, t.crypto_rate, t.video_id, v.title AS video_title, COALESCE(v.label, p.label) AS label,
          p.id AS profile_id, p.name AS profile_name, p.pic_key AS profile_pic_key
   FROM topups t
   JOIN users u ON u.tg_id = t.tg_id
@@ -454,7 +471,7 @@ export async function decideTopup(
     .prepare(
       `UPDATE topups SET status = ?2, decided_at = ?3, decided_by = ?4
        WHERE id = ?1 AND status = 'pending'
-       RETURNING id, tg_id, amount_mmk, txn_ref, bot_id, video_id, created_at`,
+       RETURNING id, tg_id, amount_mmk, txn_ref, bot_id, provider, video_id, created_at`,
     )
     .bind(id, decision, now, adminId)
     .first<DecidedTopupRow>();
@@ -484,8 +501,11 @@ export async function decideTopup(
     };
   }
 
-  // A direct video payment gets no pack bonus.
-  const credit = row.video_id ? row.amount_mmk : creditFor(row.amount_mmk);
+  // A direct video payment and a crypto package get no pack bonus (exact tokens).
+  const credit =
+    row.video_id || row.provider === "usdt" || row.provider === "btc"
+      ? row.amount_mmk
+      : creditFor(row.amount_mmk);
   // D123: claim before crediting so the bonus lands in the same balance
   // update; percent 0 still consumes the claim (no retro-grant later).
   const percent = await getFirstBonusPercent(db);

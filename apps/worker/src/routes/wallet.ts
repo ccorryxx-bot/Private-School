@@ -13,6 +13,16 @@ import { HttpError, json, readJson } from "../lib/http";
 import { getFirstBonusInfo } from "../lib/first-bonus";
 import { getPaymentInfo } from "../lib/settings";
 import {
+  consumeBtcQuote,
+  createBtcQuote,
+  CRYPTO_MAX_TOKENS,
+  CRYPTO_MIN_TOKENS,
+  fetchBtcUsd,
+  findLiveBtcQuote,
+  TOKEN_MMK_CRYPTO,
+  usdtForTokens,
+} from "../lib/crypto-topup";
+import {
   createTopup,
   debitForTip,
   TIP_MAX_TOKENS,
@@ -37,9 +47,10 @@ export const TOPUP_STATE_ROUTE_RE = /^\/api\/topups\/(\d{1,12})\/state$/;
  * D86: wallet top-up only — MMK buys tokens, tokens buy videos (POST /api/pay).
  * A body carrying videoId (the old D33 direct pay) is rejected tokens_only.
  * Legacy pending direct-pay rows still confirm through decideTopup, so money
- * already sent is never stranded. The user paid KBZ Pay / Wave out of band;
- * only an admin decision moves money, and an undecided request auto-cancels
- * after 10 minutes. Txn ids are digits only (Worker-enforced). Banned users
+ * already sent is never stranded. D149: Wave / USDT (BEP20) / BTC paid out
+ * of band; only an admin decision moves money, and an undecided request
+ * auto-cancels after 10 minutes. Crypto sends { tokens } (BTC also quoteId)
+ * and the Worker derives amountMmk + expected crypto amount. Banned users
  * never reach the body parse (requireUser 403s first).
  */
 export async function handleCreateTopup(
@@ -61,7 +72,31 @@ export async function handleCreateTopup(
   }
   const videoId: string | null = null;
   let amountMmk: number;
-  {
+  let cryptoAmount: string | null = null;
+  let cryptoRate: string | null = null;
+  let btcQuoteId: string | null = null;
+  if (provider === "usdt" || provider === "btc") {
+    const tokens = body.tokens;
+    if (
+      typeof tokens !== "number" || !Number.isSafeInteger(tokens) ||
+      tokens < CRYPTO_MIN_TOKENS || tokens > CRYPTO_MAX_TOKENS
+    ) throw new HttpError(400, "bad_amount");
+    const info = await getPaymentInfo(env.DB);
+    amountMmk = tokens * TOKEN_MMK_CRYPTO;
+    if (provider === "usdt") {
+      if (!info.usdtAddress) throw new HttpError(403, "method_unavailable");
+      cryptoAmount = usdtForTokens(tokens, info.usdtRateMmk);
+      cryptoRate = String(info.usdtRateMmk);
+    } else {
+      if (!info.btcAddress) throw new HttpError(403, "method_unavailable");
+      if (typeof body.quoteId !== "string") throw new HttpError(400, "quote_expired");
+      const quote = await findLiveBtcQuote(env.DB, body.quoteId, user.tg_id, now);
+      if (!quote || quote.tokens !== tokens) throw new HttpError(400, "quote_expired");
+      cryptoAmount = quote.amountBtc;
+      cryptoRate = quote.rateUsd;
+      btcQuoteId = quote.id;
+    }
+  } else {
     const rawAmount = body.amountMmk;
     if (
       typeof rawAmount !== "number" ||
@@ -86,7 +121,10 @@ export async function handleCreateTopup(
     now,
     provider,
     videoId,
+    cryptoAmount,
+    cryptoRate,
   });
+  if (result.ok && btcQuoteId) await consumeBtcQuote(env.DB, btcQuoteId, now);
   if (!result.ok) {
     if (result.reason === "rate_limited") throw new HttpError(429, "rate_limited");
     if (result.reason === "already_pending") return json({ error: "already_pending" }, 409);
@@ -120,6 +158,31 @@ export async function handleCreateTopup(
     },
     201,
   );
+}
+
+/** POST /api/topups/btc-quote { tokens } — 15-min locked BTC amount (D149). */
+export async function handleBtcQuote(req: Request, env: Env, now: number): Promise<Response> {
+  const { user } = await requireUser(req, env, now);
+  if (env.MANUAL_PAY_ENABLED === "false") throw new HttpError(403, "manual_pay_off");
+  const body = await readJson(req);
+  const tokens = body.tokens;
+  if (
+    typeof tokens !== "number" || !Number.isSafeInteger(tokens) ||
+    tokens < CRYPTO_MIN_TOKENS || tokens > CRYPTO_MAX_TOKENS
+  ) throw new HttpError(400, "bad_amount");
+  const info = await getPaymentInfo(env.DB);
+  if (!info.btcAddress) throw new HttpError(403, "method_unavailable");
+  let btcUsd: number;
+  try {
+    btcUsd = await fetchBtcUsd(Date.now());
+  } catch {
+    throw new HttpError(503, "btc_unavailable");
+  }
+  const quote = await createBtcQuote(env.DB, { tgId: user.tg_id, tokens, usdtRate: info.usdtRateMmk, btcUsd, now });
+  return json({
+    quoteId: quote.id, tokens, amountBtc: quote.amountBtc, rateUsd: Number(quote.rateUsd),
+    address: info.btcAddress, expiresAt: quote.expiresAt,
+  });
 }
 
 /**

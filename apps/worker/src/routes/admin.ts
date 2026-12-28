@@ -1374,13 +1374,13 @@ async function handleAdminPosterPreview(
   });
 }
 
-/** GET /admin/settings/payment — dashboard-managed KBZPay/WavePay info (migration 0007 settings table). */
+/** GET /admin/settings/payment — dashboard-managed crypto/Wave info (D149). */
 async function handleGetPaymentSettings(req: Request, env: Env, now: number): Promise<Response> {
   await requireAdmin(req, env, now);
   return json({ paymentInfo: await getPaymentInfo(env.DB) });
 }
 
-/** PUT /admin/settings/payment — upserts the five payment-info values; caps live in lib/settings.ts. */
+/** PUT /admin/settings/payment — upserts payment-info values; validation lives in lib/settings.ts. */
 async function handlePutPaymentSettings(req: Request, env: Env, now: number): Promise<Response> {
   await requireAdmin(req, env, now);
   const body = await readJson(req);
@@ -1741,6 +1741,11 @@ function toPendingPaymentDto(r: PendingTopupRow, now: number) {
     kind: r.video_id ? "video" : "wallet",
     amountMmk: r.amount_mmk,
     provider: r.provider,
+    cryptoAmount: r.crypto_amount,
+    cryptoRate: r.crypto_rate,
+    explorerUrl:
+      r.provider === "usdt" ? `https://bscscan.com/tx/${r.txn_ref}`
+      : r.provider === "btc" ? `https://mempool.space/tx/${r.txn_ref}` : null,
     txnRef: r.txn_ref,
     account: { tgId: r.tg_id, username: r.username, firstName: r.first_name },
     video: r.video_id

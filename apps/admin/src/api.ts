@@ -643,8 +643,9 @@ export async function fetchVideoPosterObjectUrl(videoId: string): Promise<string
 }
 
 export interface PaymentInfo {
-  kbzLabel: string;
-  kbzNumber: string;
+  btcAddress: string;
+  usdtAddress: string;
+  usdtRateMmk: number;
   waveLabel: string;
   waveNumber: string;
   instructions: string;
@@ -742,7 +743,10 @@ export interface PendingPayment {
   id: number;
   kind: "video" | "wallet";
   amountMmk: number;
-  provider: "kbz" | "wave" | null;
+  provider: "kbz" | "wave" | "usdt" | "btc" | null;
+  cryptoAmount: string | null;
+  cryptoRate: string | null;
+  explorerUrl: string | null;
   txnRef: string;
   account: { tgId: number; username: string | null; firstName: string | null };
   video: {

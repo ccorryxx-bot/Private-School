@@ -162,8 +162,9 @@ const profileErr = ref("");
 const profileMsg = ref("");
 
 const payInfo = ref<PaymentInfo>({
-  kbzLabel: "",
-  kbzNumber: "",
+  btcAddress: "",
+  usdtAddress: "",
+  usdtRateMmk: 4500,
   waveLabel: "",
   waveNumber: "",
   instructions: "",
@@ -3261,31 +3262,17 @@ onUnmounted(() => {
       <h2 class="section-title">ငွေလွှဲ Top Up အချက်အလက်</h2>
       <form class="card" @submit.prevent="savePaymentSettings">
         <div class="field">
-          <label for="kbz-label">KBZPay အမည်</label>
-          <input
-            id="kbz-label"
-            v-model="payInfo.kbzLabel"
-            class="input"
-            type="text"
-            maxlength="64"
-            placeholder="KBZPay"
-            autocomplete="off"
-            :disabled="paySaving"
-          />
+          <label for="usdt-address">USDT address (BEP20)</label>
+          <input id="usdt-address" v-model="payInfo.usdtAddress" class="input" type="text" maxlength="128" placeholder="0x…" autocomplete="off" :disabled="paySaving" />
         </div>
-
         <div class="field">
-          <label for="kbz-number">KBZPay နံပါတ်</label>
-          <input
-            id="kbz-number"
-            v-model="payInfo.kbzNumber"
-            class="input"
-            type="text"
-            maxlength="64"
-            placeholder="09-xxxxxxxxx"
-            autocomplete="off"
-            :disabled="paySaving"
-          />
+          <label for="usdt-rate">USDT rate (MMK per 1 USDT)</label>
+          <input id="usdt-rate" v-model.number="payInfo.usdtRateMmk" class="input" type="number" min="100" max="100000" step="1" :disabled="paySaving" />
+          <p class="hint">4500 ဆိုရင် 1 USDT = 15 tokens</p>
+        </div>
+        <div class="field">
+          <label for="btc-address">BTC address</label>
+          <input id="btc-address" v-model="payInfo.btcAddress" class="input" type="text" maxlength="128" placeholder="bc1…" autocomplete="off" :disabled="paySaving" />
         </div>
 
         <div class="field">

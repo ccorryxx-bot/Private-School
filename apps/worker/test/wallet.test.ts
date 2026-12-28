@@ -61,7 +61,7 @@ async function createTopup(token: string | null, body: unknown, at = NOW): Promi
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify(
-        body && typeof body === "object" && !("provider" in body) ? { provider: "kbz", ...body } : body,
+        body && typeof body === "object" && !("provider" in body) ? { provider: "wave", ...body } : body,
       ),
     }),
     env,
@@ -165,7 +165,7 @@ describe("POST /api/topups", () => {
       new Request("https://api.test/api/topups", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ provider: "kbz", amountMmk: 5000, txnId: "1007" }),
+        body: JSON.stringify({ provider: "wave", amountMmk: 5000, txnId: "1007" }),
       }),
       env,
       NOW,
@@ -189,9 +189,9 @@ describe("POST /api/topups", () => {
     expect((await createTopup(token, { amountMmk: 1_000_000, txnId: "1005" }, NOW + 61)).status).toBe(201);
   });
 
-  it("rejects txn ids that are not plain numbers (KBZ Pay / Wave) with txn_digits_only", async () => {
+  it("rejects txn ids that are not plain numbers (Wave) with txn_digits_only", async () => {
     const token = await login();
-    for (const provider of ["kbz", "wave"]) {
+    for (const provider of ["wave"]) {
       for (const txnId of ["ab12", "has space", "12 34 56", "12-34-56", "TOP1234", "bad!chars#", "12a45", "١٢٣٤٥", "၁၂၃၄၅", "1234.5"]) {
         const res = await createTopup(token, { provider, amountMmk: 5000, txnId });
         expect(res.status, `${provider} ${txnId}`).toBe(400);
@@ -212,14 +212,14 @@ describe("POST /api/topups", () => {
     expect(db.row("SELECT COUNT(*) AS n FROM topups")?.n).toBe(0);
   });
 
-  it("accepts a digits-only txn id for both providers and trims surrounding whitespace", async () => {
+  it("accepts a digits-only Wave txn id, trims whitespace, and rejects kbz (D149)", async () => {
     const token = await login();
     expect((await createTopup(token, { provider: "wave", amountMmk: 5000, txnId: " \n 4455667788 \t" })).status).toBe(201);
     expect(db.row<{ txn_ref: string; provider: string }>("SELECT txn_ref, provider FROM topups")).toEqual({
       txn_ref: "4455667788",
       provider: "wave",
     });
-    expect((await createTopup(token, { provider: "kbz", amountMmk: 5000, txnId: "1".repeat(64) }, NOW + 61)).status).toBe(201);
+    expect((await createTopup(token, { provider: "kbz", amountMmk: 5000, txnId: "1".repeat(64) }, NOW + 61)).status).toBe(400);
   });
 
   it("rejects replays globally: same top-up txn, another user, and legacy entitlement txns", async () => {
@@ -372,8 +372,9 @@ describe("GET /api/wallet", () => {
     expect(empty.balanceMmk).toBe(0);
     expect(empty.latestTopup).toBeNull();
     expect(empty.paymentInfo).toEqual({
-      kbzLabel: "",
-      kbzNumber: "",
+      btcAddress: "bc1pkt0yasd7y5pyu895uhdhh7sw80r8mjpsc7e89yu4jxh5q5j83lrqhpfxj2",
+      usdtAddress: "0x57c3ec7df0439739463bbabc2f1f817f1cb93f50",
+      usdtRateMmk: 4500,
       waveLabel: "",
       waveNumber: "",
       instructions: "",
@@ -459,23 +460,25 @@ describe("/admin/settings/payment", () => {
   it("401s without a valid admin session", async () => {
     expect((await settings("GET", passwordEnv())).status).toBe(401);
     expect((await settings("GET", passwordEnv(), { token: "v1.forged.sig" })).status).toBe(401);
-    expect((await settings("PUT", passwordEnv(), { body: { kbzLabel: "KBZ" } })).status).toBe(401);
+    expect((await settings("PUT", passwordEnv(), { body: { waveLabel: "Wave" } })).status).toBe(401);
   });
 
   it("reads the seeded empty values and round-trips a dashboard save", async () => {
     const e = devEnv();
     const initial = (await (await settings("GET", e)).json()) as { paymentInfo: Record<string, string> };
     expect(initial.paymentInfo).toEqual({
-      kbzLabel: "",
-      kbzNumber: "",
+      btcAddress: "bc1pkt0yasd7y5pyu895uhdhh7sw80r8mjpsc7e89yu4jxh5q5j83lrqhpfxj2",
+      usdtAddress: "0x57c3ec7df0439739463bbabc2f1f817f1cb93f50",
+      usdtRateMmk: 4500,
       waveLabel: "",
       waveNumber: "",
       instructions: "",
     });
 
     const info = {
-      kbzLabel: "KBZPay · Kyaw",
-      kbzNumber: "09-777123456",
+      btcAddress: "bc1pkt0yasd7y5pyu895uhdhh7sw80r8mjpsc7e89yu4jxh5q5j83lrqhpfxj2",
+      usdtAddress: "0x57c3ec7df0439739463bbabc2f1f817f1cb93f50",
+      usdtRateMmk: 4600,
       waveLabel: "WavePay · Kyaw",
       waveNumber: "09-777654321",
       instructions: "ငွေလွှဲပြီးရင် txn id ထည့်ပါ",
@@ -495,31 +498,32 @@ describe("/admin/settings/payment", () => {
 
   it("validates caps and types, leaving stored values untouched on failure", async () => {
     const e = devEnv();
-    await settings("PUT", e, { body: { kbzLabel: "KBZPay" } });
+    await settings("PUT", e, { body: { waveLabel: "WavePay" } });
 
-    const tooLong = await settings("PUT", e, { body: { kbzLabel: "x".repeat(65) } });
+    const tooLong = await settings("PUT", e, { body: { waveLabel: "x".repeat(65) } });
     expect(tooLong.status).toBe(400);
     expect(await tooLong.json()).toEqual({ error: "bad_settings" });
 
-    const nonString = await settings("PUT", e, { body: { kbzNumber: 12345 } });
+    const nonString = await settings("PUT", e, { body: { waveNumber: 12345 } });
     expect(nonString.status).toBe(400);
     expect(await nonString.json()).toEqual({ error: "bad_settings" });
 
     const tooLongInstructions = await settings("PUT", e, { body: { instructions: "y".repeat(1001) } });
     expect(tooLongInstructions.status).toBe(400);
 
-    const reread = (await (await settings("GET", e)).json()) as { paymentInfo: { kbzLabel: string } };
-    expect(reread.paymentInfo.kbzLabel).toBe("KBZPay");
+    const reread = (await (await settings("GET", e)).json()) as { paymentInfo: { waveLabel: string } };
+    expect(reread.paymentInfo.waveLabel).toBe("WavePay");
   });
 
   it("trims values and stores missing fields as empty on a full-form save", async () => {
     const e = devEnv();
-    const res = await settings("PUT", e, { body: { kbzLabel: "  KBZPay  ", instructions: "  hi  " } });
+    const res = await settings("PUT", e, { body: { waveLabel: "  WavePay  ", instructions: "  hi  " } });
     expect(res.status).toBe(200);
-    expect(((await res.json()) as { paymentInfo: Record<string, string> }).paymentInfo).toEqual({
-      kbzLabel: "KBZPay",
-      kbzNumber: "",
-      waveLabel: "",
+    expect(((await res.json()) as { paymentInfo: Record<string, unknown> }).paymentInfo).toEqual({
+      btcAddress: "bc1pkt0yasd7y5pyu895uhdhh7sw80r8mjpsc7e89yu4jxh5q5j83lrqhpfxj2",
+      usdtAddress: "0x57c3ec7df0439739463bbabc2f1f817f1cb93f50",
+      usdtRateMmk: 4500,
+      waveLabel: "WavePay",
       waveNumber: "",
       instructions: "hi",
     });

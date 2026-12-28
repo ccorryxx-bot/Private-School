@@ -15,8 +15,8 @@ let api: FakeTgApi;
 beforeEach(() => {
   db = new SqliteD1();
   env = makeEnv(db);
-  db.exec("UPDATE settings SET value = 'KBZPay', updated_at = 1 WHERE key = 'kbz_label'");
-  db.exec("UPDATE settings SET value = '09-12345', updated_at = 1 WHERE key = 'kbz_number'");
+  db.exec("UPDATE settings SET value = 'WavePay', updated_at = 1 WHERE key = 'wave_label'");
+  db.exec("UPDATE settings SET value = '09-12345', updated_at = 1 WHERE key = 'wave_number'");
   media = env.MEDIA as unknown as FakeR2;
   api = new FakeTgApi();
 });
@@ -342,15 +342,16 @@ describe("GET /api/videos catalog", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       balanceMmk: number;
-      paymentInfo: { kbzLabel: string; kbzNumber: string; waveLabel: string; waveNumber: string; instructions: string };
+      paymentInfo: { btcAddress: string; usdtAddress: string; usdtRateMmk: number; waveLabel: string; waveNumber: string; instructions: string };
       videos: Array<Record<string, unknown>>;
     };
     expect(body.balanceMmk).toBe(0);
     expect(body.paymentInfo).toEqual({
-      kbzLabel: "KBZPay",
-      kbzNumber: "09-12345",
-      waveLabel: "",
-      waveNumber: "",
+      btcAddress: "bc1pkt0yasd7y5pyu895uhdhh7sw80r8mjpsc7e89yu4jxh5q5j83lrqhpfxj2",
+      usdtAddress: "0x57c3ec7df0439739463bbabc2f1f817f1cb93f50",
+      usdtRateMmk: 4500,
+      waveLabel: "WavePay",
+      waveNumber: "09-12345",
       instructions: "",
     });
     expect(body.videos.map((v) => v.id)).toEqual(["v3", "v2", "v1"]);

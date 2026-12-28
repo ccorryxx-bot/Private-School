@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import kbzLogo from "../assets/pay/kbz.webp";
+import btcLogo from "../assets/pay/btc.webp";
+import usdtLogo from "../assets/pay/usdt.webp";
 import waveLogo from "../assets/pay/wave.webp";
 import starsLogo from "../assets/pay/stars.webp";
 
@@ -20,7 +21,7 @@ const BADGES = [
       </li>
     </ul>
     <div class="pays" aria-label="Accepted payments">
-      <img :src="kbzLogo" alt="KBZ Pay" /><img :src="waveLogo" alt="Wave Money" /><img :src="starsLogo" alt="Telegram Stars" />
+      <img :src="usdtLogo" alt="USDT" /><img :src="btcLogo" alt="Bitcoin" /><img :src="waveLogo" alt="Wave Money" /><img :src="starsLogo" alt="Telegram Stars" />
     </div>
   </div>
 </template>

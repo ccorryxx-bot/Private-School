@@ -68,7 +68,7 @@ describe("ticket show", () => {
   it("cannot be bought with MMK directly or with Stars", async () => {
     const id = await published();
     const t = await user();
-    const mmk = await call("POST", "/api/topups", t, { provider: "kbz", txnId: "123456", videoId: id });
+    const mmk = await call("POST", "/api/topups", t, { provider: "wave", txnId: "123456", videoId: id });
     expect(await mmk.json()).toMatchObject({ error: "tokens_only" });
     const stars = await call("POST", "/api/stars/orders", t, { videoId: id });
     expect(await stars.json()).toMatchObject({ error: "tokens_only" });

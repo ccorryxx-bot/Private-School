@@ -73,6 +73,8 @@ const ROW: PendingTopupRow = {
   txn_ref: "1234567890",
   created_at: NOW,
   provider: "wave",
+  crypto_amount: null,
+  crypto_rate: null,
   video_id: "v1",
   video_title: "twesr",
   label: "classic",
@@ -102,7 +104,7 @@ describe("payment notice format", () => {
   it("a wallet top-up keeps the header and drops the video lines", () => {
     const text = formatTopupNotice({ ...ROW, video_id: null, video_title: null, label: null, provider: "kbz" });
     expect(text.split("\n").slice(0, 3)).toEqual(["Payment Request Received!", "", "Top-up #1"]);
-    expect(text).toContain("Provider: KBZ Pay");
+    expect(text).toContain("Provider: KBZ Pay (legacy)");
     expect(text).not.toContain("Video:");
     expect(text).not.toContain("Tier:");
   });

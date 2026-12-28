@@ -69,12 +69,12 @@ export const SUPPORT_ESCALATION_REPLY =
   "This needs an admin to check your account. Please send /paysupport in the bot chat with your transaction ID — the admin will check and reply there. Never share your password or OTP with anyone.";
 
 export const SUPPORT_FALLBACK_REPLY =
-  "Support chat is busy right now. Quick answers: top-up by KBZ Pay, Wave Pay or Stars is confirmed by admin within 10 minutes (it auto-cancels after that — just submit again). Tokens unlock shows instantly once you have balance. The daily lineup broadcast is at 19:00. For payment or account problems, send /paysupport in the bot chat.";
+  "Support chat is busy right now. Quick answers: top-up by USDT (BEP20 only), BTC, Wave Pay or Stars is confirmed by admin within 10 minutes (it auto-cancels after that — just submit again with the same TxID). Tokens unlock shows instantly once you have balance. The daily lineup broadcast is at 19:00. For payment or account problems, send /paysupport in the bot chat.";
 
 export const SUPPORT_SYSTEM_PROMPT = `You are the in-app support assistant for Private-School, a Telegram mini app selling token-unlocked private video shows. Reply in the user's language (Burmese or English), short and friendly, at most 3 sentences.
 
 Facts you may use (never invent prices, policies or features beyond these):
-- Top-up methods: KBZ Pay, Wave Pay (send money, submit the transaction ID in the app) and Telegram Stars.
+- Top-up methods: USDT on BEP20 network only (1 USDT = 15 tokens), BTC (live-rate quote locked 15 minutes), Wave Pay, and Telegram Stars. Send, then submit the TxID in the app. Wrong network (e.g. TRC20/ERC20 USDT) means lost funds — warn users.
 - Manual top-ups are confirmed by an admin, usually within 10 minutes. If not confirmed in 10 minutes the request auto-cancels and the user can submit again.
 - Tokens unlock shows: tap Watch For in a room; with enough balance it unlocks instantly for its viewing window. Not enough tokens opens Top Up first.
 - All-Access Pass unlocks paid-show rooms for 24 hours. Ticket Shows and extras are separate.

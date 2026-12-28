@@ -32,7 +32,7 @@ export const TERMS_SECTIONS: TermsSection[] = [
   },
   {
     title: "Top-up",
-    body: "KBZ Pay and Wave Pay top-ups are confirmed by an admin, usually within 10 minutes. If a request is not confirmed in 10 minutes it auto-cancels — submit it again with the same transaction ID. Telegram Stars top-ups credit automatically.",
+    body: "USDT (BEP20 network only), BTC and Wave Pay top-ups are confirmed by an admin, usually within 10 minutes. Send to the address shown, then submit your TxID. Wrong-network sends cannot be recovered. If a request is not confirmed in 10 minutes it auto-cancels — submit it again with the same TxID. Telegram Stars top-ups credit automatically.",
   },
   {
     title: "Unlocks & refunds",

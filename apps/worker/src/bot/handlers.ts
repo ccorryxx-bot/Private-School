@@ -98,7 +98,7 @@ export async function notifyAdminsPending(api: TgApi, p: PendingRow): Promise<vo
   }
 }
 
-const PROVIDER_NAME = { kbz: "KBZ Pay", wave: "Wave Money" } as const;
+const PROVIDER_NAME = { kbz: "KBZ Pay (legacy)", wave: "Wave Money", usdt: "USDT (BEP20)", btc: "BTC" } as const;
 const LABEL_NAME = { "ai-generation": "AI Generation", classic: "Classic", honors: "Honors" } as const;
 
 /** "tst ac {@testing_IsR} (9133071497)"; the name and {@username} parts are skipped when unknown. */
@@ -115,6 +115,10 @@ export function formatPendingTopup(t: PendingTopupRow): string {
     `Txn: ${t.txn_ref}`,
     `Amount: ${t.amount_mmk} MMK`,
   ];
+  if (t.crypto_amount) {
+    lines.push(`Expected: ${t.crypto_amount} ${t.provider === "btc" ? "BTC" : "USDT"}`);
+    lines.push(t.provider === "btc" ? `Check: https://mempool.space/tx/${t.txn_ref}` : `Check: https://bscscan.com/tx/${t.txn_ref}`);
+  }
   if (t.video_id) {
     const tier = t.label ? (LABEL_NAME[t.label as keyof typeof LABEL_NAME] ?? t.label) : "-";
     lines.push(`Video: ${t.video_title ?? t.video_id}`, `Tier: ${tier}`);

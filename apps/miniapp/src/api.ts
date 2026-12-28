@@ -34,8 +34,9 @@ export interface PublicUser {
 
 /** Payment method info from DB settings (owner edits via admin dashboard). */
 export interface PaymentInfo {
-  kbzLabel: string;
-  kbzNumber: string;
+  btcAddress: string;
+  usdtAddress: string;
+  usdtRateMmk: number;
   waveLabel: string;
   waveNumber: string;
   instructions: string;
@@ -471,7 +472,7 @@ export function submitBuy(
   });
 }
 
-export type TopupProvider = "kbz" | "wave";
+export type TopupProvider = "wave" | "usdt" | "btc";
 
 /** D123 First Top-Up Bonus eligibility (server-decided). */
 export interface FirstBonusInfo {
@@ -522,12 +523,29 @@ export interface WalletInfo {
 export function createTopup(input: {
   provider: TopupProvider;
   txnId: string;
-  amountMmk: number;
+  amountMmk?: number;
+  /** D149 crypto: token package; Worker derives amounts. BTC needs quoteId. */
+  tokens?: number;
+  quoteId?: string;
 }): Promise<{ topupId: number; status: string; amountMmk: number; balanceMmk: number; expiresAt: number }> {
   return apiJson("/api/topups", {
     method: "POST",
     body: JSON.stringify(input),
   });
+}
+
+export interface BtcQuote {
+  quoteId: string;
+  tokens: number;
+  amountBtc: string;
+  rateUsd: number;
+  address: string;
+  expiresAt: number;
+}
+
+/** D149: 15-minute locked BTC quote for a token package. */
+export function fetchBtcQuote(tokens: number): Promise<BtcQuote> {
+  return apiJson("/api/topups/btc-quote", { method: "POST", body: JSON.stringify({ tokens }) });
 }
 
 export function fetchTopupState(topupId: number): Promise<TopupStateInfo> {

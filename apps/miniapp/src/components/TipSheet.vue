@@ -2,7 +2,7 @@
 /**
  * D93 in-room tip bottom sheet (option A). Amount first; if the balance
  * cannot cover it, the payment step slides in inside the same sheet —
- * KPay / Wave with transfer number + txn box, or Telegram Stars — so
+ * USDT (BEP20) / Wave with address/number + txn box, or Telegram Stars — so
  * buying tokens never pulls the user out of the room to the token page.
  */
 import { computed, onUnmounted, ref } from "vue";
@@ -19,7 +19,7 @@ import {
 } from "../api";
 import { balanceTokens, TOKEN_MMK } from "../lib/tokens";
 import { hapticError, hapticSuccess } from "../telegram";
-import kbzLogo from "../assets/pay/kbz.webp";
+import usdtLogo from "../assets/pay/usdt.webp";
 import waveLogo from "../assets/pay/wave.webp";
 import starsLogo from "../assets/pay/stars.webp";
 
@@ -49,7 +49,7 @@ const PRESETS = [20, 50, 100, 200, 300, 500];
 const amount = ref(20);
 const custom = ref("20");
 const step = ref<1 | 2>(1);
-const method = ref<TopupProvider | "stars">(props.manualPay ? "kbz" : "stars");
+const method = ref<TopupProvider | "stars">(props.manualPay ? "usdt" : "stars");
 const txnId = ref("");
 const busy = ref(false);
 const note = ref("");
@@ -60,10 +60,10 @@ const balanceTk = computed(() => Math.floor(props.balanceMmk / TOKEN_MMK));
 const canTip = computed(() => balanceTk.value >= amount.value);
 const amountMmk = computed(() => amount.value * TOKEN_MMK);
 const payNumber = computed(() =>
-  method.value === "kbz" ? props.paymentInfo.kbzNumber : props.paymentInfo.waveNumber,
+  method.value === "usdt" ? props.paymentInfo.usdtAddress : props.paymentInfo.waveNumber,
 );
 const payLabel = computed(() =>
-  method.value === "kbz" ? props.paymentInfo.kbzLabel : props.paymentInfo.waveLabel,
+  method.value === "usdt" ? "USDT · BEP20 only" : props.paymentInfo.waveLabel,
 );
 
 function pick(n: number): void {
@@ -115,15 +115,16 @@ function onStarsPaid(state: PaidState): void {
 async function submitBuy(): Promise<void> {
   if (busy.value || method.value === "stars") return;
   const txn = txnId.value.trim();
-  if (!/^\d+$/.test(txn)) {
-    note.value = "Numbers only";
+  const txnOk = method.value === "usdt" ? /^0x[0-9a-fA-F]{64}$/.test(txn) : /^\d+$/.test(txn);
+  if (!txnOk) {
+    note.value = method.value === "usdt" ? "Enter the full BEP20 TxID (0x…)" : "Numbers only";
     hapticError();
     return;
   }
   busy.value = true;
   note.value = "";
   try {
-    const res = await createTopup({ provider: method.value, txnId: txn, amountMmk: amountMmk.value });
+    const res = await createTopup({ provider: method.value, txnId: txn, amountMmk: amountMmk.value, tokens: amount.value });
     note.value = "Payment received. Checking…";
     pollTimer = window.setInterval(async () => {
       try {
@@ -199,8 +200,8 @@ onUnmounted(() => window.clearInterval(pollTimer));
         <div class="tip-step2">
           <p class="tip-q">Pay {{ amountMmk.toLocaleString("en-US") }} MMK · {{ amount }} tk</p>
           <div v-if="manualPay" class="tip-methods">
-            <button type="button" class="tip-method" :class="{ on: method === 'kbz' }" @click="method = 'kbz'">
-              <img v-if="!logoErr.kbz" :src="kbzLogo" alt="" @error="logoErr.kbz = true" /><span v-else>💙</span> KPay
+            <button type="button" class="tip-method" :class="{ on: method === 'usdt' }" @click="method = 'usdt'">
+              <img v-if="!logoErr.usdt" :src="usdtLogo" alt="" @error="logoErr.usdt = true" /><span v-else>₮</span> USDT
             </button>
             <button type="button" class="tip-method" :class="{ on: method === 'wave' }" @click="method = 'wave'">
               <img v-if="!logoErr.wave" :src="waveLogo" alt="" @error="logoErr.wave = true" /><span v-else>💛</span> Wave
@@ -214,7 +215,8 @@ onUnmounted(() => window.clearInterval(pollTimer));
           </template>
           <template v-else>
             <p class="tip-number">{{ payLabel }} · {{ payNumber }}</p>
-            <input v-model="txnId" class="tip-txn" type="text" inputmode="numeric" placeholder="Transaction ID ထည့်ပါ" />
+            <p v-if="method === 'usdt'" class="note">Send {{ ((amount * 300) / (paymentInfo.usdtRateMmk || 4500)).toFixed(4).replace(/0+$/, "").replace(/\.$/, "") }} USDT · BEP20 only — wrong network = lost funds</p>
+            <input v-model="txnId" class="tip-txn" type="text" inputmode="text" :placeholder="method === 'usdt' ? 'BEP20 TxID (0x…) ထည့်ပါ' : 'Transaction ID ထည့်ပါ'" />
             <p v-if="note" class="tip-note">{{ note }}</p>
             <button type="button" class="tip-cta" :disabled="busy" @click="submitBuy">
               Confirm · {{ amount }} tk
