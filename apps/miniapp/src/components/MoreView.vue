@@ -5,7 +5,7 @@ import TokenCoin from "./TokenCoin.vue";
 import { fetchMoreLive, type MoreLiveModel } from "../api";
 import { balanceTokens } from "../lib/tokens";
 import { MORE_PLAYER_ORIGIN, fallbackGradient, formatViewers, initialOf, morePlayerUrl } from "../lib/moreLive";
-import { attemptMoreFullscreen } from "../lib/moreFullscreen";
+import { attemptMoreFullscreen, shouldRotateMoreStage } from "../lib/moreFullscreen";
 import {
   enterTelegramFullscreen,
   exitTelegramFullscreen,
@@ -27,7 +27,11 @@ import {
  * frame. A failed refresh keeps the last good grid; a failed first load
  * shows an honest retry, never fake models. D137: fullscreen expand on
  * the room (owner ask) — layered Telegram/element/widget attempts, see
- * lib/moreFullscreen.ts; which layer wins is verify-on-device.
+ * lib/moreFullscreen.ts; which layer wins is verify-on-device. D138:
+ * portrait fullscreen rotated the UI but not the video (cross-origin
+ * widget letterboxes 16:9 in a portrait box; orientation lock did not
+ * take), so the stage itself rotates 90° in portrait fullscreen and
+ * the video fills the physical screen; un-rotates live on resize.
  */
 defineProps<{ balanceMmk: number }>();
 const emit = defineEmits<{ topup: []; authExpired: []; room: [open: boolean] }>();
@@ -80,6 +84,8 @@ onMounted(() => {
   window.addEventListener("message", onPlayerMessage);
   document.addEventListener("fullscreenchange", syncFullscreen);
   document.addEventListener("webkitfullscreenchange", syncFullscreen);
+  window.addEventListener("resize", updateViewport);
+  window.addEventListener("orientationchange", updateViewport);
 });
 onBeforeUnmount(() => {
   if (timer !== null) window.clearInterval(timer);
@@ -88,6 +94,8 @@ onBeforeUnmount(() => {
   window.removeEventListener("message", onPlayerMessage);
   document.removeEventListener("fullscreenchange", syncFullscreen);
   document.removeEventListener("webkitfullscreenchange", syncFullscreen);
+  window.removeEventListener("resize", updateViewport);
+  window.removeEventListener("orientationchange", updateViewport);
   exitMoreFullscreen();
   if (selected.value) emit("room", false);
 });
@@ -154,6 +162,15 @@ const playerWrap = ref<HTMLElement | null>(null);
 const playerFrame = ref<HTMLIFrameElement | null>(null);
 const isFullscreen = ref(false);
 const fsHint = ref(false);
+/** Live viewport size — drives D138 stage rotation in portrait fullscreen. */
+const viewport = ref({ w: window.innerWidth, h: window.innerHeight });
+const stageRotated = computed(() =>
+  shouldRotateMoreStage(isFullscreen.value, viewport.value.w, viewport.value.h),
+);
+
+function updateViewport(): void {
+  viewport.value = { w: window.innerWidth, h: window.innerHeight };
+}
 let tgFullscreenEntered = false;
 let fsHintTimer: number | null = null;
 
@@ -164,6 +181,7 @@ type FsDocument = Document & {
 };
 
 function syncFullscreen(): void {
+  updateViewport();
   const d = document as FsDocument;
   const active = d.fullscreenElement ?? d.webkitFullscreenElement ?? null;
   if (active) {
@@ -244,6 +262,10 @@ async function toggleFullscreen(): Promise<void> {
   }
   isFullscreen.value = true;
   fsHint.value = false;
+  updateViewport();
+  // Fullscreen transition may resize after this tick; resize listener
+  // covers it, this covers WebViews that resize without firing resize.
+  window.setTimeout(updateViewport, 350);
 }
 
 /** Leave every fullscreen layer we may have entered; safe to call anytime. */
@@ -315,7 +337,8 @@ function showPreview(model: MoreLiveModel): boolean {
         </button>
       </header>
 
-      <div ref="playerWrap" class="player-wrap">
+      <div ref="playerWrap" class="player-wrap" :class="{ 'fs-active': isFullscreen }">
+        <div class="player-stage" :class="{ rotated: stageRotated }">
         <iframe
           v-if="playerUrl"
           ref="playerFrame"
@@ -327,6 +350,11 @@ function showPreview(model: MoreLiveModel): boolean {
           allowfullscreen
           referrerpolicy="strict-origin-when-cross-origin"
         />
+        <div v-if="!playerReady && !playerStuck" class="player-loading" aria-busy="true">
+          <span class="player-spinner" />
+          <span>Loading live room…</span>
+        </div>
+        </div>
         <button
           v-if="isFullscreen"
           type="button"
@@ -338,10 +366,6 @@ function showPreview(model: MoreLiveModel): boolean {
             <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
           </svg>
         </button>
-        <div v-if="!playerReady && !playerStuck" class="player-loading" aria-busy="true">
-          <span class="player-spinner" />
-          <span>Loading live room…</span>
-        </div>
       </div>
 
       <p v-if="fsHint" class="player-stuck">
@@ -734,11 +758,48 @@ function showPreview(model: MoreLiveModel): boolean {
   background: #000;
 }
 
+/* D138: whichever layer won (Telegram-only included), the wrap becomes a
+   fixed full-viewport black stage host — no aspect cap anywhere. The
+   cross-origin widget letterboxes its 16:9 video inside the iframe box,
+   so the box itself must be landscape-shaped for the video to fill. */
+.player-wrap.fs-active {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  aspect-ratio: auto;
+  width: 100vw;
+  width: 100dvw;
+  height: 100vh;
+  height: 100dvh;
+  border-radius: 0;
+  background: #000;
+}
+
+.player-stage {
+  position: absolute;
+  inset: 0;
+}
+
+/* Portrait fullscreen (orientation lock did not take): rotate the stage
+   90° so it is viewport-height wide / viewport-width tall; the widget
+   then lays its video out landscape and it fills the physical screen
+   sideways. Exit button stays outside the stage, unrotated, reachable. */
+.player-stage.rotated {
+  inset: auto;
+  left: 50%;
+  top: 50%;
+  width: 100vh;
+  width: 100dvh;
+  height: 100vw;
+  height: 100dvw;
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+
 .fs-exit {
   position: absolute;
   top: 12px;
   right: 12px;
-  z-index: 2;
+  z-index: 3;
   display: flex;
   align-items: center;
   justify-content: center;

@@ -76,3 +76,23 @@ function safeLock(deps: MoreFullscreenDeps): void {
     // Orientation lock is best-effort; fullscreen already happened.
   }
 }
+
+/**
+ * D138: should the player stage rotate 90 degrees? The widget iframe is
+ * cross-origin, so its internal <video> letterboxes 16:9 inside whatever
+ * box we give it — in a portrait fullscreen box the video stays screen-
+ * width with black bars (owner on-device: "UI expanded, video normal").
+ * Orientation lock does not reliably take in Telegram's Android WebView,
+ * so when fullscreen is active and the viewport is still portrait we
+ * rotate the stage ourselves: stage becomes viewport-height wide and
+ * viewport-width tall, turned sideways, and the 16:9 video fills the
+ * physical screen. Landscape viewport (lock worked / phone rotated)
+ * needs no rotation; not fullscreen never rotates.
+ */
+export function shouldRotateMoreStage(
+  isFullscreen: boolean,
+  viewportWidth: number,
+  viewportHeight: number,
+): boolean {
+  return isFullscreen && viewportHeight > viewportWidth;
+}

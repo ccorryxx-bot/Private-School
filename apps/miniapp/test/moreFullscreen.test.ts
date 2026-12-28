@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { attemptMoreFullscreen, type MoreFullscreenDeps } from "../src/lib/moreFullscreen";
+import {
+  attemptMoreFullscreen,
+  shouldRotateMoreStage,
+  type MoreFullscreenDeps,
+} from "../src/lib/moreFullscreen";
 
 function deps(over: Partial<MoreFullscreenDeps> = {}): MoreFullscreenDeps {
   return {
@@ -63,5 +67,24 @@ describe("attemptMoreFullscreen (D137 layer order)", () => {
       }),
     });
     await expect(attemptMoreFullscreen(d)).resolves.toMatchObject({ layer: "element" });
+  });
+});
+
+describe("shouldRotateMoreStage (D138 portrait fullscreen rotation)", () => {
+  it("rotates in portrait fullscreen so the 16:9 video fills the screen", () => {
+    expect(shouldRotateMoreStage(true, 390, 844)).toBe(true);
+  });
+
+  it("does not rotate in landscape fullscreen (lock worked / phone turned)", () => {
+    expect(shouldRotateMoreStage(true, 844, 390)).toBe(false);
+  });
+
+  it("never rotates outside fullscreen, whatever the viewport", () => {
+    expect(shouldRotateMoreStage(false, 390, 844)).toBe(false);
+    expect(shouldRotateMoreStage(false, 844, 390)).toBe(false);
+  });
+
+  it("square viewport does not rotate", () => {
+    expect(shouldRotateMoreStage(true, 600, 600)).toBe(false);
   });
 });
