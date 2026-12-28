@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { SUPPORT_CHIPS, TERMS_SECTIONS, capSupportHistory, type SupportTurn } from "../src/lib/support";
+import {
+  SUPPORT_CHIPS,
+  TERMS_SECTIONS,
+  capSupportHistory,
+  supportSheetViewport,
+  type SupportTurn,
+} from "../src/lib/support";
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
@@ -34,7 +40,41 @@ describe("support FAB + terms (D143)", () => {
     expect(fab).toContain("sendSupportChat(message, history)");
     expect(fab).toContain("SUPPORT_CHIPS");
     // Sheet closes via backdrop self-click and close button.
-    expect(fab).toContain("@click.self=\"open = false\"");
+    expect(fab).toContain("@click.self=\"closeSheet\"");
     expect(read("../src/api.ts")).toContain('"/api/support/chat"');
+  });
+
+  it("D144: full-height keyboard-safe sheet + background scroll lock", () => {
+    // Visual viewport shrinks under the keyboard; sheet follows it.
+    expect(supportSheetViewport({ height: 420, offsetTop: 0 }, 800)).toEqual({
+      height: 420,
+      offsetTop: 0,
+    });
+    expect(supportSheetViewport({ height: 420, offsetTop: 24 }, 800).offsetTop).toBe(24);
+    expect(supportSheetViewport(null, 800)).toEqual({ height: 800, offsetTop: 0 });
+    expect(supportSheetViewport({ height: 0, offsetTop: -5 }, 800)).toEqual({
+      height: 800,
+      offsetTop: 0,
+    });
+
+    const fab = read("../src/components/SupportFab.vue");
+    // Full-height top-anchored sheet, input pinned by flex column.
+    expect(fab).toContain("height: 100dvh");
+    expect(fab).toContain("visualViewport");
+    expect(fab).toContain(":style=\"sheetStyle\"");
+    expect(fab).toContain("env(safe-area-inset-top");
+    expect(fab).toContain(".support-list {\n  flex: 1;");
+    expect(fab).toContain(".support-form {\n  flex: none;");
+    // Background scroll locks while open, restores on close/unmount.
+    expect(fab).toContain('classList.toggle("support-scroll-lock", lock)');
+    expect(fab).toContain(":global(html.support-scroll-lock)");
+    expect(fab).toContain("onBeforeUnmount");
+    expect(fab).toContain("@touchmove.prevent");
+    expect(fab).toContain("@touchmove.stop");
+    // FAB hides while sheet open; X exits.
+    expect(fab).toContain('<div v-if="!open" class="support-fab-wrap">');
+    expect(fab).toContain('aria-label="Close support" @click="closeSheet"');
+    // Current ? FAB kept (icon redesign pending owner mockup choice).
+    expect(fab).toContain("support-fab-q");
   });
 });

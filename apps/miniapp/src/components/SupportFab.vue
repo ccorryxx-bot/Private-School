@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { nextTick, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { sendSupportChat } from "../api";
 import {
   SUPPORT_CHIPS,
   SUPPORT_GREETING,
   TERMS_SECTIONS,
   capSupportHistory,
+  supportSheetViewport,
   type SupportTurn,
 } from "../lib/support";
 import { hapticError } from "../telegram";
@@ -15,6 +16,10 @@ import { hapticError } from "../telegram";
  * nav, Lounge top-level only (mounted by LoungeView). Tap opens the support
  * chat sheet (mockup B sheet) with Terms inside. Chat is Workers AI on the
  * Worker; this component keeps turns in memory only.
+ *
+ * D144: sheet is full-height and sized to the visual viewport so the input
+ * stays above the keyboard (Telegram Android keeps 100dvh full-height under
+ * the keyboard); background scroll locks while open, X exits.
  */
 const open = ref(false);
 const showTerms = ref(false);
@@ -22,6 +27,58 @@ const sending = ref(false);
 const draft = ref("");
 const turns = ref<SupportTurn[]>([{ role: "assistant", content: SUPPORT_GREETING }]);
 const listEl = ref<HTMLElement | null>(null);
+const vvHeight = ref<number | null>(null);
+const vvOffsetTop = ref(0);
+
+const sheetStyle = computed(() => {
+  const vp = supportSheetViewport(
+    vvHeight.value === null ? null : { height: vvHeight.value, offsetTop: vvOffsetTop.value },
+    typeof window === "undefined" ? 0 : window.innerHeight,
+  );
+  return {
+    height: vp.height > 0 ? `${vp.height}px` : "100dvh",
+    transform: vp.offsetTop > 0 ? `translateY(${vp.offsetTop}px)` : undefined,
+  };
+});
+
+function syncViewport(): void {
+  const vv = window.visualViewport;
+  vvHeight.value = vv ? vv.height : null;
+  vvOffsetTop.value = vv ? vv.offsetTop : 0;
+  void scrollDown();
+}
+
+function lockBackgroundScroll(lock: boolean): void {
+  document.documentElement.classList.toggle("support-scroll-lock", lock);
+  document.body.classList.toggle("support-scroll-lock", lock);
+}
+
+watch(open, (isOpen) => {
+  lockBackgroundScroll(isOpen);
+  const vv = window.visualViewport;
+  if (isOpen) {
+    syncViewport();
+    vv?.addEventListener("resize", syncViewport);
+    vv?.addEventListener("scroll", syncViewport);
+    void scrollDown();
+  } else {
+    vv?.removeEventListener("resize", syncViewport);
+    vv?.removeEventListener("scroll", syncViewport);
+    vvHeight.value = null;
+    vvOffsetTop.value = 0;
+  }
+});
+
+onBeforeUnmount(() => {
+  lockBackgroundScroll(false);
+  const vv = window.visualViewport;
+  vv?.removeEventListener("resize", syncViewport);
+  vv?.removeEventListener("scroll", syncViewport);
+});
+
+function closeSheet(): void {
+  open.value = false;
+}
 
 async function scrollDown(): Promise<void> {
   await nextTick();
@@ -53,24 +110,24 @@ async function send(text: string): Promise<void> {
 </script>
 
 <template>
-  <div class="support-fab-wrap">
+  <div v-if="!open" class="support-fab-wrap">
     <button type="button" class="support-fab" aria-label="Support" @click="open = true">
       <span class="support-fab-q" aria-hidden="true">?</span>
     </button>
     <span class="support-fab-label">Support</span>
   </div>
 
-  <div v-if="open" class="support-backdrop" @click.self="open = false">
-    <div class="support-sheet" role="dialog" aria-label="Support">
+  <div v-if="open" class="support-backdrop" @click.self="closeSheet" @touchmove.prevent>
+    <div class="support-sheet" role="dialog" aria-label="Support" :style="sheetStyle">
       <div class="support-head">
         <h2>Support</h2>
         <button type="button" class="support-terms-link" @click="showTerms = !showTerms">
           {{ showTerms ? "Chat" : "Terms" }}
         </button>
-        <button type="button" class="support-close" aria-label="Close support" @click="open = false">✕</button>
+        <button type="button" class="support-close" aria-label="Close support" @click="closeSheet">✕</button>
       </div>
 
-      <div v-if="showTerms" class="support-terms">
+      <div v-if="showTerms" class="support-terms" @touchmove.stop>
         <h3>Terms &amp; Refunds</h3>
         <section v-for="s in TERMS_SECTIONS" :key="s.title">
           <h4>{{ s.title }}</h4>
@@ -79,7 +136,7 @@ async function send(text: string): Promise<void> {
       </div>
 
       <template v-else>
-        <div ref="listEl" class="support-list">
+        <div ref="listEl" class="support-list" @touchmove.stop>
           <div
             v-for="(t, i) in turns"
             :key="i"
@@ -160,18 +217,21 @@ async function send(text: string): Promise<void> {
   inset: 0;
   z-index: 60;
   background: rgba(0, 0, 0, 0.62);
-  display: flex;
-  align-items: flex-end;
+  overscroll-behavior: none;
+  touch-action: none;
 }
 .support-sheet {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
   width: 100%;
-  max-height: 82dvh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   background: #171221;
-  border-top: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 24px 24px 0 0;
-  padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  padding: calc(12px + env(safe-area-inset-top, 0px) + var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px))
+    16px calc(12px + env(safe-area-inset-bottom, 0px));
   animation: support-up 220ms ease-out;
 }
 @keyframes support-up {
@@ -181,6 +241,7 @@ async function send(text: string): Promise<void> {
   }
 }
 .support-head {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -212,12 +273,15 @@ async function send(text: string): Promise<void> {
   cursor: pointer;
 }
 .support-list {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   display: flex;
   flex-direction: column;
   gap: 10px;
   padding: 14px 2px;
-  min-height: 180px;
 }
 .support-msg {
   max-width: 82%;
@@ -241,6 +305,7 @@ async function send(text: string): Promise<void> {
   border-bottom-right-radius: 6px;
 }
 .support-chips {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -259,6 +324,7 @@ async function send(text: string): Promise<void> {
   cursor: pointer;
 }
 .support-form {
+  flex: none;
   display: flex;
   gap: 10px;
 }
@@ -289,7 +355,11 @@ async function send(text: string): Promise<void> {
   opacity: 0.45;
 }
 .support-terms {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 8px 2px 4px;
   color: rgba(255, 255, 255, 0.88);
 }
@@ -307,6 +377,11 @@ async function send(text: string): Promise<void> {
   margin: 0;
   font-size: 14.5px;
   line-height: 1.55;
+}
+:global(html.support-scroll-lock),
+:global(body.support-scroll-lock) {
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .support-sheet {

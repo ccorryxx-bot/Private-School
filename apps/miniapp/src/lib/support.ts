@@ -47,3 +47,27 @@ export const TERMS_SECTIONS: TermsSection[] = [
     body: "Chat here for quick answers any time. For payment or account problems, send /paysupport in the bot chat and an admin will check. Never share your password or OTP — we will never ask for them.",
   },
 ];
+
+/**
+ * D144 keyboard-safe sheet sizing. Telegram Android keeps the layout
+ * viewport full-height when the keyboard opens, so 100dvh alone leaves the
+ * input under the keyboard. The visual viewport shrinks instead: size the
+ * sheet to it and shift by its offset so header/input stay visible.
+ */
+export interface SupportViewport {
+  height: number;
+  offsetTop: number;
+}
+
+export function supportSheetViewport(
+  vv: { height: number; offsetTop: number } | null | undefined,
+  fallbackHeight: number,
+): SupportViewport {
+  if (!vv || !Number.isFinite(vv.height) || vv.height <= 0) {
+    return { height: Math.max(0, fallbackHeight), offsetTop: 0 };
+  }
+  return {
+    height: Math.min(vv.height, Math.max(fallbackHeight, vv.height)),
+    offsetTop: Math.max(0, Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0),
+  };
+}
