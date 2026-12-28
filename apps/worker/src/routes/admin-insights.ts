@@ -1,5 +1,6 @@
 import type { Env } from "../env";
 import { requireAdmin } from "../lib/admin-auth";
+import { mainBotId } from "../lib/bots";
 import { CLIENT_EVENT_NAMES } from "../lib/client-events";
 import { HttpError, json } from "../lib/http";
 import { yangonDayStart } from "../lib/showtime";
@@ -482,6 +483,20 @@ interface BotStatsUserRow {
   balance_mmk: number;
   age_confirmed: number;
   payer: number;
+  first_bot_id: number | null;
+  via_username: string | null;
+}
+interface BotAggRow {
+  first_bot_id: number | null;
+  total: number;
+  joined_today: number;
+  payers: number;
+  last_join_at: number | null;
+}
+interface BotRegRow {
+  bot_id: number;
+  username: string;
+  status: string;
 }
 
 const BOT_STATS_LIMIT = 100;
@@ -494,15 +509,24 @@ const PAYER_EXISTS = `(
 )`;
 
 /**
- * GET /admin/bot-stats?q= — D156 Bot Stats tab: user counts (total, joined
- * today Asia/Yangon, 7d, 30d, payers, age-confirmed) + latest 100 joined
- * with join times. Search filters the recent list only, never the counts.
+ * GET /admin/bot-stats?q=&bot= — D156 Bot Stats tab + D157 per-bot split:
+ * user counts (total, joined today Asia/Yangon, 7d, 30d, payers,
+ * age-confirmed), latest 100 joined with join times, and bots[] attributing
+ * each user to the bot they FIRST arrived through (users.first_bot_id):
+ * main bot + every registered extra bot + an unknown bucket (NULL or an
+ * unregistered id). Search/bot filter the recent list only, never counts.
+ * Third-party bots' /start cannot be tracked (their webhook is not ours);
+ * their users appear once they open the mini app (initData bot id).
  */
 export async function handleAdminBotStats(req: Request, env: Env, now: number): Promise<Response> {
   await requireAdmin(req, env, now);
   const url = new URL(req.url);
   const qRaw = (url.searchParams.get("q") ?? "").trim().replace(/^@/, "");
   if (qRaw.length > 50) throw new HttpError(400, "bad_q");
+  const botRaw = (url.searchParams.get("bot") ?? "").trim();
+  if (botRaw !== "" && !/^\d{1,15}$/.test(botRaw)) throw new HttpError(400, "bad_bot");
+  const botFilter = botRaw === "" ? null : Number(botRaw); // 0 = unknown bucket
+  const mainId = mainBotId(env);
 
   const where: string[] = [];
   const binds: unknown[] = [];
@@ -515,6 +539,15 @@ export async function handleAdminBotStats(req: Request, env: Env, now: number): 
       const p = `?${binds.length}`;
       where.push(`(u.username LIKE ${p} ESCAPE '\\' OR u.first_name LIKE ${p} ESCAPE '\\')`);
     }
+  }
+  if (botFilter !== null && botFilter > 0) {
+    binds.push(botFilter);
+    where.push(`u.first_bot_id = ?${binds.length}`);
+  } else if (botFilter === 0) {
+    binds.push(mainId);
+    where.push(
+      `(u.first_bot_id IS NULL OR (u.first_bot_id != ?${binds.length} AND u.first_bot_id NOT IN (SELECT bot_id FROM bots)))`,
+    );
   }
   const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
   const todayStart = yangonDayStart(now);
@@ -536,13 +569,73 @@ export async function handleAdminBotStats(req: Request, env: Env, now: number): 
       .prepare(
         `SELECT u.tg_id, u.username, u.first_name, u.first_seen_at, u.balance_mmk,
                 (u.age_confirmed_at IS NOT NULL) AS age_confirmed,
-                ${PAYER_EXISTS} AS payer
-           FROM users u ${whereSql}
+                ${PAYER_EXISTS} AS payer,
+                u.first_bot_id, b.username AS via_username
+           FROM users u LEFT JOIN bots b ON b.bot_id = u.first_bot_id ${whereSql}
           ORDER BY u.first_seen_at DESC, u.tg_id DESC
           LIMIT ${BOT_STATS_LIMIT}`,
       )
       .bind(...binds),
+    db
+      .prepare(
+        `SELECT u.first_bot_id, count(*) AS total,
+                sum(CASE WHEN u.first_seen_at >= ?1 THEN 1 ELSE 0 END) AS joined_today,
+                sum(CASE WHEN ${PAYER_EXISTS} THEN 1 ELSE 0 END) AS payers,
+                max(u.first_seen_at) AS last_join_at
+           FROM users u GROUP BY u.first_bot_id`,
+      )
+      .bind(todayStart),
+    db.prepare("SELECT bot_id, username, status FROM bots ORDER BY created_at ASC, bot_id ASC"),
   ]);
+
+  // Merge aggregates with the bot registry: main first, registered extras in
+  // add order, unknown bucket last (only when it has users).
+  const aggRows = (out[2]?.results ?? []) as BotAggRow[];
+  const regRows = (out[3]?.results ?? []) as BotRegRow[];
+  const aggById = new Map<number, BotAggRow>();
+  const unknownAgg: BotAggRow = { first_bot_id: null, total: 0, joined_today: 0, payers: 0, last_join_at: null };
+  const knownIds = new Set<number>([mainId, ...regRows.map((b) => b.bot_id)]);
+  for (const a of aggRows) {
+    if (a.first_bot_id !== null && knownIds.has(a.first_bot_id)) {
+      aggById.set(a.first_bot_id, a);
+    } else {
+      unknownAgg.total += a.total;
+      unknownAgg.joined_today += a.joined_today;
+      unknownAgg.payers += a.payers;
+      if (a.last_join_at !== null && (unknownAgg.last_join_at === null || a.last_join_at > unknownAgg.last_join_at)) {
+        unknownAgg.last_join_at = a.last_join_at;
+      }
+    }
+  }
+  const botCard = (botId: number, username: string, status: string, isMain: boolean) => {
+    const a = aggById.get(botId);
+    return {
+      botId,
+      username,
+      status,
+      isMain,
+      totalUsers: a?.total ?? 0,
+      joinedToday: a?.joined_today ?? 0,
+      payers: a?.payers ?? 0,
+      lastJoinAt: a?.last_join_at ?? null,
+    };
+  };
+  const bots = [
+    botCard(mainId, "", "active", true),
+    ...regRows.filter((b) => b.bot_id !== mainId).map((b) => botCard(b.bot_id, b.username, b.status, false)),
+    ...(unknownAgg.total > 0
+      ? [{
+          botId: 0,
+          username: "",
+          status: "unknown",
+          isMain: false,
+          totalUsers: unknownAgg.total,
+          joinedToday: unknownAgg.joined_today,
+          payers: unknownAgg.payers,
+          lastJoinAt: unknownAgg.last_join_at,
+        }]
+      : []),
+  ];
 
   const s = (out[0]?.results?.[0] ?? {}) as Partial<BotStatsSummaryRow>;
   const rows = (out[1]?.results ?? []) as BotStatsUserRow[];
@@ -564,6 +657,11 @@ export async function handleAdminBotStats(req: Request, env: Env, now: number): 
       balanceTokens: Math.floor(u.balance_mmk / TOKEN_MMK),
       ageConfirmed: u.age_confirmed === 1,
       payer: u.payer === 1,
+      viaBot:
+        u.first_bot_id === null
+          ? null
+          : { id: u.first_bot_id, username: u.via_username ?? "", isMain: u.first_bot_id === mainId },
     })),
+    bots,
   });
 }

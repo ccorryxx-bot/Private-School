@@ -919,6 +919,19 @@ export interface BotStatsUser {
   balanceTokens: number;
   ageConfirmed: boolean;
   payer: boolean;
+  viaBot: { id: number; username: string; isMain: boolean } | null;
+}
+
+/** D157 per-bot attribution (first_bot_id): main + registered + unknown(0). */
+export interface BotStatsBot {
+  botId: number;
+  username: string;
+  status: string;
+  isMain: boolean;
+  totalUsers: number;
+  joinedToday: number;
+  payers: number;
+  lastJoinAt: number | null;
 }
 
 export interface BotStatsResponse {
@@ -932,11 +945,13 @@ export interface BotStatsResponse {
     ageConfirmed: number;
   };
   users: BotStatsUser[];
+  bots: BotStatsBot[];
 }
 
-export function getBotStats(q: string): Promise<BotStatsResponse> {
+export function getBotStats(q: string, bot: number | null = null): Promise<BotStatsResponse> {
   const qs = new URLSearchParams();
   if (q.trim()) qs.set("q", q.trim());
+  if (bot !== null) qs.set("bot", String(bot));
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   return apiJson(`/admin/bot-stats${suffix}`);
 }

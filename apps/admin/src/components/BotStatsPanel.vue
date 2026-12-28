@@ -1,16 +1,20 @@
 <script setup lang="ts">
 import { onUnmounted, ref, watch } from "vue";
-import { ApiError, getBotStats, type BotStatsResponse, type BotStatsUser } from "../api";
+import { ApiError, getBotStats, type BotStatsBot, type BotStatsResponse, type BotStatsUser } from "../api";
 
 /**
- * D156 Bot Stats tab: bot user counts (total / joined today Yangon / 7d /
- * 30d / payers / age-confirmed) + latest joined users with join times.
- * /start records the user server-side, so starters count before app open.
+ * D156 Bot Stats tab + D157 per-bot split: bot user counts (total / joined
+ * today Yangon / 7d / 30d / payers / age-confirmed), per-bot cards
+ * attributing users to the bot they first arrived through (click = filter
+ * the recent list), latest joined users with join times + via-bot badge.
+ * /start records the user server-side, so main-bot starters count before
+ * app open; third-party bots' users appear once they open the mini app.
  */
 const props = defineProps<{ active: boolean }>();
 const emit = defineEmits<{ unauthorized: [] }>();
 
 const q = ref("");
+const botFilter = ref<number | null>(null);
 const data = ref<BotStatsResponse | null>(null);
 const loading = ref(false);
 const error = ref("");
@@ -30,6 +34,23 @@ function fmtYangon(sec: number): string {
   });
 }
 
+function botName(b: BotStatsBot): string {
+  if (b.isMain) return "Main bot";
+  if (b.botId === 0) return "Unknown source";
+  return b.username ? `@${b.username}` : `Bot ${b.botId}`;
+}
+
+function viaLabel(u: BotStatsUser): string | null {
+  if (!u.viaBot) return null;
+  if (u.viaBot.isMain) return "via Main bot";
+  return u.viaBot.username ? `via @${u.viaBot.username}` : `via bot ${u.viaBot.id}`;
+}
+
+function pickBot(id: number | null): void {
+  botFilter.value = botFilter.value === id ? null : id;
+  void load();
+}
+
 function nameOf(u: BotStatsUser): string {
   if (u.firstName && u.username) return `${u.firstName} (@${u.username})`;
   if (u.username) return `@${u.username}`;
@@ -41,7 +62,7 @@ async function load(): Promise<void> {
   const mine = ++seq;
   loading.value = true;
   try {
-    const res = await getBotStats(q.value);
+    const res = await getBotStats(q.value, botFilter.value);
     if (mine !== seq) return;
     data.value = res;
     error.value = "";
@@ -110,6 +131,51 @@ onUnmounted(() => window.clearTimeout(debounce));
           </div>
         </div>
 
+        <h3 style="margin: 0 0 10px">🤖 By bot (first arrival)</h3>
+        <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 8px">
+          <button
+            type="button"
+            class="btn"
+            :style="botFilter === null ? 'border-color: #ff2d78; color: #ff2d78' : ''"
+            @click="pickBot(null)"
+          >
+            All bots
+          </button>
+          <button
+            v-for="b in data.bots"
+            :key="b.botId"
+            type="button"
+            style="text-align: left; background: rgba(255,255,255,0.05); border-radius: 16px; padding: 11px 15px; cursor: pointer; color: inherit"
+            :style="
+              botFilter === b.botId
+                ? 'border: 2px solid #ff2d78'
+                : 'border: 1.5px solid rgba(255,255,255,0.12)'
+            "
+            @click="pickBot(b.botId)"
+          >
+            <div style="font-weight: 900; font-size: 15.5px">
+              {{ botName(b) }}
+              <span
+                style="font-size: 11px; font-weight: 800; border-radius: 999px; padding: 2px 8px; color: #fff"
+                :style="b.status === 'active' ? 'background: #16a34a' : 'background: #6b7280'"
+              >
+                {{ b.status }}
+              </span>
+            </div>
+            <div class="hint">
+              👥 {{ b.totalUsers.toLocaleString() }} · 🆕 today {{ b.joinedToday.toLocaleString() }} · 💰
+              {{ b.payers.toLocaleString() }} payers
+            </div>
+            <div class="hint">
+              {{ b.lastJoinAt ? `Last join ${fmtYangon(b.lastJoinAt)} Yangon` : "No joins yet" }}
+            </div>
+          </button>
+        </div>
+        <p class="hint" style="margin: 0 0 16px">
+          Third-party bot တွေရဲ့ /start ကို track လုပ်မရပါ (webhook က သူတို့ဟာ) — user က mini app
+          ဖွင့်တဲ့အချိန်မှ ဒီမှာ ပေါ်လာမယ်။
+        </p>
+
         <h3 style="margin: 0 0 10px">🕘 Recent joined (latest {{ data.users.length }})</h3>
         <p v-if="!data.users.length" class="hint">
           User မတွေ့ပါ — bot မှာ /start နှိပ်တဲ့သူတွေ ဒီမှာ ဝင်လာတဲ့အချိန်နဲ့ ပေါ်လာမယ်။
@@ -128,6 +194,12 @@ onUnmounted(() => window.clearTimeout(debounce));
             💰 Payer
           </span>
           <span v-if="u.ageConfirmed" class="hint">18+ ✓</span>
+          <span
+            v-if="viaLabel(u)"
+            style="background: rgba(255,45,120,0.18); color: #ff8fbf; font-size: 11px; font-weight: 800; border-radius: 999px; padding: 2px 8px"
+          >
+            {{ viaLabel(u) }}
+          </span>
           <span class="hint">🪙 {{ u.balanceTokens.toLocaleString() }} tk</span>
           <span class="hint" style="margin-left: auto">{{ fmtYangon(u.firstSeenAt) }} Yangon</span>
         </div>

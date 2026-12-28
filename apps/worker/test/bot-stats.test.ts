@@ -88,6 +88,44 @@ describe("GET /admin/bot-stats (D156)", () => {
   });
 });
 
+describe("GET /admin/bot-stats per-bot split (D157)", () => {
+  it("attributes users to first bot: main, registered, unknown; filter + viaBot", async () => {
+    const today = yangonDayStart(NOW);
+    db.exec(`
+      INSERT INTO bots (bot_id, username, status, added_by, created_at, updated_at) VALUES
+        (555001, 'partner_bot', 'active', 1, ${NOW - 1000}, ${NOW - 1000}),
+        (555002, '', 'disabled', 1, ${NOW - 900}, ${NOW - 900});
+      INSERT INTO users (tg_id, username, first_seen_at, first_bot_id) VALUES
+        (1, 'main_today', ${today}, 123456),
+        (2, 'main_old', ${NOW - 5 * DAY}, 123456),
+        (3, 'partner_today', ${today + 60}, 555001),
+        (4, 'partner_old', ${NOW - 2 * DAY}, 555001),
+        (5, 'no_source', ${NOW - DAY}, NULL),
+        (6, 'ghost_bot', ${NOW - DAY}, 999999);
+      INSERT INTO topups (tg_id, bot_id, amount_mmk, txn_ref, status, created_at)
+        VALUES (3, 555001, 9000, 'TXB', 'confirmed', ${NOW});
+    `);
+    const b = (await (await call("/admin/bot-stats")).json()) as any;
+    expect(b.bots).toEqual([
+      { botId: 123456, username: "", status: "active", isMain: true, totalUsers: 2, joinedToday: 1, payers: 0, lastJoinAt: today },
+      { botId: 555001, username: "partner_bot", status: "active", isMain: false, totalUsers: 2, joinedToday: 1, payers: 1, lastJoinAt: today + 60 },
+      { botId: 555002, username: "", status: "disabled", isMain: false, totalUsers: 0, joinedToday: 0, payers: 0, lastJoinAt: null },
+      { botId: 0, username: "", status: "unknown", isMain: false, totalUsers: 2, joinedToday: 0, payers: 0, lastJoinAt: NOW - DAY },
+    ]);
+    const partner = b.users.find((u: any) => u.tgId === 3);
+    expect(partner.viaBot).toEqual({ id: 555001, username: "partner_bot", isMain: false });
+    expect(b.users.find((u: any) => u.tgId === 1).viaBot.isMain).toBe(true);
+    expect(b.users.find((u: any) => u.tgId === 5).viaBot).toBeNull();
+
+    const filtered = (await (await call("/admin/bot-stats?bot=555001")).json()) as any;
+    expect(filtered.users.map((u: any) => u.tgId)).toEqual([3, 4]);
+    expect(filtered.summary.total).toBe(6); // counts stay global
+    const unknown = (await (await call("/admin/bot-stats?bot=0")).json()) as any;
+    expect(unknown.users.map((u: any) => u.tgId).sort()).toEqual([5, 6]);
+    expect((await call("/admin/bot-stats?bot=abc")).status).toBe(400);
+  });
+});
+
 describe("recordBotStart (D156)", () => {
   it("creates the user on /start and is idempotent (first_seen never moves)", async () => {
     await recordBotStart(db as unknown as D1Database, { tgId: 7, username: "newbie", firstName: "New" }, 123456, NOW);
