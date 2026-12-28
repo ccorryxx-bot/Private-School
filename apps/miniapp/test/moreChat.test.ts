@@ -14,9 +14,10 @@ describe("More room Live Chat (D146)", () => {
     expect(src).toContain("No comments yet — say hi");
     expect(src).toContain('placeholder="Write a comment…"');
     expect(src).toContain('class="chat-composer"');
-    // Chat sits below the room actions, above the foot line.
+    // Chat sits below the room actions; D148 removed the foot line so the
+    // composer is the last element, pinned to the bottom.
     expect(src.indexOf('class="room-actions"')).toBeLessThan(src.indexOf('class="chat"'));
-    expect(src.indexOf('class="chat"')).toBeLessThan(src.indexOf("Back returns to the live grid."));
+    expect(src).not.toContain("Back returns to the live grid.");
   });
 
   it("shows avatar initial, name (You for own), time and real count only", () => {
@@ -47,11 +48,31 @@ describe("More room Live Chat (D146)", () => {
   it("composer lifts above the keyboard via visualViewport inset", () => {
     expect(src).toContain("syncChatKeyboard");
     expect(src).toContain("chatKbInset");
-    expect(src).toMatch(/\.chat-composer\{position:sticky/);
+    expect(src).toContain("translateY(-${chatKbInset}px)");
   });
 
   it("api hits the authenticated comments endpoints", () => {
     expect(api).toContain("/api/more/comments?model=");
     expect(api).toContain('apiJson("/api/more/comments"');
+  });
+});
+
+describe("More room composer pin (D148)", () => {
+  it("room is full-height flex, chat flex-1, messages scroll inside", () => {
+    expect(src).toContain(":class=\"{ 'room-open': !!selected }\"");
+    expect(src).toMatch(/\.more\.room-open\{height:100dvh;overflow:hidden\}/);
+    expect(src).toMatch(/\.chat\{[^}]*flex:1;min-height:0;display:flex;flex-direction:column\}/);
+    expect(src).toMatch(/\.chat-list\{flex:1;min-height:0;overflow-y:auto;/);
+    expect(src).not.toContain("max-height:340px");
+  });
+
+  it("composer is the pinned bottom element, empty state centered", () => {
+    expect(src).toMatch(/\.chat-composer\{flex:none;position:relative;/);
+    expect(src).toMatch(/\.chat-state\{margin:auto;/);
+  });
+
+  it("small-height landscape shrinks the player so chat still fits", () => {
+    expect(src).toContain("@media (max-height:520px)");
+    expect(src).toContain(".more.room-open .player-wrap{aspect-ratio:auto;height:32dvh}");
   });
 });

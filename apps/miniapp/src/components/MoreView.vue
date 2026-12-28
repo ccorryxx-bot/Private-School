@@ -730,7 +730,7 @@ function showPreview(model: MoreLiveModel): boolean {
 </script>
 
 <template>
-  <div class="screen more">
+  <div class="screen more" :class="{ 'room-open': !!selected }">
     <!-- D136 in-app room: official Player widget behind a D139 click shield. -->
     <template v-if="selected">
       <header class="room-head">
@@ -890,7 +890,6 @@ function showPreview(model: MoreLiveModel): boolean {
         </form>
       </section>
 
-      <p class="more-foot">Back returns to the live grid.</p>
     </template>
 
     <template v-else>
@@ -1470,12 +1469,17 @@ function showPreview(model: MoreLiveModel): boolean {
 .picker-row{display:flex;justify-content:space-between;align-items:center;min-height:52px;padding:10px 16px;border-radius:14px;background:rgba(28,28,40,.92);border:2px solid rgba(255,255,255,.12);color:#fff;font-family:inherit;font-size:16px;font-weight:700;cursor:pointer;touch-action:manipulation}
 
 /* D146 own-UI Live Chat */
-.chat{margin-top:24px}
+/* D148 composer pin: room is a full-height flex column — chat takes the
+   remaining height, messages scroll inside, composer pinned to the bottom
+   (owner screenshot: empty chat left the composer mid-screen). */
+.more.room-open{height:100dvh;overflow:hidden}
+.more.room-open .room-head,.more.room-open .player-wrap,.more.room-open .room-actions{flex:none}
+.chat{margin-top:24px;flex:1;min-height:0;display:flex;flex-direction:column}
 .chat-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:12px}
 .chat-title{margin:0;font-size:20px;font-weight:800;color:#fff}
 .chat-count{font-size:13px;font-weight:700;color:rgba(255,255,255,.55)}
-.chat-list{max-height:340px;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:14px;padding:2px 2px 6px}
-.chat-state{margin:10px 0;text-align:center;font-size:15px;color:rgba(255,255,255,.6)}
+.chat-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:14px;padding:2px 2px 6px}
+.chat-state{margin:auto;text-align:center;font-size:15px;color:rgba(255,255,255,.6)}
 .chat-retry{margin:12px auto 0}
 .chat-row{display:flex;gap:10px;align-items:flex-start}
 .chat-avatar{flex:none;width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:800;color:#fff}
@@ -1484,13 +1488,19 @@ function showPreview(model: MoreLiveModel): boolean {
 .chat-time{margin-left:8px;font-size:12px;font-weight:600;color:rgba(255,255,255,.45)}
 .chat-text{font-size:15px;line-height:1.45;color:#fff;overflow-wrap:anywhere}
 .chat-error{margin:10px 2px 0;font-size:14px;font-weight:700;color:#ff7a90}
-.chat-composer{position:sticky;bottom:calc(10px + env(safe-area-inset-bottom,0px));display:flex;gap:10px;margin-top:14px;padding:8px 0;background:#0d0d14;transition:transform 150ms ease-out}
+.chat-composer{flex:none;position:relative;display:flex;gap:10px;margin-top:14px;padding:8px 0;background:#0d0d14;transition:transform 150ms ease-out}
 .chat-input{flex:1;min-width:0;min-height:52px;padding:12px 18px;border-radius:var(--radius-pill);background:rgba(28,28,40,.92);border:2px solid rgba(255,255,255,.14);color:#fff;font-family:inherit;font-size:16px;outline:none}
 .chat-input:focus{border-color:#ff2d78}
 .chat-input::placeholder{color:rgba(255,255,255,.45)}
 .chat-send{flex:none;min-height:52px;padding:12px 24px;border:none;border-radius:var(--radius-pill);background:#ff2d78;color:#fff;font-family:inherit;font-size:16px;font-weight:800;cursor:pointer;touch-action:manipulation}
 .chat-send:disabled{opacity:.45}
 .chat-send:active:not(:disabled){transform:scale(.97)}
+
+@media (max-height:520px){
+.more.room-open .player-wrap{aspect-ratio:auto;height:32dvh}
+.more.room-open .room-head{margin-bottom:8px}
+.chat{margin-top:12px}
+}
 
 /* D147 gone overlay + grid note */
 .gone-overlay{position:absolute;inset:0;z-index:4;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;background:rgba(5,5,10,.88)}
