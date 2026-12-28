@@ -46,6 +46,7 @@ import {
   updateFirstBonusPercent,
 } from "../lib/first-bonus";
 import { getPaymentInfo, parsePaymentInfoInput, updatePaymentInfo } from "../lib/settings";
+import { getMorePrices, parseMorePricesInput, updateMorePrices } from "../lib/more-token";
 import {
   getWatermarkDefault,
   parseWatermarkInput,
@@ -1546,6 +1547,22 @@ async function handlePutFirstBonusSettings(req: Request, env: Env, now: number):
   return json({ firstBonus: { percent: await getFirstBonusPercent(env.DB) } });
 }
 
+/** GET /admin/settings/more — D141 More token prices (Watch Pass/Sound/Boost). */
+async function handleGetMoreSettings(req: Request, env: Env, now: number): Promise<Response> {
+  await requireAdmin(req, env, now);
+  return json({ more: await getMorePrices(env.DB) });
+}
+
+/** PUT /admin/settings/more {pass10m,pass1h,passTonight,sound,boost} — whole tokens. */
+async function handlePutMoreSettings(req: Request, env: Env, now: number): Promise<Response> {
+  await requireAdmin(req, env, now);
+  const body = await readJson(req);
+  const prices = parseMorePricesInput(body);
+  if (!prices) throw new HttpError(400, "bad_settings");
+  await updateMorePrices(env.DB, prices, now);
+  return json({ more: await getMorePrices(env.DB) });
+}
+
 /** GET /admin/profiles — every profile, in mini app grid order. */
 async function handleListProfiles(req: Request, env: Env, now: number): Promise<Response> {
   await requireAdmin(req, env, now);
@@ -2310,6 +2327,10 @@ export async function handleAdmin(
   if (seg[0] === "admin" && seg.length === 3 && seg[1] === "settings" && seg[2] === "first-bonus") {
     if (method === "GET") return handleGetFirstBonusSettings(req, env, now);
     if (method === "PUT") return handlePutFirstBonusSettings(req, env, now);
+  }
+  if (seg[0] === "admin" && seg.length === 3 && seg[1] === "settings" && seg[2] === "more") {
+    if (method === "GET") return handleGetMoreSettings(req, env, now);
+    if (method === "PUT") return handlePutMoreSettings(req, env, now);
   }
   if (seg[0] === "admin" && seg.length === 3 && seg[1] === "settings" && seg[2] === "payment") {
     if (method === "GET") return handleGetPaymentSettings(req, env, now);

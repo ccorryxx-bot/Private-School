@@ -52,6 +52,6 @@ describe("More room click shield (D139)", () => {
   it("stuck/hint copy points back to the grid, not out of the app", () => {
     expect(src).toContain("Go back and try another model.");
     expect(src).not.toContain("open the room on");
-    expect(src).toContain("Tap a model to watch live");
+    expect(src).toContain("Boosted model pins to top for 1 hour");
   });
 });

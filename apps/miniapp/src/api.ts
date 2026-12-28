@@ -745,22 +745,69 @@ export function fetchLounge(): Promise<LoungeData> {
   return apiJson("/api/lounge");
 }
 
-/** D135 More tab: one third-party live room (preview + external link only). */
+/** D135 More tab live room; D141 adds boost pin data. */
 export interface MoreLiveModel {
   username: string;
   viewers: number;
   previewUrl: string | null;
   url: string;
+  boosted: boolean;
+  boostTokens: number;
+  boostExpiresAt: number | null;
+  topSupporter: string | null;
+  topIsMe: boolean;
+}
+
+export interface MorePrices {
+  pass10m: number;
+  pass1h: number;
+  passTonight: number;
+  sound: number;
+  boost: number;
+}
+
+export interface MoreViewer {
+  morePassUntil: number;
+  allAccessUntil: number;
+  /** usernameLower -> sound expiry (epoch sec). */
+  sound: Record<string, number>;
 }
 
 export interface MoreLiveData {
   models: MoreLiveModel[];
   stale: boolean;
   fetchedAt: number;
+  viewer: MoreViewer;
+  prices: MorePrices;
 }
 
 export function fetchMoreLive(): Promise<MoreLiveData> {
   return apiJson("/api/more/live");
+}
+
+export type MorePassTier = "10m" | "1h" | "tonight";
+
+export interface MoreBuyResult {
+  activeUntil: number;
+  priceTokens: number;
+  balanceMmk: number;
+  replayed?: boolean;
+  free?: boolean;
+}
+
+/** D141 Watch Pass (fullscreen+sound, all models). Same requestId replays. */
+export function buyMorePass(requestId: string, tier: MorePassTier): Promise<MoreBuyResult> {
+  return apiJson("/api/more/pass", { method: "POST", body: JSON.stringify({ requestId, tier }) });
+}
+
+/** D141 Sound Unlock for one model room (1h). Pass holders are free server-side. */
+export function buyMoreSound(requestId: string, username: string): Promise<MoreBuyResult> {
+  return apiJson("/api/more/sound", { method: "POST", body: JSON.stringify({ requestId, username }) });
+}
+
+/** D141 Boost: pin a model to the grid top for 1h (stacks). */
+export function buyMoreBoost(requestId: string, username: string): Promise<MoreBuyResult> {
+  return apiJson("/api/more/boost", { method: "POST", body: JSON.stringify({ requestId, username }) });
 }
 
 export function voteLoungePoll(profileId: string): Promise<{ poll: LoungePoll }> {

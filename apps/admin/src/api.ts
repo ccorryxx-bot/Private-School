@@ -694,6 +694,26 @@ export function updatePassSettings(priceTokens: number): Promise<{ pass: { price
   });
 }
 
+''/** D141 More token prices (Watch Pass tiers / Sound / Boost), tokens. */
+export interface MorePrices {
+  pass10m: number;
+  pass1h: number;
+  passTonight: number;
+  sound: number;
+  boost: number;
+}
+
+export function getMoreSettings(): Promise<{ more: MorePrices }> {
+  return apiJson<{ more: MorePrices }>("/admin/settings/more");
+}
+
+export function updateMoreSettings(prices: MorePrices): Promise<{ more: MorePrices }> {
+  return apiJson<{ more: MorePrices }>("/admin/settings/more", {
+    method: "PUT",
+    body: JSON.stringify(prices),
+  });
+}
+
 /** D121 Daily Check-in streak rewards, Day 1..7 tokens. */
 export function getFirstBonusSettings(): Promise<{ firstBonus: { percent: number } }> {
   return apiJson<{ firstBonus: { percent: number } }>("/admin/settings/first-bonus");

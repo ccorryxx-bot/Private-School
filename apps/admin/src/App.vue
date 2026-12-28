@@ -11,6 +11,7 @@ import {
   getCheckinSettings,
   getFirstBonusSettings,
   getPassSettings,
+  getMoreSettings,
   getPaymentSettings,
   listProfiles,
   listVideos,
@@ -34,6 +35,8 @@ import {
   updateCheckinSettings,
   updateFirstBonusSettings,
   updatePassSettings,
+  updateMoreSettings,
+  type MorePrices,
   updatePaymentSettings,
   uploadFileMultipart,
   uploadProfilePic,
@@ -376,6 +379,7 @@ async function loadMe() {
     await loadPaymentSettings();
     await loadOnShowSettings();
     await loadPassSettings();
+    await loadMoreSettings();
     await loadCheckinSettings();
     await loadFirstBonusSettings();
   } catch (err) {
@@ -517,6 +521,54 @@ async function savePassSettings() {
     if (!handle401(err)) passErr.value = humanError(err);
   } finally {
     passBusy.value = false;
+  }
+}
+
+// ----- More token prices (D141) -----
+const MORE_FIELDS: { key: keyof MorePrices; label: string }[] = [
+  { key: "pass10m", label: "Watch Pass 10 min" },
+  { key: "pass1h", label: "Watch Pass 1 hour" },
+  { key: "passTonight", label: "Watch Pass Tonight" },
+  { key: "sound", label: "Sound Unlock" },
+  { key: "boost", label: "Boost" },
+];
+const moreSaved = ref<MorePrices | null>(null);
+const moreDraft = ref<MorePrices>({ pass10m: 5, pass1h: 15, passTonight: 30, sound: 3, boost: 5 });
+const moreBusy = ref(false);
+const moreErr = ref("");
+const moreMsg = ref("");
+const moreValid = computed(() =>
+  MORE_FIELDS.every(({ key }) => {
+    const n = moreDraft.value[key];
+    return Number.isInteger(n) && n >= 1 && n <= 10000;
+  }),
+);
+const moreDirty = computed(
+  () => moreSaved.value !== null && MORE_FIELDS.some(({ key }) => moreSaved.value![key] !== moreDraft.value[key]),
+);
+
+async function loadMoreSettings() {
+  try {
+    moreSaved.value = (await getMoreSettings()).more;
+    moreDraft.value = { ...moreSaved.value };
+  } catch (err) {
+    if (!handle401(err)) moreErr.value = humanError(err);
+  }
+}
+
+async function saveMoreSettings() {
+  if (moreBusy.value || !moreValid.value) return;
+  moreBusy.value = true;
+  moreErr.value = "";
+  moreMsg.value = "";
+  try {
+    moreSaved.value = (await updateMoreSettings({ ...moreDraft.value })).more;
+    moreDraft.value = { ...moreSaved.value };
+    moreMsg.value = "သိမ်းပြီးပြီ — More token စျေးအသစ် အလုပ်လုပ်နေပြီ";
+  } catch (err) {
+    if (!handle401(err)) moreErr.value = humanError(err);
+  } finally {
+    moreBusy.value = false;
   }
 }
 
@@ -2063,6 +2115,46 @@ onUnmounted(() => {
           @click="savePassSettings"
         >
           <span v-if="passBusy" class="spinner" aria-hidden="true"></span>
+          သိမ်းမယ်
+        </button>
+      </div>
+
+      <!-- More token prices (D141): Watch Pass / Sound / Boost, tokens -->
+      <h2 class="section-title">🔴 More Token Prices</h2>
+      <div class="card">
+        <div class="field">
+          <label>More tab token စျေးများ (token) — Watch Pass က Fullscreen+Sound၊ Sound က model တစ်ယောက် 1 နာရီ၊ Boost က grid ထိပ် 1 နာရီ pin</label>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap">
+            <label
+              v-for="field in MORE_FIELDS"
+              :key="field.key"
+              style="display: flex; flex-direction: column; gap: 4px; font-size: 12px"
+            >
+              {{ field.label }}
+              <input
+                v-model.number="moreDraft[field.key]"
+                class="input"
+                style="width: 96px"
+                type="number"
+                min="1"
+                max="10000"
+                step="1"
+                inputmode="numeric"
+                :disabled="moreBusy"
+              />
+            </label>
+          </div>
+          <p v-if="!moreValid" class="hint">1 ကနေ 10000 ကြား ကိန်းပြည့် ထည့်ပါ</p>
+        </div>
+        <p v-if="moreErr" class="error-text" role="alert">{{ moreErr }}</p>
+        <p v-if="moreMsg" class="success-text">{{ moreMsg }}</p>
+        <button
+          type="button"
+          class="btn btn-primary"
+          :disabled="moreBusy || !moreDirty || !moreValid"
+          @click="saveMoreSettings"
+        >
+          <span v-if="moreBusy" class="spinner" aria-hidden="true"></span>
           သိမ်းမယ်
         </button>
       </div>

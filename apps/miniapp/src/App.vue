@@ -1152,6 +1152,7 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     @topup="openTopup('more')"
     @auth-expired="goReopen"
     @room="moreRoomOpen = $event"
+    @balance="balanceMmk = $event"
   />
 
   <!-- D100/D105: closed room (Off Show, nothing openable): full profile with
