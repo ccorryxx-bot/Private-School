@@ -60,6 +60,7 @@ import { apiServerTiming, logApiTiming, withDbMetrics, type DbMetrics } from "./
 import { handleHls, HLS_ROUTE_RE } from "./routes/hls";
 import { handleTrack } from "./routes/track";
 import { handleMoreBoost, handleMoreLive } from "./routes/more";
+import { handleSupportChat } from "./routes/support";
 import { purgeClientEvents } from "./lib/client-events";
 import {
   defaultDeps,
@@ -85,6 +86,8 @@ const routes: Record<string, Handler> = {
   // D135 More tab live grid; D141 Boost (D142: fullscreen+sound free).
   "GET /api/more/live": handleMoreLive,
   "POST /api/more/boost": handleMoreBoost,
+  // D143 Support FAB chat (Workers AI, FAQ-grounded, graceful fallback).
+  "POST /api/support/chat": handleSupportChat,
   "POST /api/lounge/poll/vote": handleLoungePollVote,
   "POST /api/lounge/poll/super-vote": handleLoungeSuperVote,
   "POST /api/lounge/remind": handleLoungeRemind,

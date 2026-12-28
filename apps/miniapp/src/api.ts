@@ -787,6 +787,23 @@ export function buyMoreBoost(requestId: string, username: string): Promise<MoreB
   return apiJson("/api/more/boost", { method: "POST", body: JSON.stringify({ requestId, username }) });
 }
 
+/** D143 Support chat (Workers AI on the Worker; canned FAQ fallback server-side). */
+export interface SupportReply {
+  reply: string;
+  escalate?: boolean;
+  fallback?: boolean;
+}
+
+export function sendSupportChat(
+  message: string,
+  history: { role: "user" | "assistant"; content: string }[],
+): Promise<SupportReply> {
+  return apiJson("/api/support/chat", {
+    method: "POST",
+    body: JSON.stringify({ message, history }),
+  });
+}
+
 export function voteLoungePoll(profileId: string): Promise<{ poll: LoungePoll }> {
   return apiJson("/api/lounge/poll/vote", {
     method: "POST",

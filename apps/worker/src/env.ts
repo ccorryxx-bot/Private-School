@@ -7,6 +7,8 @@ export interface Env {
   /** Service binding to the admin-router Worker (wrangler.toml [[services]]). The shared admin bot's token
    *  lives ONLY in the router; this Worker reaches Telegram through POST /relay/ps on it. */
   ROUTER?: Fetcher;
+  /** Workers AI binding (D143 support chat). Optional: absent = canned FAQ fallback. */
+  AI?: Ai;
   /** Secret shared with admin-router (its SECRET_PS), used both ways: the router presents it in
    *  x-telegram-bot-api-secret-token when it forwards an admin tap to POST /api/telegram/admin-actions,
    *  and this Worker presents it in x-relay-secret when it sends the notice. Without the binding or

@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from "vue";
 import TokenCoin from "./TokenCoin.vue";
 import Icon from "./Icon.vue";
 import LeaderboardRows from "./LeaderboardRows.vue";
+import SupportFab from "./SupportFab.vue";
 import {
   absUrl,
   claimLoungeCheckin,
@@ -586,6 +587,8 @@ async function claimCheckin(): Promise<void> {
         </button>
       </div>
     </div>
+    <!-- D143 Support FAB: Lounge top-level only (this view unmounts in rooms). -->
+    <SupportFab />
   </div>
 </template>
 

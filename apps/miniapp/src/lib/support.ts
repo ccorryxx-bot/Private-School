@@ -1,0 +1,49 @@
+/** D143 Support FAB helpers: quick chips, Terms copy, history cap. */
+
+export interface SupportTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export const SUPPORT_GREETING =
+  "Hi! Ask me about tokens, top-up or your shows. For payment problems I will point you to the admin.";
+
+export const SUPPORT_CHIPS = [
+  "My top-up is pending",
+  "How do I unlock a show?",
+  "Refund policy",
+] as const;
+
+/** Last 6 turns go to the Worker; older context is dropped client-side too. */
+export function capSupportHistory(turns: SupportTurn[]): SupportTurn[] {
+  return turns.slice(-6);
+}
+
+export interface TermsSection {
+  title: string;
+  body: string;
+}
+
+export const TERMS_SECTIONS: TermsSection[] = [
+  { title: "18+ only", body: "This app is for adults. By using it you confirm you are 18 or older." },
+  {
+    title: "Tokens",
+    body: "Tokens are digital credit for this app only. They unlock shows and app features; they are not money and cannot be cashed out.",
+  },
+  {
+    title: "Top-up",
+    body: "KBZ Pay and Wave Pay top-ups are confirmed by an admin, usually within 10 minutes. If a request is not confirmed in 10 minutes it auto-cancels — submit it again with the same transaction ID. Telegram Stars top-ups credit automatically.",
+  },
+  {
+    title: "Unlocks & refunds",
+    body: "An unlock is final once the show plays. If a paid show fails to deliver, contact support and we will make it right. Stars payment problems are handled through /paysupport in the bot.",
+  },
+  {
+    title: "More live rooms",
+    body: "More shows third-party live room previews. Fullscreen and sound are free. Boost pins a model to the top of the grid for 1 hour; boost does not pay the model.",
+  },
+  {
+    title: "Support",
+    body: "Chat here for quick answers any time. For payment or account problems, send /paysupport in the bot chat and an admin will check. Never share your password or OTP — we will never ask for them.",
+  },
+];

@@ -20,6 +20,11 @@ migrations_dir = "../../db/migrations"
 [triggers]
 crons = ["*/10 * * * *"]
 
+# Workers AI (D143 support chat, Gemma). Free allocation 10k neurons/day;
+# code degrades to a canned FAQ reply if unavailable/exhausted.
+[ai]
+binding = "AI"
+
 [[r2_buckets]]
 binding = "MEDIA"
 bucket_name = "private-school-media-apac"
