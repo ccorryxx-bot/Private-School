@@ -25,6 +25,7 @@ type Phase = "idle" | "confirming" | "reveal";
 const phase = ref<Phase>("idle");
 const progress = ref(0);
 const holding = ref(false);
+const disclaimerOpen = ref(false);
 const pct = computed(() => Math.round(progress.value * 100));
 
 const rootEl = ref<HTMLElement | null>(null);
@@ -199,6 +200,27 @@ onBeforeUnmount(() => {
       <h2 id="age-gate-title" class="title">အသက် ၁၈ နှစ် ပြည့်ပြီလား?</h2>
       <p class="sub">အရွယ်ရောက်သူများအတွက်သာ</p>
 
+      <div class="disclaimer">
+        <p class="disclaimer-title">DISCLAIMER</p>
+        <p v-if="!disclaimerOpen" class="disclaimer-text">
+          Videos are curated from third-party webcam platforms. Recording or redistribution is
+          strictly prohibited.
+        </p>
+        <p v-else class="disclaimer-text">
+          All videos featured in this application are curated from third-party webcam platforms.
+          Unauthorized recording, downloading, copying, or redistribution of content is strictly
+          prohibited. Users assume full responsibility for any unauthorized use or distribution.
+        </p>
+        <button
+          type="button"
+          class="disclaimer-toggle"
+          :aria-expanded="disclaimerOpen"
+          @click="disclaimerOpen = !disclaimerOpen"
+        >
+          {{ disclaimerOpen ? "Show less ▴" : "Read full disclaimer ▾" }}
+        </button>
+      </div>
+
       <button
         type="button"
         class="hold"
@@ -227,6 +249,8 @@ onBeforeUnmount(() => {
       <button type="button" class="decline" :disabled="phase !== 'idle'" @click="emit('decline')">
         မပြည့်သေးဘူး
       </button>
+
+      <p class="accept-note">By entering you accept the disclaimer</p>
     </div>
   </div>
 </template>
@@ -274,6 +298,9 @@ onBeforeUnmount(() => {
   z-index: 1;
   width: 100%;
   max-width: 360px;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   box-sizing: border-box;
   padding: 28px 24px 22px;
   border-radius: 32px;
@@ -376,6 +403,42 @@ onBeforeUnmount(() => {
 }
 .decline:active:not(:disabled) { transform: scale(0.97); }
 .decline:disabled { opacity: 0.5; }
+
+.disclaimer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.disclaimer-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--amber);
+}
+.disclaimer-text {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: rgba(255, 255, 255, 0.72);
+}
+.disclaimer-toggle {
+  padding: 6px 10px;
+  border: 0;
+  background: none;
+  color: var(--pink);
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.accept-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.6);
+}
 
 @media (prefers-reduced-motion: reduce) {
   .age-gate, .card, .hold, .decline, .blob { transition: none; }
