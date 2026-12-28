@@ -31,14 +31,13 @@ function pick(mmk: number): void {
     >
       <TokenCoin :size="28" :beat="amount === String(p.mmk)" />
       <span class="pack-name">
-        <b>
-          {{ p.tokens.toLocaleString("en-US") }} Token
-          <span v-if="bonusTokens(p.tokens) > 0" class="bonus-total">
-            → {{ (p.tokens + bonusTokens(p.tokens)).toLocaleString("en-US") }} Token
-          </span>
+        <b v-if="bonusTokens(p.tokens) > 0" class="pack-title">
+          {{ p.tokens.toLocaleString("en-US") }} →
+          <span class="bonus-total">{{ (p.tokens + bonusTokens(p.tokens)).toLocaleString("en-US") }}</span>
         </b>
+        <b v-else class="pack-title">{{ p.tokens.toLocaleString("en-US") }} Token</b>
         <small v-if="bonusTokens(p.tokens) > 0" class="bonus-line">
-          🎁 First top-up: +{{ bonusTokens(p.tokens).toLocaleString("en-US") }} Token FREE
+          +{{ bonusTokens(p.tokens).toLocaleString("en-US") }} FREE
         </small>
       </span>
       <span v-if="p.save" class="save">Save {{ p.save }}%</span>
@@ -65,16 +64,17 @@ function pick(mmk: number): void {
 <style scoped>
 .packs { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
 .pack {
-  display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 14px;
+  display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 6px 14px;
   border: 2px solid transparent; border-radius: 16px; background: var(--surface);
   color: var(--text); font-family: inherit; font-size: 15px;
 }
 .pack.on { border-color: #ff2d78; }
-.save { padding: 1px 8px; border-radius: 99px; background: var(--lime); color: #000; font-size: 11px; font-weight: 700; }
+.save { flex: none; padding: 1px 8px; border-radius: 99px; background: var(--lime); color: #000; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .price { margin-left: auto; font-weight: 700; white-space: nowrap; }
-.pack-name { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-height: 48px; justify-content: center; }
+.pack-name { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; justify-content: center; min-width: 0; }
+.pack-title { white-space: nowrap; }
 .bonus-total { color: #4ade80; }
-.bonus-line { font-size: 12px; font-weight: 700; color: #fde68a; }
+.bonus-line { font-size: 12px; font-weight: 700; color: #fde68a; white-space: nowrap; }
 .vip {
   display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 14px;
   border: 2px solid transparent; border-radius: 16px; background: linear-gradient(100deg, #c4161c, #c2500a);

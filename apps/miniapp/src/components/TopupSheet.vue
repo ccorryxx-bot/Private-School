@@ -150,15 +150,11 @@ onUnmounted(() => window.clearInterval(pollTimer));
         >
           <TokenCoin :size="22" />
           <span class="pack-name">
-            <span>
-              {{ p.tokens }} Token
-              <span v-if="bonusTokens(p.tokens) > 0" class="bonus-total">
-                → {{ p.tokens + bonusTokens(p.tokens) }} Token
-              </span>
+            <span v-if="bonusTokens(p.tokens) > 0" class="pack-title">
+              {{ p.tokens }} → <span class="bonus-total">{{ p.tokens + bonusTokens(p.tokens) }}</span>
             </span>
-            <small v-if="bonusTokens(p.tokens) > 0" class="bonus-line">
-              🎁 First top-up: +{{ bonusTokens(p.tokens) }} Token FREE
-            </small>
+            <span v-else class="pack-title">{{ p.tokens }} Token</span>
+            <small v-if="bonusTokens(p.tokens) > 0" class="bonus-line">+{{ bonusTokens(p.tokens) }} FREE</small>
           </span>
           <span v-if="p.save" class="save">Save {{ p.save }}%</span>
           <span class="price">{{ p.mmk.toLocaleString("en-US") }} MMK</span>
@@ -231,16 +227,17 @@ onUnmounted(() => window.clearInterval(pollTimer));
 }
 .row {
   display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 9px;
-  padding: 14px; border-radius: 16px; cursor: pointer; text-align: left;
+  min-height: 56px; padding: 6px 14px; border-radius: 16px; cursor: pointer; text-align: left;
   border: 2px solid #26262e; background: #17171c; color: #fff;
   font: inherit; font-size: 15px; font-weight: 900;
 }
 .row.on { border-color: #ff2d78; }
-.save { background: #a3e635; color: #000; border-radius: 99px; padding: 2px 9px; font-size: 11px; font-weight: 900; }
-.price { margin-left: auto; }
-.pack-name { display: flex; flex-direction: column; gap: 1px; }
+.save { flex: none; background: #a3e635; color: #000; border-radius: 99px; padding: 2px 9px; font-size: 11px; font-weight: 900; white-space: nowrap; }
+.price { margin-left: auto; white-space: nowrap; }
+.pack-name { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.pack-title { white-space: nowrap; }
 .bonus-total { color: #4ade80; }
-.bonus-line { font-size: 12px; font-weight: 700; color: #fde68a; }
+.bonus-line { font-size: 12px; font-weight: 700; color: #fde68a; white-space: nowrap; }
 .custom { margin-top: 14px; display: flex; align-items: center; gap: 10px; color: #b9b9c2; font-size: 13px; font-weight: 700; }
 .custom input {
   flex: 1; min-width: 0; padding: 11px 16px; text-align: center;
