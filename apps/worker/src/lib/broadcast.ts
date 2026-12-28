@@ -165,7 +165,7 @@ export async function buildBroadcastMessage(
 const ZERO_WIDTH = /[\u200b\u200c\u200d\ufeff]/g;
 
 /** Escape admin-entered text for Rich Message HTML (names/titles are untrusted markup). */
-function escText(value: string): string {
+export function escText(value: string): string {
   return value
     .replace(ZERO_WIDTH, "")
     .replace(/&/g, "&amp;")
@@ -173,7 +173,7 @@ function escText(value: string): string {
     .replace(/>/g, "&gt;");
 }
 
-function escAttr(value: string): string {
+export function escAttr(value: string): string {
   return escText(value).replace(/"/g, "&quot;");
 }
 

@@ -18,6 +18,7 @@ import {
 } from "../lib/wallet";
 import { addBots, listBotsText, removeBot, type BotDeps } from "./multi";
 import { syncMenus } from "./sync";
+import { sendWelcome } from "../lib/welcome";
 import type { NoticeApi, TgApi } from "./tg-api";
 
 export interface TgUpdate {
@@ -299,13 +300,8 @@ export async function handleUpdate(
 
   // Public commands
   if (cmd === "/start") {
-    if (env.MINI_APP_URL) {
-      await api.sendMessage(chatId, "Private School.", {
-        buttons: [[{ text: "Open", web_app: { url: env.MINI_APP_URL } }]],
-      });
-    } else {
-      await reply("Private School.");
-    }
+    // D155: Rich Welcome (A Full) with plain-text fallback inside sendWelcome.
+    await sendWelcome(api, env.DB, chatId, fromId, now, env.MINI_APP_URL);
     return;
   }
   if (cmd === "/paysupport") return reply("Payment ပြဿနာရှိရင် Admin ကို ဆက်သွယ်ပါ။ ID: " + fromId);

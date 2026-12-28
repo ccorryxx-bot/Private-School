@@ -85,10 +85,13 @@ describe("public commands", () => {
   it("/start and /whoami work for everyone", async () => {
     await send(msg(USER, "/start"));
     await send(msg(USER, "/whoami"));
-    expect(api.sent.map((s) => s.text)).toEqual(["Private School.", `ID: ${USER}`]);
+    // No MINI_APP_URL in makeEnv: D155 plain-text welcome fallback.
+    expect(api.sent[0]?.text).toContain("AV-LIVE — Private School");
+    expect(api.sent[0]?.text).toContain("First top-up x2");
+    expect(api.sent[1]?.text).toBe(`ID: ${USER}`);
   });
 
-  it("/start shows the Open button when MINI_APP_URL is set", async () => {
+  it("/start sends the D155 Rich Welcome when MINI_APP_URL is set", async () => {
     const env = makeEnv(db, { MINI_APP_URL: "https://app.example.test" });
     const s = await webhookSecrets(env);
     const req = new Request(`https://api.test/tg/webhook/${s.path}`, {
@@ -97,7 +100,14 @@ describe("public commands", () => {
       body: JSON.stringify(msg(USER, "/start")),
     });
     await handle(req, env, NOW, makeDeps(api));
-    expect(api.sent[0]?.opts?.buttons?.[0]?.[0]).toEqual({ text: "Open", web_app: { url: "https://app.example.test" } });
+    expect(api.sent).toHaveLength(0); // rich landed, no plain fallback
+    expect(api.rich).toHaveLength(1);
+    expect(api.rich[0]?.html).toContain("https://app.example.test/broadcast-eye.jpg");
+    expect(api.rich[0]?.html).toContain("🔥 AV-LIVE — Private School");
+    expect(api.rich[0]?.html).toContain("First top-up x2");
+    expect(api.rich[0]?.html).toContain("🔥 Enter Show");
+    expect(api.rich[0]?.html).toContain("🎁 Top Up x2");
+    expect(api.rich[0]?.html).toContain("💬 Support");
   });
 
   it("ignores group chats and non-command text", async () => {
