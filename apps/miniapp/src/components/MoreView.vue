@@ -5,7 +5,7 @@ import TokenCoin from "./TokenCoin.vue";
 import { fetchMoreLive, type MoreLiveModel } from "../api";
 import { balanceTokens } from "../lib/tokens";
 import { MORE_PLAYER_ORIGIN, fallbackGradient, formatViewers, initialOf, morePlayerUrl } from "../lib/moreLive";
-import { attemptMoreFullscreen, shouldRotateMoreStage } from "../lib/moreFullscreen";
+import { MORE_FS_STAGE_SCALE, attemptMoreFullscreen, shouldRotateMoreStage } from "../lib/moreFullscreen";
 import {
   enterTelegramFullscreen,
   exitTelegramFullscreen,
@@ -31,7 +31,12 @@ import {
  * portrait fullscreen rotated the UI but not the video (cross-origin
  * widget letterboxes 16:9 in a portrait box; orientation lock did not
  * take), so the stage itself rotates 90° in portrait fullscreen and
- * the video fills the physical screen; un-rotates live on resize.
+ * the video fills the physical screen; un-rotates live on resize. D140
+ * (owner screenshot): the fullscreen exit button sat under Telegram's
+ * own top buttons and was unclickable — it now lives bottom-right in
+ * the thumb zone above the safe-area inset; and the fullscreen stage
+ * shrinks to MORE_FS_STAGE_SCALE of the viewport, centered on black,
+ * because at 100% its edges cropped off-screen.
  */
 defineProps<{ balanceMmk: number }>();
 const emit = defineEmits<{ topup: []; authExpired: []; room: [open: boolean] }>();
@@ -334,7 +339,12 @@ function showPreview(model: MoreLiveModel): boolean {
         </button>
       </header>
 
-      <div ref="playerWrap" class="player-wrap" :class="{ 'fs-active': isFullscreen }">
+      <div
+        ref="playerWrap"
+        class="player-wrap"
+        :class="{ 'fs-active': isFullscreen }"
+        :style="{ '--more-fs-scale': MORE_FS_STAGE_SCALE }"
+      >
         <div class="player-stage" :class="{ rotated: stageRotated }">
         <iframe
           v-if="playerUrl"
@@ -781,6 +791,21 @@ function showPreview(model: MoreLiveModel): boolean {
   inset: 0;
 }
 
+/* D140: fullscreen stage is MORE_FS_STAGE_SCALE of the viewport, centered
+   on the black host — at 100% the edges cropped off-screen (owner
+   screenshot). Applies to landscape fullscreen here and to the rotated
+   portrait stage below; the small black margin is the price of no crop. */
+.player-wrap.fs-active .player-stage:not(.rotated) {
+  inset: auto;
+  left: 50%;
+  top: 50%;
+  width: calc(100vw * var(--more-fs-scale, 0.94));
+  width: calc(100dvw * var(--more-fs-scale, 0.94));
+  height: calc(100vh * var(--more-fs-scale, 0.94));
+  height: calc(100dvh * var(--more-fs-scale, 0.94));
+  transform: translate(-50%, -50%);
+}
+
 /* Portrait fullscreen (orientation lock did not take): rotate the stage
    90° so it is viewport-height wide / viewport-width tall; the widget
    then lays its video out landscape and it fills the physical screen
@@ -789,26 +814,30 @@ function showPreview(model: MoreLiveModel): boolean {
   inset: auto;
   left: 50%;
   top: 50%;
-  width: 100vh;
-  width: 100dvh;
-  height: 100vw;
-  height: 100dvw;
+  width: calc(100vh * var(--more-fs-scale, 0.94));
+  width: calc(100dvh * var(--more-fs-scale, 0.94));
+  height: calc(100vw * var(--more-fs-scale, 0.94));
+  height: calc(100dvw * var(--more-fs-scale, 0.94));
   transform: translate(-50%, -50%) rotate(90deg);
 }
 
+/* D140: bottom-right thumb zone, clear of Telegram's own top buttons
+   (Close / chevron / menu), which covered the old top-right spot and
+   made exit unclickable (owner screenshot). Outside the stage, so it
+   stays unrotated in the D138 rotated state and above the D139 shield. */
 .fs-exit {
   position: absolute;
-  top: 12px;
-  right: 12px;
+  right: calc(16px + env(safe-area-inset-right, 0px));
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   z-index: 3;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: 52px;
+  height: 52px;
   border-radius: 50%;
-  background: rgba(0, 0, 0, 0.55);
-  border: 2px solid rgba(255, 255, 255, 0.35);
+  background: rgba(0, 0, 0, 0.68);
+  border: 2px solid rgba(255, 255, 255, 0.45);
   color: #fff;
   cursor: pointer;
   touch-action: manipulation;

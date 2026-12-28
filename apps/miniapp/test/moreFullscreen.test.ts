@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  MORE_FS_STAGE_SCALE,
   attemptMoreFullscreen,
   shouldRotateMoreStage,
   type MoreFullscreenDeps,
@@ -86,5 +87,13 @@ describe("shouldRotateMoreStage (D138 portrait fullscreen rotation)", () => {
 
   it("square viewport does not rotate", () => {
     expect(shouldRotateMoreStage(true, 600, 600)).toBe(false);
+  });
+});
+
+describe("MORE_FS_STAGE_SCALE (D140 fullscreen stage shrink)", () => {
+  it("is 94% — small black margin, no edge cropping, video stays large", () => {
+    expect(MORE_FS_STAGE_SCALE).toBe(0.94);
+    expect(MORE_FS_STAGE_SCALE).toBeLessThan(1);
+    expect(MORE_FS_STAGE_SCALE).toBeGreaterThan(0.9);
   });
 });

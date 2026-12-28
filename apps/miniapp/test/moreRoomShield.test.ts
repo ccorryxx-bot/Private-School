@@ -31,6 +31,24 @@ describe("More room click shield (D139)", () => {
     expect(src).not.toContain("external-btn");
   });
 
+  it("fullscreen exit sits bottom-right in the thumb zone (D140)", () => {
+    // Owner screenshot: top-right exit hid under Telegram's own buttons.
+    const exit = src.match(/\.fs-exit \{([^}]*)\}/s)?.[1] ?? "";
+    expect(exit).toContain("bottom: calc(16px + env(safe-area-inset-bottom");
+    expect(exit).toContain("right: calc(16px + env(safe-area-inset-right");
+    expect(exit).not.toContain("top:");
+    expect(exit).toContain("width: 52px");
+    expect(exit).toContain("height: 52px");
+  });
+
+  it("fullscreen stage shrinks via the scale var in both states (D140)", () => {
+    expect(src).toContain("'--more-fs-scale': MORE_FS_STAGE_SCALE");
+    // Landscape fullscreen stage and D138 rotated stage both scale.
+    expect(src).toMatch(/\.player-wrap\.fs-active \.player-stage:not\(\.rotated\) \{[^}]*calc\(100dvw \* var\(--more-fs-scale/s);
+    expect(src).toMatch(/\.player-stage\.rotated \{[^}]*calc\(100dvh \* var\(--more-fs-scale/s);
+    expect(src).toMatch(/\.player-stage\.rotated \{[^}]*calc\(100dvw \* var\(--more-fs-scale/s);
+  });
+
   it("stuck/hint copy points back to the grid, not out of the app", () => {
     expect(src).toContain("Go back and try another model.");
     expect(src).not.toContain("open the room on");

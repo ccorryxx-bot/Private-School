@@ -89,6 +89,12 @@ function safeLock(deps: MoreFullscreenDeps): void {
  * physical screen. Landscape viewport (lock worked / phone rotated)
  * needs no rotation; not fullscreen never rotates.
  */
+/** D140: fullscreen stage size as a fraction of the viewport. The owner
+ * screenshot showed the 100% stage cropping its edges off-screen; 94%
+ * leaves a small black margin on every side (both rotated and landscape
+ * states) while keeping the video as large as possible. */
+export const MORE_FS_STAGE_SCALE = 0.94;
+
 export function shouldRotateMoreStage(
   isFullscreen: boolean,
   viewportWidth: number,
