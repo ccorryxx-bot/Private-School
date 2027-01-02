@@ -4,7 +4,7 @@ import { hapticSelection } from "../telegram";
 
 /**
  * D115 bottom nav (owner picked option A), D124 adds My Shows, D135 adds
- * More: Rooms / Lounge / My Shows / More / Tokens.
+ * More: Rooms / Lounge / My Shows / Free / Tokens (D159 label).
  * Top-level destinations only — App hides it inside rooms and payment
  * flows so the stage and the wall keep the whole screen.
  */
@@ -17,7 +17,7 @@ const TABS: { id: NavTab; label: string; icon: "home" | "sparkles" | "ticket" | 
   { id: "rooms", label: "Rooms", icon: "home" },
   { id: "lounge", label: "Lounge", icon: "sparkles" },
   { id: "myshows", label: "My Shows", icon: "ticket" },
-  { id: "more", label: "More", icon: "live" },
+  { id: "more", label: "Free", icon: "live" },
   { id: "tokens", label: "Tokens", icon: "wallet" },
 ];
 

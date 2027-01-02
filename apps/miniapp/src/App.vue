@@ -1174,6 +1174,8 @@ bot ကနေပြန်ဖွင့်ပါ</p>
     :balance-mmk="balanceMmk"
     :pass="passInfo"
     :resume-boost="loungeBoostResume"
+    :assigned-profile-id="assignedRoom?.profileId ?? null"
+    :assigned-profile="assignedProfile"
     @open-profile="openLoungeProfile"
     @topup="openTopup('lounge')"
     @topup-boost="loungeBoostResume = $event; openTopup('lounge')"

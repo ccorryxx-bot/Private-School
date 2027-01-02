@@ -6,6 +6,7 @@ import LeaderboardRows from "./LeaderboardRows.vue";
 import SupportFab from "./SupportFab.vue";
 import {
   absUrl,
+  type ProfileGroup,
   claimLoungeCheckin,
   fetchLounge,
   remindLoungeShow,
@@ -30,7 +31,15 @@ import { hapticError, hapticSuccess } from "../telegram";
  * English copy (owner call). Every number here is real server data —
  * a quiet day shows 0% and an empty activity card, never invented life.
  */
-const props = defineProps<{ balanceMmk: number; resumeBoost?: string | null; pass?: PassInfo }>();
+const props = defineProps<{
+  balanceMmk: number;
+  resumeBoost?: string | null;
+  pass?: PassInfo;
+  /** D159: tonight's assigned room (matches the Rooms hero); only this
+   * Tonight row is Enter-clickable. Null = no assignment (list fallback). */
+  assignedProfileId?: string | null;
+  assignedProfile?: ProfileGroup | null;
+}>();
 const emit = defineEmits<{
   openProfile: [profileId: string];
   topup: [];
@@ -95,6 +104,38 @@ async function vote(profileId: string): Promise<void> {
   } finally {
     voting.value = null;
   }
+}
+
+/** D159: Tonight rows with the assigned room guaranteed present + first. */
+const tonightRows = computed(() => {
+  const rows = data.value?.tonight ?? [];
+  const assignedId = props.assignedProfileId ?? null;
+  if (!assignedId) return rows;
+  if (rows.some((t) => t.profileId === assignedId)) {
+    return [...rows].sort((a, b) =>
+      a.profileId === assignedId ? -1 : b.profileId === assignedId ? 1 : 0,
+    );
+  }
+  const p = props.assignedProfile;
+  if (!p || p.id !== assignedId) return rows;
+  return [
+    {
+      profileId: p.id,
+      name: p.name,
+      picUrl: p.picUrl,
+      kind: "on-show" as const,
+      isNew: p.isNew,
+      ticketTokens: null,
+      showtimeMin: null,
+      startsAt: null,
+      remindSet: false,
+    },
+    ...rows,
+  ];
+});
+/** D159: only the assigned room opens from Tonight; no assignment = all open. */
+function tonightEnterable(profileId: string): boolean {
+  return !props.assignedProfileId || profileId === props.assignedProfileId;
 }
 
 const myPick = computed(
@@ -402,12 +443,15 @@ async function claimCheckin(): Promise<void> {
           </button>
           <p v-if="remindError" class="vote-error">{{ remindError }}</p>
         </div>
-        <p v-if="data.tonight.length === 0" class="quiet">No rooms on show right now. Check back tonight.</p>
+        <p v-if="tonightRows.length === 0" class="quiet">No rooms on show right now. Check back tonight.</p>
         <button
-          v-for="t in data.tonight"
+          v-for="t in tonightRows"
           :key="`${t.kind}-${t.profileId}`"
           type="button"
           class="tonight-row"
+          :class="{ locked: !tonightEnterable(t.profileId) }"
+          :disabled="!tonightEnterable(t.profileId)"
+          :aria-label="tonightEnterable(t.profileId) ? `Enter ${t.name}` : `${t.name} opens tomorrow`"
           @click="emit('openProfile', t.profileId)"
         >
           <span class="avatar" :class="{ ticket: t.kind === 'ticket' }">
@@ -417,14 +461,16 @@ async function claimCheckin(): Promise<void> {
           <span class="tonight-meta">
             <span class="tonight-name">{{ t.name }}</span>
             <span class="tonight-kind">
-              <template v-if="t.kind === 'ticket'">Ticket Show · {{ t.ticketTokens }} tk</template>
-              <template v-else-if="t.kind === 'pick'">★ Tonight's Pick · On Show now</template>
-              <template v-else><span class="live-dot small" aria-hidden="true" />On Show now</template>
+              <template v-if="!tonightEnterable(t.profileId)">🔒 Opens tomorrow</template>
+              <template v-else-if="t.kind === 'ticket'">{{ props.assignedProfileId ? 'Your room tonight · ' : '' }}Ticket Show · {{ t.ticketTokens }} tk</template>
+              <template v-else-if="t.kind === 'pick'">{{ props.assignedProfileId ? '★ Your room tonight' : "★ Tonight's Pick" }} · On Show now</template>
+              <template v-else><span class="live-dot small" aria-hidden="true" />{{ props.assignedProfileId ? 'Your room tonight · ' : '' }}On Show now</template>
             </span>
           </span>
-          <span v-if="t.isNew" class="new-chip">NEW</span>
-          <span v-if="t.showtimeMin !== null" class="time-chip">🕘 {{ showtimeLabel(t.showtimeMin) }}</span>
-          <span class="enter-pill">Enter ›</span>
+          <span v-if="t.isNew && tonightEnterable(t.profileId)" class="new-chip">NEW</span>
+          <span v-if="t.showtimeMin !== null && tonightEnterable(t.profileId)" class="time-chip">🕘 {{ showtimeLabel(t.showtimeMin) }}</span>
+          <span v-if="tonightEnterable(t.profileId)" class="enter-pill">Enter ›</span>
+          <span v-else class="tomorrow-pill">Tomorrow</span>
         </button>
       </section>
 
@@ -822,8 +868,30 @@ async function claimCheckin(): Promise<void> {
   border-top: 2px solid rgba(255, 255, 255, 0.07);
 }
 
-.tonight-row:active {
+.tonight-row:active:not(:disabled) {
   transform: scale(0.99);
+}
+
+/* D159: non-assigned Tonight rows are tomorrow silhouettes, not doors. */
+.tonight-row.locked {
+  cursor: default;
+  opacity: 0.62;
+}
+.tonight-row.locked .avatar img {
+  filter: blur(3px) grayscale(0.7) brightness(0.75);
+}
+.tonight-row.locked .avatar {
+  border-color: rgba(255, 255, 255, 0.25);
+}
+.tomorrow-pill {
+  flex: none;
+  font-size: 13px;
+  font-weight: 900;
+  color: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.1);
+  border: 2px solid rgba(255, 255, 255, 0.18);
+  padding: 7px 13px;
+  border-radius: 999px;
 }
 
 .avatar {
