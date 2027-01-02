@@ -12,7 +12,14 @@ declare global {
   }
 }
 
-export type TrackEvent = "ready" | "boot_error" | "api_fail";
+export type TrackEvent =
+  | "ready"
+  | "boot_error"
+  | "api_fail"
+  // D158 conversion instrumentation.
+  | "watch_for_click"
+  | "topup_view"
+  | "pack_select";
 
 export function track(ev: TrackEvent, detail?: string): void {
   try {

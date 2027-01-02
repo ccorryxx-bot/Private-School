@@ -1,6 +1,8 @@
 /** Display layer only: the Worker ledger stays in MMK. Packs mirror PACK_CREDITS in the worker. */
 export const TOKEN_MMK = 300;
 export const PACKS = [
+  // D158 entry pack: first top-up x2 = 40 tk = one show, no pay-but-can't-unlock.
+  { tokens: 20, mmk: 6_000, save: 0 },
   { tokens: 30, mmk: 9_000, save: 0 },
   { tokens: 90, mmk: 25_500, save: 5 },
   { tokens: 200, mmk: 54_000, save: 10 },

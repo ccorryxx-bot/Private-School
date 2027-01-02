@@ -36,13 +36,17 @@ const STRING_FIELDS = [
   ["instructions", "payment_instructions", PAYMENT_INFO_LIMITS.instructions],
 ] as const;
 
+/** D158: shown until the owner writes their own; never junk test text. */
+export const DEFAULT_INSTRUCTIONS =
+  "ငွေလွှဲပြီးရင် Txn ID ကို အောက်မှာ ထည့်ပြီး Send Request နှိပ်ပါ။ Admin confirm လုပ်ပြီးရင် token ဝင်လာပါမယ် (များသောအားဖြင့် ၁၀ မိနစ်အတွင်း)။";
+
 export const EMPTY_PAYMENT_INFO: PaymentInfo = {
   btcAddress: DEFAULT_BTC_ADDRESS,
   usdtAddress: DEFAULT_USDT_ADDRESS,
   usdtRateMmk: DEFAULT_USDT_RATE_MMK,
   waveLabel: "",
   waveNumber: "",
-  instructions: "",
+  instructions: DEFAULT_INSTRUCTIONS,
 };
 
 export function paymentInfoStatement(db: D1Database): D1PreparedStatement {
@@ -62,6 +66,8 @@ export function parsePaymentInfo(rows: { key: string; value: string }[]): Paymen
       continue;
     }
     const field = byKey.get(row.key);
+    // D158: the old junk test value never reaches a user, migration or not.
+    if (field === "instructions" && row.value === "feld txtn test") continue;
     if (field) info[field] = row.value ?? "";
   }
   return info;

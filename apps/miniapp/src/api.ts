@@ -141,8 +141,16 @@ export interface PassInfo {
   activeUntil: number | null;
 }
 
+/** D158 1-user-1-room assignment; null/absent = rooms-list fallback. */
+export interface AssignedRoom {
+  profileId: string;
+  skipsLeft: number;
+  lineupIds: string[];
+}
+
 export interface CatalogResult {
   videos: CatalogVideo[];
+  assignedRoom?: AssignedRoom | null;
   /** D120; absent on older workers. */
   pass?: PassInfo;
   /** D124 membership expiry for the My Shows banner; null/absent = none. */
@@ -909,6 +917,15 @@ export function buyPass(
 }
 
 /** D126 room stat beacon (tap/view), deduped server-side. Fire-and-forget. */
+/** D158: spend today's one skip; returns the new assignment (or same room). */
+export async function skipAssignedRoom(): Promise<AssignedRoom | null> {
+  const res = await apiJson<{ assignedRoom: AssignedRoom | null }>("/api/room/skip", {
+    method: "POST",
+    body: "{}",
+  });
+  return res.assignedRoom;
+}
+
 export function sendRoomStat(profileId: string, kind: "tap" | "view"): void {
   if (!profileId || profileId === "__all__") return;
   const headers: Record<string, string> = {

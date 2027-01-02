@@ -10,6 +10,7 @@ import TokenPacks from "./TokenPacks.vue";
 import TrustBadges from "./TrustBadges.vue";
 import TokenCoin from "./TokenCoin.vue";
 import { CRYPTO_PACKS, MEMBERSHIP, usdtForTokens } from "../lib/tokens";
+import { track } from "../lib/track";
 import starsLogo from "../assets/pay/stars.webp";
 import btcLogo from "../assets/pay/btc.webp";
 import usdtLogo from "../assets/pay/usdt.webp";
@@ -36,7 +37,7 @@ const emit = defineEmits<{ back: []; submit: [provider: TopupProvider, meta?: { 
 const amount = defineModel<string>("amount", { required: true });
 const txn = defineModel<string>("txn", { required: true });
 
-const method = ref<Method | null>(props.manualPay ? "usdt" : "stars");
+const method = ref<Method | null>(props.manualPay ? "wave" : "stars"); // D158: Wave first for MMK users
 const cryptoTokens = ref(150);
 const quote = ref<BtcQuote | null>(null);
 const quoteBusy = ref(false);
@@ -53,6 +54,7 @@ const entered = ref(false);
 const played = ref(false);
 let enterTimer: number | null = null;
 onMounted(() => {
+  track("topup_view");
   enterTimer = window.setTimeout(() => {
     entered.value = true;
   }, 1000);
@@ -97,6 +99,7 @@ async function loadQuote(): Promise<void> {
 }
 function pickCryptoPack(tokens: number): void {
   hapticSelection();
+  track("pack_select", `crypto:${tokens}`);
   cryptoTokens.value = tokens;
   amount.value = String(tokens * 300);
   if (method.value === "btc") void loadQuote();
@@ -199,6 +202,7 @@ onBeforeUnmount(() => {
         <p>Opening your vault…</p>
       </div>
       <div class="packs-wrap" :class="{ entered, settled: played }">
+        <p class="token-line"><b>1 token = 300 MMK</b><span>Show တစ်ခုကို token နဲ့ unlock ရတယ် — token ဝယ်ပြီးရင် ကြိုက်တဲ့ room မှာ သုံးလို့ရတယ်။</span></p>
         <FirstBonusBanner v-if="(firstBonusPercent ?? 0) > 0" :percent="firstBonusPercent ?? 0" />
         <TokenPacks v-model="amount" :first-bonus-percent="firstBonusPercent ?? 0" />
         <TrustBadges />
@@ -213,13 +217,13 @@ onBeforeUnmount(() => {
     <template v-else>
 
     <template v-if="manualPay">
-      <button type="button" class="hero hero-usdt" :class="{ on: method === 'usdt' }" :aria-pressed="method === 'usdt'" @click="pick('usdt')">
-        <img :src="usdtLogo" alt="" width="54" height="54" />
-        <span class="hero-main"><b>USDT · BEP20</b><small>1 USDT = {{ Math.floor((paymentInfo.usdtRateMmk || 4500) / 300) }} tokens · fastest</small></span>
-      </button>
       <button type="button" class="hero hero-wave" :class="{ on: method === 'wave' }" :aria-pressed="method === 'wave'" @click="pick('wave')">
         <img :src="waveLogo" alt="" width="54" height="54" />
         <span class="hero-main"><b>Wave Money</b><small>MMK · 5-digit txn id</small></span>
+      </button>
+      <button type="button" class="hero hero-usdt" :class="{ on: method === 'usdt' }" :aria-pressed="method === 'usdt'" @click="pick('usdt')">
+        <img :src="usdtLogo" alt="" width="54" height="54" />
+        <span class="hero-main"><b>USDT · BEP20</b><small>1 USDT = {{ Math.floor((paymentInfo.usdtRateMmk || 4500) / 300) }} tokens · fastest</small></span>
       </button>
       <div class="small-row">
         <button type="button" class="small-method" :class="{ on: method === 'btc' }" :aria-pressed="method === 'btc'" @click="pick('btc')">
@@ -853,4 +857,7 @@ onBeforeUnmount(() => {
 .network-warn { margin:0; color:#ff8a8a; font-weight:700; font-size:14px; }
 .quote-line { margin:0; font-weight:700; font-size:14px; }
 .requote { margin-left:8px; background:none; border:none; color:#ff7aa8; font:inherit; font-weight:800; cursor:pointer; }
+.token-line { display:flex; flex-direction:column; gap:2px; margin:0 0 14px; padding:12px 16px; border-radius:16px; background:rgba(255,197,61,.10); border:2px solid rgba(255,197,61,.35); }
+.token-line b { color:#ffc53d; font-size:17px; }
+.token-line span { color:rgba(255,255,255,.78); font-size:14px; line-height:1.55; }
 </style>

@@ -38,6 +38,7 @@ import {
 import {
   CLIP_ROUTE_RE,
   handleCatalog,
+  handleRoomSkip,
   handleClip,
   handlePoster,
   handleProfilePic,
@@ -112,6 +113,7 @@ const routes: Record<string, Handler> = {
   "POST /api/stars/orders": handleCreateStarOrder,
   "POST /api/progress": handleProgress,
   "GET /api/videos": handleCatalog,
+  "POST /api/room/skip": handleRoomSkip,
   // D51: public client tracking beacon (no auth, strict validation, always 204).
   "POST /track": handleTrack,
   "GET /tg/setup": handleSetup,

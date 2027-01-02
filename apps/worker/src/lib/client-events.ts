@@ -10,6 +10,10 @@ export const CLIENT_EVENT_NAMES = [
   "js_error",
   "boot_error",
   "api_fail",
+  // D158 conversion instrumentation (detail carries ids/amounts only).
+  "watch_for_click",
+  "topup_view",
+  "pack_select",
 ] as const;
 export type ClientEventName = (typeof CLIENT_EVENT_NAMES)[number];
 

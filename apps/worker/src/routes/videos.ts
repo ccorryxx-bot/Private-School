@@ -18,11 +18,14 @@ import {
 } from "../lib/watermark";
 import {
   ON_SHOW_STATEMENT_COUNT,
+  loadOnShowView,
   onShowStatements,
   onShowViewFromResults,
   persistOnShowView,
 } from "../lib/onshow";
 import { profilePicUrl } from "../lib/profile-pic";
+import { loungeDay, loungeYesterday } from "../lib/lounge";
+import { MAX_SKIPS_PER_DAY, nextRoomAfterSkip, resolveAssignment, type AssignmentRow } from "../lib/assigned-room";
 import { resolveRange } from "../lib/range";
 import { VIDEO_ID_RE } from "./stream";
 
@@ -145,9 +148,13 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
     paymentInfoStatement(env.DB),
     watermarkDefaultStatement(env.DB),
     passPriceStatement(env.DB),
+    // D158: today's + yesterday's assigned room (one statement, same batch).
+    env.DB.prepare(
+      "SELECT day, profile_id, skips_used FROM room_assignments WHERE tg_id = ?1 AND day IN (?2, ?3)",
+    ).bind(tgId, loungeDay(now), loungeYesterday(now)),
     ...onShowStatements(env.DB, tgId, now),
   ]);
-  const [videosRes, profilesRes, firstAccessRes, closedRes, openRes, paymentRes, wmRes, passRes] = results;
+  const [videosRes, profilesRes, firstAccessRes, closedRes, openRes, paymentRes, wmRes, passRes, assignRes] = results;
   const firstAccessIds = new Set(
     ((firstAccessRes?.results ?? []) as { profile_id: string }[]).map((r) => r.profile_id),
   );
@@ -305,7 +312,29 @@ export async function handleCatalog(req: Request, env: Env, now: number): Promis
     });
   }
 
+  // D158 1-user-1-room: assigned room from today's lineup. Null (lineup
+  // empty / On Show off) = mini app falls back to the previous rooms list.
+  const lineupIds = onShow.enabled
+    ? onShow.ids.filter((id) => profiles.some((g) => g.id === id))
+    : [];
+  const assigned = resolveAssignment({
+    lineupIds,
+    tgId: user.tg_id,
+    day: loungeDay(now),
+    rows: (assignRes?.results ?? []) as AssignmentRow[],
+  });
+  if (assigned?.persist) {
+    await env.DB.prepare(
+      `INSERT INTO room_assignments (tg_id, day, profile_id, skips_used, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5)
+       ON CONFLICT (tg_id, day) DO UPDATE SET profile_id = excluded.profile_id, updated_at = excluded.updated_at`,
+    ).bind(user.tg_id, loungeDay(now), assigned.profileId, MAX_SKIPS_PER_DAY - assigned.skipsLeft, now).run();
+  }
+
   return json({
+    assignedRoom: assigned
+      ? { profileId: assigned.profileId, skipsLeft: assigned.skipsLeft, lineupIds }
+      : null,
     videos: catalogVideos,
     profiles,
     onShowEnabled: onShow.enabled,
@@ -485,5 +514,39 @@ export async function handleProfilePic(
       "Cache-Control": "public, max-age=31536000, immutable",
       "X-Content-Type-Options": "nosniff",
     },
+  });
+}
+
+/**
+ * POST /api/room/skip (D158): use today's one skip to move to the next
+ * lineup room. Idempotent past the limit: skipsLeft 0 = stays put.
+ */
+export async function handleRoomSkip(req: Request, env: Env, now: number): Promise<Response> {
+  const { user } = await requireUser(req, env, now);
+  const day = loungeDay(now);
+  const [onShow, rowsRes] = await Promise.all([
+    loadOnShowView(env.DB, user.tg_id, now),
+    env.DB.prepare(
+      "SELECT day, profile_id, skips_used FROM room_assignments WHERE tg_id = ?1 AND day IN (?2, ?3)",
+    ).bind(user.tg_id, day, loungeYesterday(now)).all<AssignmentRow>(),
+  ]);
+  const lineupIds = onShow.enabled ? onShow.ids : [];
+  const current = resolveAssignment({ lineupIds, tgId: user.tg_id, day, rows: rowsRes.results ?? [] });
+  if (!current) return json({ assignedRoom: null });
+  if (current.skipsLeft <= 0) {
+    return json({ assignedRoom: { profileId: current.profileId, skipsLeft: 0, lineupIds } });
+  }
+  const next = nextRoomAfterSkip(lineupIds, current.profileId);
+  if (!next) {
+    return json({ assignedRoom: { profileId: current.profileId, skipsLeft: current.skipsLeft, lineupIds } });
+  }
+  await env.DB.prepare(
+    `INSERT INTO room_assignments (tg_id, day, profile_id, skips_used, updated_at)
+     VALUES (?1, ?2, ?3, 1, ?4)
+     ON CONFLICT (tg_id, day) DO UPDATE SET profile_id = excluded.profile_id,
+       skips_used = room_assignments.skips_used + 1, updated_at = excluded.updated_at`,
+  ).bind(user.tg_id, day, next, now).run();
+  return json({
+    assignedRoom: { profileId: next, skipsLeft: current.skipsLeft - 1, lineupIds },
   });
 }

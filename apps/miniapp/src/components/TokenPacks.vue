@@ -2,6 +2,7 @@
 import TokenCoin from "./TokenCoin.vue";
 import { MEMBERSHIP, PACKS } from "../lib/tokens";
 import { hapticSelection } from "../telegram";
+import { track } from "../lib/track";
 
 /** D123: >0 while the first top-up bonus is available to this user. */
 const props = withDefaults(defineProps<{ firstBonusPercent?: number }>(), {
@@ -14,6 +15,7 @@ if (amount.value !== String(MEMBERSHIP.mmk) && !PACKS.some((p) => String(p.mmk) 
 
 function pick(mmk: number): void {
   hapticSelection();
+  track("pack_select", String(mmk));
   amount.value = String(mmk);
 }
 </script>

@@ -8,6 +8,7 @@ import PlayerView from "./components/PlayerView.vue";
 import TipSheet from "./components/TipSheet.vue";
 import TopupSheet from "./components/TopupSheet.vue";
 import ProfilesHome from "./components/ProfilesHome.vue";
+import AssignedRoom from "./components/AssignedRoom.vue";
 import BottomNav, { type NavTab } from "./components/BottomNav.vue";
 import LoungeView from "./components/LoungeView.vue";
 import MyShowsView from "./components/MyShowsView.vue";
@@ -32,6 +33,8 @@ import {
   submitBuy,
   buyPass,
   sendRoomStat,
+  skipAssignedRoom,
+  type AssignedRoom as AssignedRoomInfo,
   ApiError,
   type CatalogVideo,
   type ProfileGroup,
@@ -93,6 +96,25 @@ function setAdminUser(admin: boolean): void {
 }
 const videos = ref<CatalogVideo[]>([]);
 const profiles = ref<ProfileGroup[]>([]);
+/** D158 1-user-1-room assignment from the catalog; null = rooms-list fallback. */
+const assignedRoom = ref<AssignedRoomInfo | null>(null);
+const assignedProfile = computed(
+  () => profiles.value.find((p) => p.id === assignedRoom.value?.profileId) ?? null,
+);
+const tomorrowProfiles = computed(() =>
+  (assignedRoom.value?.lineupIds ?? [])
+    .filter((id) => id !== assignedRoom.value?.profileId)
+    .map((id) => profiles.value.find((p) => p.id === id))
+    .filter((p): p is ProfileGroup => !!p),
+);
+async function onSkipAssigned(): Promise<void> {
+  try {
+    const next = await skipAssignedRoom();
+    if (next) assignedRoom.value = next;
+  } catch {
+    // keep tonight's room; a failed skip must not strand the user
+  }
+}
 const selectedProfile = ref<ProfileGroup | null>(null);
 /** What the server said in the last catalog (D62): true = decided by the server, false = switched off. */
 const serverOnShow = ref<boolean | undefined>(undefined);
@@ -356,6 +378,7 @@ async function loadCatalog(): Promise<void> {
   setServerOnShowEnabled(res.onShowEnabled);
   serverOnShow.value = res.onShowEnabled;
   profiles.value = res.profiles ?? [];
+  assignedRoom.value = res.assignedRoom ?? null;
   if (res.pass) passInfo.value = res.pass;
   memberUntil.value = res.memberUntil ?? null;
   paymentInfo.value = res.paymentInfo;
@@ -585,6 +608,7 @@ function openBuySheet(): void {
 
 /** D86: Watch For {x}/tk. Balance covers it -> buy now; else token packs (MMK buys tokens only). */
 function onWallBuy(): void {
+  track("watch_for_click", selected.value?.profileId ?? selected.value?.id);
   if (canAffordSelected.value) void onSubmitBuy();
   else void openTokenTopup(true);
 }
@@ -1125,7 +1149,17 @@ bot ကနေပြန်ဖွင့်ပါ</p>
   <!-- age gate: the AgeGate overlay (end of template) carries the UI -->
   <div v-else-if="screen === 'age'" class="screen" />
 
-  <!-- profiles home -->
+  <!-- D158: one assigned room fills the Rooms tab; list is the fallback. -->
+  <AssignedRoom
+    v-else-if="screen === 'profiles' && assignedProfile"
+    :profile="assignedProfile"
+    :tomorrow="tomorrowProfiles"
+    :skips-left="assignedRoom?.skipsLeft ?? 0"
+    :balance-mmk="balanceMmk"
+    @open="openProfile"
+    @skip="onSkipAssigned"
+    @topup="openTopup('profiles')"
+  />
   <ProfilesHome
     v-else-if="screen === 'profiles'"
     :profiles="profiles"
