@@ -221,15 +221,19 @@ describe("room stats tracking", () => {
 });
 
 describe("broadcast", () => {
-  it("caption templates rotate and bonus line only when percent > 0", () => {
-    const base = { names: ["A", "B"], headliner: "A", newNames: ["B"], count: 6 };
-    const withBonus = broadcastCaption({ ...base, day: DAY, bonusPercent: 100 });
+  it("caption: D160 names only the recipient's room, templates rotate, bonus segmented", () => {
+    const withBonus = broadcastCaption({ day: DAY, roomName: "Bunny", bonusPercent: 100 });
     expect(withBonus).toContain("First top-up bonus: +100%");
-    expect(broadcastCaption({ ...base, day: DAY, bonusPercent: 0 })).not.toContain("bonus");
+    expect(broadcastCaption({ day: DAY, roomName: "Bunny", bonusPercent: 0 })).not.toContain("bonus");
     const days = ["2027-01-15", "2027-01-16", "2027-01-17"].map((day) =>
-      broadcastCaption({ ...base, day, bonusPercent: 0 }),
+      broadcastCaption({ day, roomName: "Bunny", bonusPercent: 0 }),
     );
     expect(new Set(days).size).toBe(3);
+    for (const c of days) expect(c).toContain("Bunny");
+    // Generic fallback: no room, no names, still doors-close copy.
+    const generic = broadcastCaption({ day: DAY, roomName: null, bonusPercent: 0 });
+    expect(generic).toContain("Doors close at midnight");
+    expect(generic).not.toContain("Bunny");
   });
 
   it("window is 19:00-21:00 Yangon", () => {
@@ -275,7 +279,21 @@ describe("broadcast", () => {
     expect(api.sent).toHaveLength(0); // rich landed, no text fallback
     expect(api.rich.find((m) => m.chatId === 42)!.html).toContain("First top-up: +100% bonus");
     expect(api.rich.find((m) => m.chatId === 43)!.html).not.toContain("First top-up");
-    expect(api.rich[0]!.html).toContain("<h2>🔥 TONIGHT'S LINEUP</h2>");
+    // D160: each recipient sees only their own assigned room, no lineup list.
+    for (const m of api.rich) {
+      expect(m.html).toContain("<h2>🔥 YOUR ROOM TONIGHT</h2>");
+      expect(m.html).not.toContain("TONIGHT'S LINEUP");
+      const named = ["Room r1", "Room r2", "Room r3", "Room r4"].filter((n) => m.html.includes(n));
+      expect(named).toHaveLength(1);
+    }
+    // The named room is the persisted assignment (hero/Lounge will match).
+    for (const m of api.rich) {
+      const row = db.row<{ profile_id: string }>(
+        `SELECT profile_id FROM room_assignments WHERE tg_id = ${m.chatId} AND day = '${DAY}'`,
+      );
+      expect(row).not.toBeNull();
+      expect(m.html).toContain(`Room ${row!.profile_id}`);
+    }
     expect(api.rich[0]!.html).toContain(
       '<tg-button type="web_app" style="primary" url="https://app.example.test">🔥 Enter Show</tg-button>',
     );
@@ -298,6 +316,50 @@ describe("broadcast", () => {
     expect(sendRows[0]!.message_id).toBe(api.rich.find((m) => m.chatId === 42)!.messageId);
     expect(sendRows[1]!.message_id).toBe(api.rich.find((m) => m.chatId === 43)!.messageId);
     expect(sendRows[2]!.message_id).toBeNull();
+  });
+});
+
+describe("broadcast per-user room (D160)", () => {
+  it("stored assignment (after skip) is the room named; test broadcast matches", async () => {
+    for (const n of [1, 2, 3, 4]) seedRoom(`r${n}`, `v${n}`);
+    db.exec("UPDATE settings SET value = '4' WHERE key = 'on_show_count'");
+    await login(42);
+    // User already skipped today: stored row points at r3.
+    db.exec(
+      `INSERT INTO room_assignments (tg_id, day, profile_id, skips_used, updated_at)
+       VALUES (42, '${DAY}', 'r3', 1, ${NOW})`,
+    );
+    const mainBotId = db.row<{ first_bot_id: number }>(
+      "SELECT first_bot_id FROM users WHERE tg_id = 42",
+    )!.first_bot_id;
+    const r = await dispatchBroadcast(db as unknown as D1Database, api, NOW, {
+      miniAppUrl: "https://app.example.test",
+      mainBotId,
+    });
+    expect(r.sent).toBe(1);
+    expect(api.rich[0]!.html).toContain("<p><b>Room r3</b> opened her room for you tonight.</p>");
+    expect(api.rich[0]!.html).not.toContain("Room r1");
+    // Skip state untouched by the broadcast persist.
+    const row = db.row<{ profile_id: string; skips_used: number }>(
+      `SELECT profile_id, skips_used FROM room_assignments WHERE tg_id = 42 AND day = '${DAY}'`,
+    );
+    expect(row).toEqual({ profile_id: "r3", skips_used: 1 });
+  });
+
+  it("empty lineup sends generic secret copy with no names", async () => {
+    await login(42); // no rooms seeded at all
+    const mainBotId = db.row<{ first_bot_id: number }>(
+      "SELECT first_bot_id FROM users WHERE tg_id = 42",
+    )!.first_bot_id;
+    const r = await dispatchBroadcast(db as unknown as D1Database, api, NOW, {
+      miniAppUrl: "https://app.example.test",
+      mainBotId,
+    });
+    expect(r.status).toBe("sent");
+    expect(r.sent).toBe(1);
+    expect(api.rich[0]!.html).toContain("A private room opens tonight.");
+    expect(api.rich[0]!.html).not.toContain("YOUR ROOM TONIGHT");
+    expect(api.rich[0]!.html).toContain("broadcast-eye.jpg");
   });
 });
 
@@ -397,6 +459,8 @@ describe("broadcast auto-delete (D132)", () => {
 describe("rich broadcast (D134 Secret Eye)", () => {
   const richMsg = (over: Partial<BroadcastMessage> = {}): BroadcastMessage => ({
     day: "2027-01-16",
+    lineupIds: ["r1", "r2", "r3"],
+    nameById: { r1: "Bunny", r2: "Grey", r3: "Angel" },
     names: ["Bunny", "Grey", "Angel"],
     headlinerName: "Bunny",
     otherNames: ["Grey", "Angel"],
@@ -409,14 +473,15 @@ describe("rich broadcast (D134 Secret Eye)", () => {
     ...over,
   });
 
-  it("eye layout: fixed eye img, heading, names, secret pullquote, bonus, button", () => {
-    const html = broadcastRichHtml(richMsg(), 100);
+  it("eye layout: D160 own room only, secret pullquote, bonus, button", () => {
+    const html = broadcastRichHtml(richMsg(), 100, "Bunny");
     expect(html).toContain('<img src="https://app.example.test/broadcast-eye.jpg"/>');
-    expect(html).toContain("<h2>🔥 TONIGHT'S LINEUP</h2>");
-    expect(html).toContain("<p><b>👑 Bunny · Grey · Angel</b></p>");
-    expect(html).toContain("<p>✨ Angel joins tonight</p>");
+    expect(html).toContain("<h2>🔥 YOUR ROOM TONIGHT</h2>");
+    expect(html).toContain("<p><b>Bunny</b> opened her room for you tonight.</p>");
+    expect(html).not.toContain("Grey");
+    expect(html).not.toContain("Angel");
     expect(html).toContain("🤫 <b>What happens inside, stays inside.</b>");
-    expect(html).toContain("3 rooms · One night only · Doors close at midnight");
+    expect(html).toContain("One room · One night only · Doors close at midnight");
     expect(html).toContain("🎁 First top-up: +100% bonus tokens (one time)");
     expect(html).toContain(
       '<tg-button-row align="center"><tg-button type="web_app" style="primary" url="https://app.example.test">🔥 Enter Show</tg-button></tg-button-row>',
@@ -425,32 +490,33 @@ describe("rich broadcast (D134 Secret Eye)", () => {
     expect(html).not.toContain("/profile-pic/");
     expect(html).not.toContain("/poster/");
     expect(html).not.toContain("tg-collage");
-    expect(broadcastRichHtml(richMsg(), 0)).not.toContain("First top-up");
-    expect(broadcastRichHtml(richMsg({ newNames: [] }), 0)).not.toContain("joins tonight");
+    expect(broadcastRichHtml(richMsg(), 0, "Bunny")).not.toContain("First top-up");
+    // Generic fallback names nobody.
+    const generic = broadcastRichHtml(richMsg(), 0, null);
+    expect(generic).toContain("A private room opens tonight.");
+    expect(generic).not.toContain("Bunny");
   });
 
   it("escapes admin-entered names and attribute quotes", () => {
     const html = broadcastRichHtml(
       richMsg({
-        headlinerName: 'A<B>&"C"',
-        otherNames: ["Grey<script>"],
-        newNames: [],
         miniAppUrl: 'https://app.example.test/?a=1&b="x"',
         eyeImageUrl: 'https://app.example.test/broadcast-eye.jpg?a=1&b="x"',
       }),
       0,
+      'A<B>&"C"<script>',
     );
-    expect(html).toContain('👑 A&lt;B&gt;&amp;"C" · Grey&lt;script&gt;');
+    expect(html).toContain('<p><b>A&lt;B&gt;&amp;"C"&lt;script&gt;</b> opened her room');
     expect(html).not.toContain("<script>");
     expect(html).toContain('url="https://app.example.test/?a=1&amp;b=&quot;x&quot;"');
     expect(html).toContain('src="https://app.example.test/broadcast-eye.jpg?a=1&amp;b=&quot;x&quot;"');
   });
 
   it("degrades: no mini app URL -> no img, no button, text still complete", () => {
-    const html = broadcastRichHtml(richMsg({ eyeImageUrl: null, miniAppUrl: null }), 0);
+    const html = broadcastRichHtml(richMsg({ eyeImageUrl: null, miniAppUrl: null }), 0, "Bunny");
     expect(html).not.toContain("<img");
     expect(html).not.toContain("<tg-button");
-    expect(html).toContain("TONIGHT'S LINEUP");
+    expect(html).toContain("YOUR ROOM TONIGHT");
     expect(html).toContain("What happens inside, stays inside.");
   });
 
@@ -468,7 +534,7 @@ describe("rich broadcast (D134 Secret Eye)", () => {
     expect(msg!.names).toHaveLength(4);
     expect(msg!.otherNames).toHaveLength(3);
     expect(msg!.otherNames).not.toContain(msg!.headlinerName);
-    const html = broadcastRichHtml(msg!, 0);
+    const html = broadcastRichHtml(msg!, 0, msg!.nameById[msg!.lineupIds[0]!]!);
     expect(html).toContain("broadcast-eye.jpg");
     expect(html).not.toContain("/profile-pic/");
     expect(html).not.toContain("/poster/");

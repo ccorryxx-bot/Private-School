@@ -20,6 +20,11 @@
  * caption -> text. Unknown/network errors rethrow so a possibly-sent
  * message is never duplicated.
  *
+ * D160: 1-user-1-room — each recipient's broadcast names THEIR assigned
+ * room for the day (same resolveAssignment as the hero/Lounge, stored
+ * room_assignments row honoured so a skip is reflected), never the lineup
+ * list. No assignment (empty lineup) = generic secret copy, no names.
+ *
  * D132: yesterday's broadcast auto-deletes 10 minutes before the next one
  * (owner rule): sends record their Telegram message_id, and from 18:50
  * Yangon the cron deletes every prior-day sent message still on record.
@@ -27,6 +32,11 @@
  */
 
 import { TgApiError, type TgApi } from "../bot/tg-api";
+import {
+  MAX_SKIPS_PER_DAY,
+  resolveAssignment,
+  type AssignmentRow,
+} from "./assigned-room";
 import { getFirstBonusPercent } from "./first-bonus";
 import { roomScore } from "./lineup";
 import { loungeDay, loungeYesterday } from "./lounge";
@@ -77,18 +87,22 @@ function dayOfYear(day: string): number {
 
 export function broadcastCaption(input: {
   day: string;
-  names: string[];
-  headliner: string;
-  newNames: string[];
-  count: number;
+  /** D160: the recipient's own assigned room name; null = generic copy. */
+  roomName: string | null;
   bonusPercent: number; // 0 = no bonus line
 }): string {
-  const names = input.names.join(" · ");
-  const templates = [
-    `🔥 Tonight's Lineup is LIVE — ${names}\nDoors close at midnight.`,
-    `👑 ${input.headliner} is back by demand${input.newNames.length ? ` — plus ${input.newNames.join(", ")} joins tonight ✨` : " ✨"}\n${names}`,
-    `⏰ ${input.count} rooms. One night. ${input.headliner} opens the show…\n${names}`,
-  ];
+  const name = input.roomName;
+  const templates = name
+    ? [
+        `🔥 Your room tonight: ${name}\nShe opened it for you. Doors close at midnight.`,
+        `👑 ${name} is waiting tonight ✨\nOne room. One night. Yours until midnight.`,
+        `⏰ ${name} opens her room tonight…\nDoors close at midnight. Don't be late.`,
+      ]
+    : [
+        `🔥 A private room opens tonight.\nDoors close at midnight.`,
+        `🤫 What happens inside, stays inside.\nOne night only — doors close at midnight.`,
+        `⏰ Your room is being prepared…\nDoors close at midnight.`,
+      ];
   let text = templates[dayOfYear(input.day) % templates.length]!;
   if (input.bonusPercent > 0) {
     text += `\n🎁 First top-up bonus: +${input.bonusPercent}% tokens — one time only.`;
@@ -104,6 +118,9 @@ interface AudienceRow {
 
 export interface BroadcastMessage {
   day: string;
+  /** D160: today's lineup ids (assignment pool) + display names by id. */
+  lineupIds: string[];
+  nameById: Record<string, string>;
   /** Lineup names in lineup order (caption + rich names line). */
   names: string[];
   headlinerName: string;
@@ -125,13 +142,18 @@ export async function buildBroadcastMessage(
   miniAppUrl?: string,
 ): Promise<BroadcastMessage | null> {
   const view = await loadOnShowView(db, 0, now);
-  if (!view.enabled || view.ids.length === 0) return null;
+  if (!view.enabled) return null;
+  // D160: an empty lineup still broadcasts the generic secret copy (no
+  // names) instead of skipping the night entirely.
   const placeholders = view.ids.map((_, i) => `?${i + 1}`).join(",");
-  const [profilesRes, statsRes] = await db.batch([
-    db.prepare(`SELECT id, name FROM profiles WHERE id IN (${placeholders})`).bind(...view.ids),
-    db.prepare("SELECT profile_id, taps, views, pays FROM room_stats WHERE day = ?1")
-      .bind(loungeYesterday(now)),
-  ]);
+  const [profilesRes, statsRes] =
+    view.ids.length === 0
+      ? [undefined, undefined]
+      : await db.batch([
+          db.prepare(`SELECT id, name FROM profiles WHERE id IN (${placeholders})`).bind(...view.ids),
+          db.prepare("SELECT profile_id, taps, views, pays FROM room_stats WHERE day = ?1")
+            .bind(loungeYesterday(now)),
+        ]);
   const profiles = new Map(
     ((profilesRes?.results ?? []) as { id: string; name: string }[]).map((p) => [p.id, p]),
   );
@@ -143,11 +165,13 @@ export async function buildBroadcastMessage(
   const nameOf = (id: string) => profiles.get(id)?.name ?? id;
   const headlinerId = [...view.ids].sort(
     (a, b) => roomScore(stats.get(b)) - roomScore(stats.get(a)),
-  )[0]!;
+  )[0];
   return {
     day: loungeDay(now),
+    lineupIds: view.ids,
+    nameById: Object.fromEntries(view.ids.map((id) => [id, nameOf(id)])),
     names: view.ids.map(nameOf),
-    headlinerName: nameOf(headlinerId),
+    headlinerName: headlinerId ? nameOf(headlinerId) : "",
     otherNames: view.ids.filter((id) => id !== headlinerId).map(nameOf),
     newNames: view.newIds.map(nameOf),
     count: view.ids.length,
@@ -177,20 +201,26 @@ export function escAttr(value: string): string {
   return escText(value).replace(/"/g, "&quot;");
 }
 
-/** D134 Rich Message HTML, owner pick B2 Secret Eye (minimal black/white). */
-export function broadcastRichHtml(msg: BroadcastMessage, bonusPercent: number): string {
+/** D134 Rich Message HTML, owner pick B2 Secret Eye (minimal black/white).
+ * D160: names only the recipient's assigned room; null = generic copy. */
+export function broadcastRichHtml(
+  msg: BroadcastMessage,
+  bonusPercent: number,
+  roomName: string | null,
+): string {
   const parts: string[] = [];
   if (msg.eyeImageUrl) {
     parts.push(`<img src="${escAttr(msg.eyeImageUrl)}"/>`);
   }
-  parts.push("<h2>🔥 TONIGHT'S LINEUP</h2>");
-  const namesLine = [`👑 ${escText(msg.headlinerName)}`, ...msg.otherNames.map(escText)].join(" · ");
-  parts.push(`<p><b>${namesLine}</b></p>`);
-  if (msg.newNames.length) {
-    parts.push(`<p>✨ ${msg.newNames.map(escText).join(", ")} joins tonight</p>`);
+  if (roomName) {
+    parts.push("<h2>🔥 YOUR ROOM TONIGHT</h2>");
+    parts.push(`<p><b>${escText(roomName)}</b> opened her room for you tonight.</p>`);
+  } else {
+    parts.push("<h2>🔥 TONIGHT</h2>");
+    parts.push("<p>A private room opens tonight.</p>");
   }
   parts.push(
-    `<aside>🤫 <b>What happens inside, stays inside.</b><br/><i>${msg.count} room${msg.count === 1 ? "" : "s"} · One night only · Doors close at midnight</i></aside>`,
+    `<aside>🤫 <b>What happens inside, stays inside.</b><br/><i>One room · One night only · Doors close at midnight</i></aside>`,
   );
   if (bonusPercent > 0) {
     parts.push(`<p><b>🎁 First top-up: +${bonusPercent}% bonus tokens (one time)</b></p>`);
@@ -203,28 +233,81 @@ export function broadcastRichHtml(msg: BroadcastMessage, bonusPercent: number): 
   return parts.join("");
 }
 
+/**
+ * D160: resolve each recipient's assigned room exactly like the catalog
+ * (stored row honoured — a skip today is reflected — deterministic pick
+ * otherwise, yesterday avoided, repair without burning the skip). Picks
+ * are persisted so the hero/Lounge later show the room the broadcast
+ * named. Returns tg_id -> room name (absent = generic copy).
+ */
+export async function resolveBroadcastRooms(
+  db: D1Database,
+  msg: BroadcastMessage,
+  tgIds: number[],
+  now: number,
+  persist: boolean,
+): Promise<Map<number, string>> {
+  const out = new Map<number, string>();
+  if (msg.lineupIds.length === 0 || tgIds.length === 0) return out;
+  const placeholders = tgIds.map((_, i) => `?${i + 3}`).join(",");
+  const rows = (
+    await db
+      .prepare(
+        `SELECT tg_id, day, profile_id, skips_used FROM room_assignments
+          WHERE day IN (?1, ?2) AND tg_id IN (${placeholders})`,
+      )
+      .bind(msg.day, loungeYesterday(now), ...tgIds)
+      .all<AssignmentRow & { tg_id: number }>()
+  ).results;
+  const byUser = new Map<number, AssignmentRow[]>();
+  for (const r of rows) {
+    const list = byUser.get(r.tg_id) ?? [];
+    list.push(r);
+    byUser.set(r.tg_id, list);
+  }
+  const writes: D1PreparedStatement[] = [];
+  for (const tgId of tgIds) {
+    const assigned = resolveAssignment({
+      lineupIds: msg.lineupIds,
+      tgId,
+      day: msg.day,
+      rows: byUser.get(tgId) ?? [],
+    });
+    if (!assigned) continue;
+    out.set(tgId, msg.nameById[assigned.profileId] ?? assigned.profileId);
+    if (persist && assigned.persist) {
+      writes.push(
+        db
+          .prepare(
+            `INSERT INTO room_assignments (tg_id, day, profile_id, skips_used, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (tg_id, day) DO UPDATE SET profile_id = excluded.profile_id,
+               updated_at = excluded.updated_at`,
+          )
+          .bind(tgId, msg.day, assigned.profileId, MAX_SKIPS_PER_DAY - assigned.skipsLeft, now),
+      );
+    }
+  }
+  if (writes.length) await db.batch(writes);
+  return out;
+}
+
 async function sendBroadcastTo(
   api: Pick<TgApi, "sendMessage" | "sendPhoto" | "sendRichMessage">,
   tgId: number,
   msg: BroadcastMessage,
   bonusPercent: number,
+  roomName: string | null,
 ): Promise<number | null> {
   try {
-    return await api.sendRichMessage(tgId, broadcastRichHtml(msg, bonusPercent));
+    return await api.sendRichMessage(tgId, broadcastRichHtml(msg, bonusPercent, roomName));
   } catch (err) {
     // Only a definitive Telegram rejection (nothing was sent) may fall back.
     // A network/unknown error might mean the rich message landed — rethrow
     // so the claim-first row is marked failed instead of double-sending.
     if (!(err instanceof TgApiError)) throw err;
   }
-  const caption = broadcastCaption({
-    day: msg.day,
-    names: msg.names,
-    headliner: msg.headlinerName,
-    newNames: msg.newNames,
-    count: msg.count,
-    bonusPercent,
-  });
+  const caption = broadcastCaption({ day: msg.day, roomName, bonusPercent });
   if (msg.eyeImageUrl) {
     try {
       return await api.sendPhoto(tgId, msg.eyeImageUrl, caption, { buttons: msg.buttons });
@@ -247,12 +330,14 @@ export async function sendTestBroadcast(
 ): Promise<{ sent: number; failed: number }> {
   const msg = await buildBroadcastMessage(db, now, opts.miniAppUrl);
   if (!msg) return { sent: 0, failed: opts.adminIds.length };
+  // D160: each admin sees their own assigned room, like a real recipient.
+  const rooms = await resolveBroadcastRooms(db, msg, [...opts.adminIds], now, false);
   let sent = 0;
   let failed = 0;
   await Promise.all(
     opts.adminIds.map(async (id) => {
       try {
-        await sendBroadcastTo(api, id, msg, 0);
+        await sendBroadcastTo(api, id, msg, 0, rooms.get(id) ?? null);
         sent++;
       } catch {
         failed++;
@@ -365,9 +450,7 @@ export async function dispatchBroadcast(
   if (!view.enabled) {
     return { status: "skipped_disabled", day, claimed: 0, sent: 0, failed: 0, remaining: 0 };
   }
-  if (view.ids.length === 0) {
-    return { status: "skipped_empty", day, claimed: 0, sent: 0, failed: 0, remaining: 0 };
-  }
+  // D160: empty lineup still sends the generic secret copy (no names).
 
   // D132 safety net: this dispatch IS the next broadcast (cron 19:00 or a
   // manual Broadcast Now), so yesterday's message goes right before it.
@@ -428,6 +511,13 @@ export async function dispatchBroadcast(
       .all<AudienceRow>()
   ).results;
 
+  const rooms = await resolveBroadcastRooms(
+    db,
+    msg,
+    audience.map((u) => u.tg_id),
+    now,
+    true,
+  );
   let claimed = 0;
   let sent = 0;
   let failed = 0;
@@ -448,6 +538,7 @@ export async function dispatchBroadcast(
             u.tg_id,
             msg,
             u.topped === 0 && u.bonus_eligible === 1 ? msg.bonusPercent : 0,
+            rooms.get(u.tg_id) ?? null,
           );
           sent++;
           await db

@@ -585,24 +585,10 @@ function perfLog(event: string, extra: Record<string, unknown> = {}): void {
   }
 }
 
-/** The free preview plays ONCE (owner decision, 2026-12-15). The server progress
- * row is the source of truth; this device flag is the backup for a gate-time save
- * that never reached the server (slow or dropped network). */
-const previewUsedKey = (videoId: string): string => `ps:previewUsed:${videoId}`;
-function markPreviewUsed(videoId: string): void {
-  try {
-    localStorage.setItem(previewUsedKey(videoId), "1");
-  } catch {
-    // storage unavailable: the server progress save still records it
-  }
-}
-function wasPreviewUsed(videoId: string): boolean {
-  try {
-    return localStorage.getItem(previewUsedKey(videoId)) === "1";
-  } catch {
-    return false;
-  }
-}
+/** D160 (owner): the free preview ALWAYS restarts from the beginning on
+ * re-entry — a locked viewer never resumes at the paid-seconds gate. The
+ * old plays-once device flag is gone; progress saves still record position
+ * for entitled resume and last-watch stats. */
 
 function bufferedAheadSec(el: HTMLVideoElement | null): number | null {
   if (!el) return null;
@@ -1224,11 +1210,10 @@ function endPreview(): void {
   f?.pause();
   resetStall();
   currentTime.value = gate;
-  // The free preview is spent: persist it now, not on the 10s tick, so leaving
-  // right after the gate can never re-open the free seconds.
+  // D160: leaving and re-entering replays the preview from the start, so
+  // nothing here needs to burn the free seconds — the wall still opens now.
   lastSaved = gate;
   saveProgress(props.video.id, gate);
-  markPreviewUsed(props.video.id);
   emit("need-payment");
   if (!b) {
     commitBlur();
@@ -1315,46 +1300,14 @@ async function loadInitial(): Promise<void> {
     const f = fullEl.value;
     const b = blurEl.value;
     if (!f || !b) throw new Error("player elements missing");
-    // previewSec is the effective gate (segment grid while HLS is offered, D38).
-    const gate = previewSec.value;
-    const previewUsed =
-      !entitled.value &&
-      gate > 0 &&
-      (info.resumePositionSec >= gate - GATE_NEAR_SEC || wasPreviewUsed(props.video.id));
-    // A used preview never replays: re-entry lands on the blur at or after the gate.
-    let resume = previewUsed ? Math.max(info.resumePositionSec, gate) : info.resumePositionSec;
-    // Preview-used viewers stay at the gate or later; everyone else starts past the intro.
-    if (!previewUsed && headSec() > 0) resume = startAt(trim, resume, durationSec.value);
+    // D160 (owner): a locked viewer ALWAYS replays the preview from the
+    // beginning — never resume at the paid-seconds gate. Entitled viewers
+    // keep their saved resume position.
+    let resume = entitled.value ? info.resumePositionSec : 0;
+    if (headSec() > 0) resume = startAt(trim, resume, durationSec.value);
     currentTime.value = resume;
     lastSaved = resume;
-    // A locked viewer past the preview never needs the paid layer's stream, so it stays on the MP4.
-    const needsSeek = await applyFullSource(info, resume, "load", previewUsed);
-    if (previewUsed) {
-      // Locked viewer with a used preview: start on the blurred layer.
-      ensureBlurLoaded(info);
-      await seekWhenReady(b, resume);
-      void seekWhenReady(f, resume);
-      b.muted = true;
-      const frameP = waitForFirstFrame(b, FIRST_FRAME_TIMEOUT_MS);
-      // Autoplay after a catalog tap — verify on device. Not awaited: the
-      // play() promise can stay pending through a slow first frame, and the
-      // first-frame gate below is what bounds the wait.
-      void b.play().catch(() => {
-        needsTap.value = true;
-      });
-      if (!(await frameP)) {
-        mode.value = "error";
-        return;
-      }
-      perfLog("first-frame", {
-        kind: "blur",
-        ms: Math.round(performance.now() - loadStartedAt),
-      });
-      mode.value = "blur";
-      scheduleTokenRefresh();
-      emit("need-payment");
-      return;
-    }
+    const needsSeek = await applyFullSource(info, resume, "load");
     if (needsSeek) await seekWhenReady(f, resume);
     // HLS needs the manifest, a level playlist, the init and a segment before a frame:
     // give it longer, then fall back to the MP4 instead of failing the load.

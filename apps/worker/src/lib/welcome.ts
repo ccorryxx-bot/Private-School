@@ -98,7 +98,7 @@ export async function buildWelcomeData(
   let lineupNames: string[] = [];
   try {
     const msg = await buildBroadcastMessage(db, now, miniAppUrl);
-    if (msg) lineupNames = [msg.headlinerName, ...msg.otherNames];
+    if (msg && msg.names.length) lineupNames = [msg.headlinerName, ...msg.otherNames];
   } catch {
     lineupNames = [];
   }
